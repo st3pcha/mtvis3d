@@ -1642,10 +1642,20 @@ def register_visualization_callbacks(
         )
 
     @app.callback(
+        Output("vtk-viewer", "triggerResetCamera", allow_duplicate=True),
+        Input("vtk-camera-refit-request", "data"),
+        prevent_initial_call=True,
+    )
+    def refit_vtk_camera_after_scene_update(_request_token):
+        time.sleep(0.25)
+        return time.time_ns()
+
+    @app.callback(
         [
             Output("vtk-viewer", "children"),
             Output("vtk-viewer", "triggerRender"),
             Output("vtk-viewer", "triggerResetCamera"),
+            Output("vtk-camera-refit-request", "data"),
             Output("vtk-viewer", "cameraPosition"),
             Output("vtk-viewer", "cameraViewUp"),
             Output("vtk-colorbar-container", "children"),
@@ -1847,6 +1857,7 @@ def register_visualization_callbacks(
         return (
             payload.get("scene_children", []),
             render_token,
+            reset_token,
             reset_token,
             camera_position,
             camera_view_up,

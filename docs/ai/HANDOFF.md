@@ -2253,3 +2253,42 @@ Remaining:
 Next minimal step:
 
 - Begin new functionality rather than continuing the 2D sampling redesign.
+
+## Stop Checkpoint 2026-09-06 - Reproducible public installation
+
+Implemented:
+
+- Runtime dependencies are pinned to the tested set in `requirements.txt`.
+  Python 3.11-3.12 is the supported range; the current environment is Python
+  3.11.
+- Dash is pinned to 4.1.0. Dash 4.4.1 reproduced a dash_vtk lifecycle failure
+  (`getViewMatrix`) when replacing the VTK subtree; 4.1.0 passed browser
+  acceptance including clip-to-core.
+- The application uses the unmodified PyPI `dash-vtk 0.0.9`. References to the
+  former local-only `jet_r` preset and unsupported Python `showScalarBar` prop
+  were removed.
+- `psutil` remains optional inside the FEMTIC core-count helper and is not an
+  installation dependency; PowerShell and `os.cpu_count()` fallbacks remain.
+- `run.py` starts normally by default and enables Dash debug mode only with
+  `--debug`. README installation and compatibility notes match this behavior.
+- Python caches, virtual environments, local test data, and temporary artifacts
+  are covered by `.gitignore`. Tests that depended on untracked `test_files`
+  data and the redundant optional requirements file were removed.
+- Browser inspection confirmed the blank first VTK frame was caused by the
+  camera retaining the default clipping range `[0.01, 1000.01]` after actors
+  were mounted. A second camera reset is requested 250 ms after geometry
+  changes; browser acceptance confirmed that the model now appears without
+  user interaction.
+
+Validation:
+
+- `python -m pip check` (`No broken requirements found`).
+- Full test suite: `292 passed`.
+- Changed Python files compile, `import mtvis.app` succeeds, encoding scan and
+  `git diff --check` pass.
+
+Remaining:
+
+- Dependency upgrades should be tested as one set, including manual VTK model
+  load and clip-to-core checks. Do not upgrade Dash independently while
+  `dash-vtk 0.0.9` remains the renderer.

@@ -1,10 +1,10 @@
-dash==3.2.0
+dash==4.1.0
 dash-iconify==0.1.2
-dash-mantine-components==2.2.1
+dash-mantine-components==2.8.0
 dash-vtk==0.0.9
-matplotlib==3.10.6
+matplotlib==3.11.1
 numpy==1.26.4
-plotly==6.3.0
-pyproj==3.7.1
-pyvista==0.46.3
-vtk==9.5.2
+plotly==7.0.0
+pyproj==3.7.2
+pyvista==0.48.4
+vtk==9.6.2

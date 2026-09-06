@@ -17,7 +17,6 @@ from mtvis.io_parsers import (
     read_edi_content,
     read_modem_content,
     read_edi_file,
-    read_edi_folder,
     read_modem_file,
     read_topography_xyz_content,
 )
@@ -955,49 +954,6 @@ def test_load_rho_content_rejects_vtk_cell_connectivity_as_header():
     assert load_rho_content(vtk_cell_row, source_name="wrong.rho") is None
 
 
-def test_read_edi_file_impedance_components():
-    file_path = Path("test_files/125-116.edi")
-    dataset = read_edi_file(str(file_path))
-
-    assert len(dataset.stations) == 1
-    station = dataset.stations[0]
-
-    assert station.name == "125-116"
-    assert station.x == station.lon
-    assert station.y == station.lat
-    assert station.z == 750.0
-    assert len(station.frequencies) > 0
-    assert any(freq.zxy is not None for freq in station.frequencies)
-    assert any(freq.zyx is not None for freq in station.frequencies)
-
-
-def test_read_edi_file_tipper_components():
-    file_path = Path("test_files/DM0wFIN_W.EDI")
-    dataset = read_edi_file(str(file_path))
-
-    assert len(dataset.stations) == 1
-    station = dataset.stations[0]
-
-    assert station.name == "DM0"
-    assert len(station.frequencies) > 0
-    assert any(freq.tx is not None for freq in station.frequencies)
-    assert any(freq.ty is not None for freq in station.frequencies)
-
-
-def test_read_edi_file_horizontal_magnetic_tensor_components():
-    file_path = Path("test_files/125-116.edi")
-    dataset = read_edi_file(str(file_path))
-
-    assert len(dataset.stations) == 1
-    station = dataset.stations[0]
-
-    assert len(station.frequencies) > 0
-    assert any(freq.mxx is not None for freq in station.frequencies)
-    assert any(freq.mxy is not None for freq in station.frequencies)
-    assert any(freq.myx is not None for freq in station.frequencies)
-    assert any(freq.myy is not None for freq in station.frequencies)
-
-
 def test_read_edi_content_remote_reference_block():
     content = "\n".join(
         [
@@ -1039,16 +995,6 @@ def test_read_edi_content_remote_reference_block():
     assert np.isclose(station.remote_lon, 118.97058333333334)
     assert np.isclose(station.remote_elevation, 645.0)
     assert station.frequencies[0].mxx is not None
-
-
-def test_read_edi_folder_reads_multiple_files():
-    dataset = read_edi_folder("test_files")
-    station_names = {station.name for station in dataset.stations}
-
-    assert len(dataset.stations) >= 4
-    assert "125-116" in station_names
-    assert "175-110" in station_names
-    assert "DM0" in station_names
 
 
 def test_read_edi_file_partial_only_tipper(tmp_path: Path):
@@ -2050,37 +1996,6 @@ def test_build_modem_data_from_stations_uses_common_remote_reference_fallback():
     assert "Пропущены координаты базовой станции" not in result["warning"]
 
 
-def test_build_modem_ws_model_from_stations():
-    dataset = read_edi_file("test_files/125-116.edi")
-    station = dataset.stations[0]
-
-    model = build_modem_ws_model_from_stations(
-        stations=[station],
-        core_cell_size_x=1000.0,
-        core_cell_size_y=1000.0,
-        horizontal_pad_count_x=2,
-        horizontal_pad_first_x=1000.0,
-        horizontal_pad_factor_x=1.5,
-        horizontal_pad_count_y=2,
-        horizontal_pad_first_y=1000.0,
-        horizontal_pad_factor_y=1.5,
-        vertical_count=5,
-        vertical_first=100.0,
-        vertical_factor=1.2,
-        initial_resistivity=100.0,
-    )
-
-    assert model["core_margin_cells"] == 5
-    assert model["dx"].size == 15
-    assert model["dy"].size == 15
-    assert model["dz"].size == 5
-    assert model["res_model"].shape == (5, 15, 15)
-    assert float(model["res_model"][0, 0, 0]) == 100.0
-    assert np.allclose(model["dx"], np.round(model["dx"]))
-    assert np.allclose(model["dy"], np.round(model["dy"]))
-    assert np.allclose(model["dz"], np.round(model["dz"]))
-
-
 def test_build_modem_ws_model_from_stations_ignores_fake_zero_zero_geography_for_local_xy():
     stations = [
         StationData(
@@ -2633,61 +2548,6 @@ def test_build_modem_ws_model_aligns_absolute_topography_with_absolute_station_x
     assert model["res_model"][2, 0, 1] == ocean_value
     assert model["res_model"][0, 1, 1] == air_value
     assert model["res_model"][1, 1, 1] == earth_value
-
-
-def test_modem_ws_model_to_string():
-    dataset = read_edi_file("test_files/125-116.edi")
-    station = dataset.stations[0]
-
-    model = build_modem_ws_model_from_stations(
-        stations=[station],
-        core_cell_size_x=1000.0,
-        core_cell_size_y=1000.0,
-        horizontal_pad_count_x=1,
-        horizontal_pad_first_x=1000.0,
-        horizontal_pad_factor_x=2.0,
-        horizontal_pad_count_y=1,
-        horizontal_pad_first_y=1000.0,
-        horizontal_pad_factor_y=2.0,
-        vertical_count=3,
-        vertical_first=100.0,
-        vertical_factor=2.0,
-        initial_resistivity=50.0,
-    )
-
-    ws_text = modem_ws_model_to_string(
-        dx=model["dx"],
-        dy=model["dy"],
-        dz=model["dz"],
-        res_model=model["res_model"],
-        origin=model["origin"],
-        rotation=model["rotation"],
-    )
-    lines = ws_text.splitlines()
-
-    assert lines[0].startswith("#")
-    assert "LINEAR" in lines[1]
-    header_parts = lines[1].split()
-    assert int(header_parts[0]) == model["dy"].size
-    assert int(header_parts[1]) == model["dx"].size
-    assert len(lines[2].split()) == model["dy"].size
-    assert len(lines[3].split()) == model["dx"].size
-    assert len(lines[4].split()) == model["dz"].size
-
-    nz, ny, nx = model["res_model"].shape
-    index = 5
-    for _ in range(nz):
-        assert lines[index] == ""
-        index += 1
-        for _ in range(nx):
-            assert lines[index] != ""
-            assert len(lines[index].split()) == ny
-            index += 1
-
-    assert lines[index] == ""
-    origin_parts = [float(value) for value in lines[index + 1].split()]
-    assert origin_parts[0] == pytest.approx(model["origin"][1])
-    assert origin_parts[1] == pytest.approx(model["origin"][0])
 
 
 def test_modem_covariance_to_string():

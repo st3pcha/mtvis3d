@@ -82,6 +82,7 @@ def build_app_layout(
                     id="active-profile-store",
                     data={"points": [], "corridor_width_km": 5.0},
                 ),
+                dcc.Store(id="vtk-camera-refit-request"),
                 dmc.Tabs(
                     id="main-tabs",
                     value="model-building",
@@ -943,10 +944,6 @@ def build_app_layout(
                                                                         {
                                                                             "label": "Jet",
                                                                             "value": "jet",
-                                                                        },
-                                                                        {
-                                                                            "label": "Jet_Reversed",
-                                                                            "value": "jet_r",
                                                                         },
                                                                         {
                                                                             "label": "Rainbow",
