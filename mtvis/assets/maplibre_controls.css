@@ -1,0 +1,31 @@
+.js-plotly-plot .maplibregl-map {
+  position: relative;
+  overflow: hidden;
+}
+
+.js-plotly-plot .maplibregl-ctrl-top-left,
+.js-plotly-plot .maplibregl-ctrl-top-right,
+.js-plotly-plot .maplibregl-ctrl-bottom-left,
+.js-plotly-plot .maplibregl-ctrl-bottom-right {
+  position: absolute;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.js-plotly-plot .maplibregl-ctrl-top-left { top: 0; left: 0; }
+.js-plotly-plot .maplibregl-ctrl-top-right { top: 0; right: 0; }
+.js-plotly-plot .maplibregl-ctrl-bottom-left { bottom: 0; left: 0; }
+.js-plotly-plot .maplibregl-ctrl-bottom-right { bottom: 0; right: 0; }
+
+.js-plotly-plot .maplibregl-ctrl {
+  pointer-events: auto;
+}
+
+.js-plotly-plot .maplibregl-ctrl-attrib {
+  margin: 0;
+  padding: 0 6px;
+  line-height: 18px;
+  font-size: 11px;
+  background: rgba(255,255,255,0.82);
+  border-radius: 3px 0 0 0;
+}

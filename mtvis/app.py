@@ -1,0 +1,228 @@
+from mtvis import io_parsers, model_building_helpers, plotly_views, sections_plotting, vtk_render
+from mtvis.app_logging import get_logger, setup_logging
+from mtvis.app_runtime import AppRuntime
+from mtvis.callbacks.analysis_callbacks import register_analysis_callbacks
+from mtvis.callbacks.colorbar_callbacks import register_colorbar_callbacks
+from mtvis.callbacks.model_building_callbacks import register_model_building_callbacks
+from mtvis.callbacks.visualization_callbacks import register_visualization_callbacks
+from mtvis.layout.main_layout import build_app_layout
+from mtvis.layout.slice_tab_layout import build_slice_tab_layout
+from mtvis.mt_data_analysis import InversionAnalysis, parse_femtic_cnv, parse_modular_nlcg_log
+from mtvis.mt_data_structures import MTDataset
+from mtvis import (
+    femtic_export,
+    io_parsers,
+    model_building_helpers,
+    plotly_views,
+    sections_plotting,
+    vtk_render,
+)
+import dash
+import matplotlib
+
+matplotlib.use("Agg")
+
+setup_logging()
+logger = get_logger(__name__)
+
+app = dash.Dash(__name__, title="MTvis3D")
+app.scripts.config.serve_locally = True
+app.css.config.serve_locally = True
+
+COORD_UNITS = "km"
+
+STRINGS = {
+    "ru": {
+        "north": "<b>С</b>",
+        "south": "<b>Ю</b>",
+        "points": "Пункты МТЗ",
+        "distance": "Расстояние (X), км",
+        "period": "Период, с",
+        "col_titles": [
+            "<b>Наблюдённые данные</b>",
+            "<b>Модельные данные</b>",
+            "<b>Невязка</b>",
+        ],
+        "site": "Пикет",
+        "rho_app": "ρ<sub>к</sub>, Ом·м",
+        "rho": "ρ, Ом·м",
+        "hide_high_resistivity_cells": "Скрыть ячейки с ρ ≥ порог",
+        "high_resistivity_threshold": "Порог ρ, Ω⋅m",
+        "axis_settings": "Настройки осей",
+        "axis_label_size": "Размер подписей осей",
+        "tick_label_size": "Размер подписей тиков",
+        "tick_length": "Длина тиков",
+        "axis_label_offset": "Отступ надписей осей",
+        "x_tick_step": "Шаг тиков по X",
+        "y_tick_step": "Шаг тиков по Y",
+        "z_tick_step": "Шаг тиков по Z",
+        "nlcg_label_by_alpha": "Переименовать усл. обозн. по α",
+        "slice_max_depth": "Макс. глубина, км",
+        "slice_hide_air_cells": "Скрыть воздушные ячейки",
+        "slice_equal_axis_scale": "Равный масштаб осей",
+    },
+    "en": {
+        "north": "<b>N</b>",
+        "south": "<b>S</b>",
+        "points": "MT sites",
+        "distance": "Distance (X), km",
+        "period": "Period, s",
+        "col_titles": [
+            "<b>Observed responses</b>",
+            "<b>Model responses</b>",
+            "<b>Residual</b>",
+        ],
+        "site": "Site",
+        "rho_app": "ρ<sub>a</sub>, Ω·m",
+        "rho": "ρ, Ω·m",
+        "hide_high_resistivity_cells": "Hide cells with ρ ≥ threshold",
+        "high_resistivity_threshold": "ρ threshold, Ω⋅m",
+        "axis_settings": "Axis settings",
+        "axis_label_size": "Axis label size",
+        "tick_label_size": "Tick label size",
+        "tick_length": "Tick length",
+        "axis_label_offset": "Axis label offset",
+        "x_tick_step": "X tick step",
+        "y_tick_step": "Y tick step",
+        "z_tick_step": "Z tick step",
+        "nlcg_label_by_alpha": "Legend by α for FEMTIC .cnv",
+        "slice_max_depth": "Max depth, km",
+        "slice_hide_air_cells": "Hide air cells",
+        "slice_equal_axis_scale": "Equal axis scale",
+    },
+}
+
+LABELS = STRINGS["ru"]
+JET_COLORMAP = plotly_views.get_custom_color_map("rainbow_new")
+RDBL_COLORMAP = plotly_views.get_custom_color_map("RdBl")
+
+load_rho_content = io_parsers.load_rho_content
+load_ws_content = io_parsers.load_ws_content
+read_modem_content = io_parsers.read_modem_content
+project_stations_to_model_xy_m = io_parsers.project_stations_to_model_xy_m
+build_modem_ws_model_from_stations = io_parsers.build_modem_ws_model_from_stations
+modem_ws_model_to_string = io_parsers.modem_ws_model_to_string
+modem_covariance_to_string = io_parsers.modem_covariance_to_string
+build_modem_data_from_stations = io_parsers.build_modem_data_from_stations
+read_topography_xyz_content = io_parsers.read_topography_xyz_content
+make_log_period_grid = io_parsers.make_log_period_grid
+
+plotly_views.configure_map_runtime(
+    project_stations_to_model_xy_m_fn=project_stations_to_model_xy_m,
+    logger_obj=logger,
+)
+
+model_building_helpers.configure_runtime(
+    project_stations_to_model_xy_m_fn=project_stations_to_model_xy_m,
+    build_modem_ws_model_from_stations_fn=build_modem_ws_model_from_stations,
+    logger_obj=logger,
+)
+
+runtime = AppRuntime(
+    logger=logger,
+    io_parsers_module=io_parsers,
+    sections_plotting_module=sections_plotting,
+    vtk_render_module=vtk_render,
+    labels=LABELS,
+    jet_colormap=JET_COLORMAP,
+    rdbl_colormap=RDBL_COLORMAP,
+)
+
+slice_tab_layout = build_slice_tab_layout(runtime.clean_values, labels=LABELS)
+
+app.layout = build_app_layout(
+    field_options=runtime.field_options,
+    max_x=runtime.max_x,
+    max_y=runtime.max_y,
+    max_z=runtime.max_z,
+    clean_values=runtime.clean_values,
+    slice_tab_layout=slice_tab_layout,
+    profile_station_info_text=runtime.get_profile_station_info_text(),
+    loaded_grid_name=runtime.loaded_grid_name,
+    cache_dataset=runtime.cache_dataset,
+    error_message=runtime.error_message,
+    create_empty_edi_map_figure=plotly_views.create_empty_edi_map_figure,
+    make_padding_block_editor_rows=model_building_helpers._make_padding_block_editor_rows,
+    create_empty_mesh_slice_figure=plotly_views.create_empty_mesh_slice_figure,
+    labels=LABELS,
+)
+
+register_colorbar_callbacks(app=app, logger=logger)
+
+register_visualization_callbacks(
+    app=app,
+    logger=logger,
+    coord_units=COORD_UNITS,
+    get_runtime_state=runtime.get_runtime_state,
+    clear_loaded_state=runtime.clear_loaded_state,
+    set_runtime_state=runtime.set_runtime_state,
+    refresh_visualization_cache_state=runtime.refresh_visualization_cache_state,
+    get_visualization_meta=runtime.get_visualization_meta,
+    get_profile_station_info_text=runtime.get_profile_station_info_text,
+    decode_uploaded_text=runtime.decode_uploaded_text,
+    load_ws_content=load_ws_content,
+    load_rho_content=load_rho_content,
+    read_modem_content=read_modem_content,
+    inversion_analysis_cls=InversionAnalysis,
+    create_vtk_visualization=runtime.create_vtk_visualization,
+)
+
+register_model_building_callbacks(
+    app=app,
+    logger=logger,
+    MTDataset=MTDataset,
+    read_uploaded_edi_batch=runtime.read_uploaded_edi_batch,
+    read_uploaded_modem_batch=runtime.read_uploaded_modem_batch,
+    create_empty_edi_map_figure=plotly_views.create_empty_edi_map_figure,
+    project_stations_to_model_xy_m=project_stations_to_model_xy_m,
+    recommend_ws_parameters=model_building_helpers._recommend_ws_parameters,
+    recommend_dat_period_grid=model_building_helpers._recommend_dat_period_grid,
+    build_modem_ws_model_from_stations=build_modem_ws_model_from_stations,
+    create_edi_map_figure=plotly_views.create_edi_map_figure,
+    stations_to_store_payload=model_building_helpers.stations_to_store_payload,
+    valid_station_mask=plotly_views._valid_station_mask,
+    stations_from_store_payload=model_building_helpers.stations_from_store_payload,
+    make_log_period_grid=make_log_period_grid,
+    coerce_padding_blocks=model_building_helpers._coerce_padding_blocks,
+    split_counts_even=model_building_helpers._split_counts_even,
+    redistribute_padding_blocks=model_building_helpers._redistribute_padding_blocks,
+    make_padding_block_editor_rows=model_building_helpers._make_padding_block_editor_rows,
+    make_air_block_editor_rows=model_building_helpers._make_air_block_editor_rows,
+    default_air_blocks=model_building_helpers._default_air_blocks,
+    deserialize_preview_model=model_building_helpers._deserialize_preview_model,
+    build_preview_model_from_controls=model_building_helpers._build_preview_model_from_controls,
+    serialize_preview_model=model_building_helpers._serialize_preview_model,
+    model_east_north_edges=model_building_helpers._model_east_north_edges,
+    core_bounds_east_north=model_building_helpers._core_bounds_east_north,
+    draw_grid_slice=plotly_views._draw_grid_slice,
+    create_empty_mesh_slice_figure=plotly_views.create_empty_mesh_slice_figure,
+    modem_ws_model_to_string=modem_ws_model_to_string,
+    modem_covariance_to_string=modem_covariance_to_string,
+    build_modem_data_from_stations=build_modem_data_from_stations,
+    read_modem_content=read_modem_content,
+    read_topography_xyz_content=read_topography_xyz_content,
+    build_femtic_rectangular_meshgen=femtic_export.build_femtic_rectangular_meshgen,
+    build_femtic_observe_data_from_stations=femtic_export.build_femtic_observe_data_from_stations,
+    build_femtic_minimal_obs_site=femtic_export.build_femtic_minimal_obs_site,
+    build_femtic_basic_control=femtic_export.build_femtic_basic_control,
+)
+
+register_analysis_callbacks(
+    app=app,
+    logger=logger,
+    get_runtime_state=runtime.get_runtime_state,
+    get_custom_color_map=plotly_views.get_custom_color_map,
+    create_profile_heatmap_plotly=runtime.create_profile_heatmap_plotly,
+    estimate_profile_heatmap_max_depth=runtime.estimate_profile_heatmap_max_depth,
+    create_multiple_pseudo_sections_plotly=runtime.create_multiple_pseudo_sections_plotly,
+    create_obs_curves_sections_plotly=runtime.create_obs_curves_sections_plotly,
+    create_inversion_rms_plotly=runtime.create_inversion_rms_plotly,
+    parse_modular_nlcg_log=parse_modular_nlcg_log,
+    parse_femtic_cnv=parse_femtic_cnv,
+    create_nlcg_log_figure=runtime.create_nlcg_log_figure,
+    decode_uploaded_text=runtime.decode_uploaded_text,
+    export_vertical_profile_at_station=runtime.export_vertical_profile_at_station,
+)
+
+if __name__ == "__main__":
+    app.run(debug=True, dev_tools_hot_reload=True)

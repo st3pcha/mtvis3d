@@ -1,0 +1,4346 @@
+import base64
+import io
+import subprocess
+import tempfile
+import time
+import zipfile
+from pathlib import Path
+
+import dash
+import dash_mantine_components as dmc
+import numpy as np
+import plotly.graph_objects as go
+from dash import Input, Output, State, ALL, callback_context, html, no_update
+
+from mtvis.mt_data_structures import (
+    apparent_resistivity_from_component,
+    effective_apparent_resistivity,
+)
+from mtvis.io_parsers import _reproject_geographic_surface_axes
+
+
+TOPOGRAPHY_ALIGNMENT_RESIDUAL_THRESHOLD_M = 100.0
+MAKE_DHEXA_MESH_EXE = (
+    Path(__file__).resolve().parents[1] / "bin" / "makeDHexaMesh.exe"
+)
+
+
+def _run_make_dhexa_mesh_package(
+    input_files: dict[str, str],
+    executable_path: Path = MAKE_DHEXA_MESH_EXE,
+    timeout_seconds: int = 1800,
+) -> dict:
+    """Run makeDHexaMesh in an isolated directory and return one ZIP download."""
+    executable_path = Path(executable_path)
+    if not executable_path.is_file():
+        raise RuntimeError(f"makeDHexaMesh.exe не найден: {executable_path}")
+
+    started_at = time.perf_counter()
+    with tempfile.TemporaryDirectory(prefix="mtvis_femtic_") as temp_directory:
+        work_directory = Path(temp_directory)
+        for file_name, content in input_files.items():
+            (work_directory / file_name).write_text(
+                content,
+                encoding="utf-8",
+                newline="\n",
+            )
+
+        try:
+            completed = subprocess.run(
+                [str(executable_path)],
+                cwd=work_directory,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout_seconds,
+                check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except subprocess.TimeoutExpired as error:
+            raise RuntimeError(
+                f"makeDHexaMesh не завершился за {timeout_seconds} с"
+            ) from error
+
+        log_text = "\n".join(
+            part.strip() for part in (completed.stdout, completed.stderr) if part.strip()
+        )
+        if completed.returncode != 0:
+            log_tail = log_text[-2000:] or "вывод программы отсутствует"
+            raise RuntimeError(
+                f"makeDHexaMesh завершился с кодом {completed.returncode}: {log_tail}"
+            )
+
+        output_names = [
+            "mesh.dat",
+            "resistivity_block_iter0.dat",
+            "MeshData.vtk",
+        ]
+        if "topo.xyz" in input_files:
+            output_names.append("depth.vtk")
+        missing = [
+            file_name
+            for file_name in output_names
+            if not (work_directory / file_name).is_file()
+        ]
+        if missing:
+            raise RuntimeError(
+                "makeDHexaMesh не создал ожидаемые файлы: " + ", ".join(missing)
+            )
+
+        log_name = "makeDHexaMesh.log"
+        (work_directory / log_name).write_text(
+            log_text + ("\n" if log_text else ""),
+            encoding="utf-8",
+            newline="\n",
+        )
+        archive_names = [*input_files, *output_names, log_name]
+        archive_buffer = io.BytesIO()
+        with zipfile.ZipFile(
+            archive_buffer,
+            mode="w",
+            compression=zipfile.ZIP_DEFLATED,
+        ) as archive:
+            for file_name in archive_names:
+                archive.write(work_directory / file_name, arcname=file_name)
+
+    return {
+        "download": {
+            "content": base64.b64encode(archive_buffer.getvalue()).decode("ascii"),
+            "filename": "femtic_model.zip",
+            "type": "application/zip",
+            "base64": True,
+        },
+        "file_names": archive_names,
+        "elapsed_seconds": time.perf_counter() - started_at,
+    }
+
+
+def _read_topography_disk_path(raw_path) -> tuple:
+    """Read a relief file directly from a server-side path."""
+    cleaned = (raw_path or "").strip().strip('"').strip("'").strip()
+    if not cleaned:
+        raise ValueError("Не указан путь к файлу рельефа")
+    file_path = Path(cleaned)
+    if not file_path.is_file():
+        raise ValueError(f"Файл не найден: {cleaned}")
+    return (
+        file_path.read_text(encoding="utf-8", errors="ignore"),
+        file_path.name,
+    )
+
+
+def _relief_bounds_in_station_frame(meta, station_epsg):
+    """Return relief bounds expressed in the station projection frame."""
+    meta = meta if isinstance(meta, dict) else {}
+    x_min = float(meta.get("x_min", np.nan))
+    x_max = float(meta.get("x_max", np.nan))
+    y_min = float(meta.get("y_min", np.nan))
+    y_max = float(meta.get("y_max", np.nan))
+    if str(meta.get("coordinate_system", "")).lower() == "geographic":
+        reprojected = _reproject_geographic_surface_axes(
+            meta,
+            int(meta.get("nx", 0) or 0),
+            int(meta.get("ny", 0) or 0),
+            station_epsg,
+        )
+        if reprojected is not None:
+            east_axis, north_axis = reprojected
+            x_min = float(np.min(east_axis))
+            x_max = float(np.max(east_axis))
+            y_min = float(np.min(north_axis))
+            y_max = float(np.max(north_axis))
+    return x_min, x_max, y_min, y_max
+
+
+def topography_alignment_warning_text(model) -> str:
+    """Return a shared preview/export warning for relief misalignment."""
+    if not isinstance(model, dict) or not model.get("topography_active"):
+        return ""
+    try:
+        residual = float(model.get("topography_alignment_residual_m", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        return ""
+    if (
+        not np.isfinite(residual)
+        or residual <= TOPOGRAPHY_ALIGNMENT_RESIDUAL_THRESHOLD_M
+    ):
+        return ""
+
+    used_epsg = model.get("topography_projected_with_epsg")
+    if str(model.get("topography_coordinate_system", "")).lower() == "geographic":
+        relief_crs_text = (
+            f"Рельеф спроецирован в EPSG:{used_epsg} (как у станций)."
+            if used_epsg
+            else "Рельеф задан географическими координатами."
+        )
+    else:
+        relief_crs_text = (
+            "Координаты рельефа приняты как есть (проекция файла не задана)."
+        )
+    return (
+        f"Совмещение рельефа со станциями: невязка ≈ {residual:.0f} м "
+        f"(превышает порог {int(TOPOGRAPHY_ALIGNMENT_RESIDUAL_THRESHOLD_M)} м). "
+        f"{relief_crs_text} Проверьте проекцию/зону файла рельефа."
+    )
+
+
+def _air_overshoot_text(model) -> str:
+    try:
+        overshoot = float(model.get("air_overshoot_height_m", 0.0) or 0.0)
+        actual = float(model.get("air_top_cell_m", 0.0) or 0.0)
+    except (AttributeError, TypeError, ValueError):
+        return ""
+    if (
+        not np.isfinite(overshoot)
+        or not np.isfinite(actual)
+        or overshoot <= 1.0
+        or actual <= 0.0
+    ):
+        return ""
+    nominal = actual + overshoot
+    return (
+        f"Воздух покрывает рельеф; верхний слой ячеек обрезан на "
+        f"{overshoot:.0f} м ({nominal:.0f}−{overshoot:.0f}="
+        f"{actual:.0f} м)."
+    )
+
+
+def topography_air_budget_text(model) -> str:
+    """Return a shared warning when configured air blocks do not fit cleanly."""
+    if not isinstance(model, dict) or not model.get("topography_active"):
+        return ""
+    try:
+        autofill = float(model.get("air_autofill_height_m", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        autofill = 0.0
+    try:
+        excess = int(model.get("air_excess_cells_dropped", 0) or 0)
+    except (TypeError, ValueError):
+        excess = 0
+    try:
+        overshoot = float(model.get("air_overshoot_height_m", 0.0) or 0.0)
+    except (TypeError, ValueError):
+        overshoot = 0.0
+
+    parts = []
+    if np.isfinite(autofill) and autofill > 1e-6:
+        parts.append(
+            f"Воздух не покрывает весь рельеф: автоматически добавлено "
+            f"{autofill:.0f} м одной ячейкой — добавьте слои/ячейки воздуха."
+        )
+    if excess > 0:
+        parts.append(
+            f"{excess} лишних воздушных слоёв выше рельефа отброшено — "
+            "уменьшите число ячеек."
+        )
+    if np.isfinite(overshoot) and overshoot > 1.0 and excess == 0:
+        parts.append(_air_overshoot_text(model))
+    return " ".join(part for part in parts if part)
+
+
+def ocean_diagnostic_messages(model, dat_result=None):
+    """Return concise sea diagnostics as ``(text, warning)`` pairs."""
+    if not isinstance(model, dict) or not model.get("topography_active"):
+        return []
+
+    mode = str(model.get("ocean_mode", "none") or "none")
+    negative_nodes = int(model.get("topography_negative_node_count", 0) or 0)
+    if mode == "none":
+        if negative_nodes <= 0:
+            return []
+        return [(
+            f"Море отключено: {negative_nodes} отрицательных отметок рельефа "
+            "считаются сушей.",
+            False,
+        )]
+
+    whole_error = float(model.get("ocean_conductance_error_percent", 0.0) or 0.0)
+    core_error = float(
+        model.get("ocean_conductance_core_error_percent", 0.0) or 0.0
+    )
+    mixed = int(model.get("ocean_mixed_cell_count", 0) or 0)
+    mixed_core = int(model.get("ocean_mixed_core_cell_count", 0) or 0)
+    messages = [(
+        f"Море: погрешность суммарной проводимости {whole_error:+.2f}% по всей "
+        f"сетке и {core_error:+.2f}% в рабочей области; пограничных ячеек "
+        f"{mixed}, из них {mixed_core} в рабочей области.",
+        abs(whole_error) > 10.0 or abs(core_error) > 5.0,
+    )]
+
+    extrapolated = int(model.get("ocean_extrapolated_model_cells", 0) or 0)
+    if extrapolated > 0:
+        messages.append((
+            f"Море вышло за покрытие файла рельефа в {extrapolated} ячейках; "
+            "там использованы крайние значения файла.",
+            True,
+        ))
+
+    wet_names = []
+    if isinstance(dat_result, dict):
+        wet_names = list(dat_result.get("water_station_names") or [])
+    if not wet_names:
+        wet_names = list(model.get("ocean_wet_station_names") or [])
+    if wet_names:
+        shown = ", ".join(str(name) for name in wet_names[:8])
+        suffix = "…" if len(wet_names) > 8 else ""
+        messages.append((
+            f"Станции над водой ({len(wet_names)}): {shown}{suffix}. Проверьте "
+            "выбранное положение станции: поверхность воды или дно.",
+            True,
+        ))
+
+    rock_cap = float(model.get("ocean_max_rock_above_water_m", 0.0) or 0.0)
+    if rock_cap > 0.0:
+        messages.append((
+            f"Максимальная положительная отметка в ячейке с расчётной водой: "
+            f"{rock_cap:.1f} м. Проверьте береговые ячейки.",
+            True,
+        ))
+
+    recommended = float(model.get("ocean_recommended_first_cell_m", 0.0) or 0.0)
+    if recommended > 0.0:
+        messages.append((
+            f"Рекомендуемая толщина первой подводной ячейки: не более "
+            f"{recommended:.1f} м.",
+            False,
+        ))
+    return messages
+
+
+def _topography_relief_extremes_text(model) -> str:
+    if not isinstance(model, dict) or not model.get("topography_active"):
+        return ""
+    extremes = model.get("relief_extremes_m")
+    if not isinstance(extremes, dict) or not extremes:
+        return ""
+
+    def _range_text(lower_key, upper_key):
+        lower = extremes.get(lower_key)
+        upper = extremes.get(upper_key)
+        if lower is None or upper is None:
+            return None
+        return f"{float(lower):.0f}..{float(upper):.0f} м"
+
+    pieces = []
+    for label, lower_key, upper_key in (
+        ("станции", "site_min", "site_max"),
+        ("ядро", "core_min", "core_max"),
+        ("паддинг", "pad_min", "pad_max"),
+    ):
+        value = _range_text(lower_key, upper_key)
+        if value:
+            pieces.append(f"{label} {value}")
+    return "Высота рельефа: " + ", ".join(pieces) + "." if pieces else ""
+
+
+def _topography_air_info_children(model):
+    if not isinstance(model, dict) or not model.get("topography_active"):
+        return []
+
+    info_lines = []
+    relief = _topography_relief_extremes_text(model)
+    if relief:
+        info_lines.append(relief)
+    info_lines.append(
+        f"Слоёв воздуха: {int(model.get('topography_air_layers', 0) or 0)}."
+    )
+    step_all = float(model.get("max_adjacent_relief_step_m", 0.0) or 0.0)
+    step_core = float(model.get("max_core_adjacent_relief_step_m", 0.0) or 0.0)
+    if step_all > 0.0:
+        info_lines.append(
+            f"Макс. перепад высот соседних ячеек: ядро {step_core:.0f} м, "
+            f"всего {step_all:.0f} м."
+        )
+
+    children = [
+        dmc.Alert(
+            html.Div([html.Div(line) for line in info_lines]),
+            color="gray",
+            variant="light",
+            style={"marginTop": "6px"},
+        )
+    ]
+    warning = topography_air_budget_text(model)
+    excess = int(model.get("air_excess_cells_dropped", 0) or 0)
+    autofill = float(model.get("air_autofill_height_m", 0.0) or 0.0)
+    if warning and (excess > 0 or autofill > 1e-6):
+        children.append(
+            dmc.Alert(
+                warning,
+                color="red",
+                variant="light",
+                style={"marginTop": "6px"},
+            )
+        )
+    elif warning:
+        children.append(
+            dmc.Alert(
+                warning,
+                color="yellow",
+                variant="light",
+                style={"marginTop": "6px"},
+            )
+        )
+    return children
+
+
+def register_model_building_callbacks(
+    app,
+    logger,
+    MTDataset,
+    read_uploaded_edi_batch,
+    read_uploaded_modem_batch,
+    create_empty_edi_map_figure,
+    project_stations_to_model_xy_m,
+    recommend_ws_parameters,
+    recommend_dat_period_grid,
+    build_modem_ws_model_from_stations,
+    create_edi_map_figure,
+    stations_to_store_payload,
+    valid_station_mask,
+    stations_from_store_payload,
+    make_log_period_grid,
+    coerce_padding_blocks,
+    split_counts_even,
+    redistribute_padding_blocks,
+    make_padding_block_editor_rows,
+    make_air_block_editor_rows,
+    default_air_blocks,
+    deserialize_preview_model,
+    build_preview_model_from_controls,
+    serialize_preview_model,
+    model_east_north_edges,
+    core_bounds_east_north,
+    draw_grid_slice,
+    create_empty_mesh_slice_figure,
+    modem_ws_model_to_string,
+    modem_covariance_to_string,
+    build_modem_data_from_stations,
+    read_modem_content,
+    read_topography_xyz_content,
+    build_femtic_rectangular_meshgen,
+    build_femtic_observe_data_from_stations,
+    build_femtic_minimal_obs_site,
+    build_femtic_basic_control,
+):
+    def _normalize_model_building_source_kind(source_kind):
+        if isinstance(source_kind, dict):
+            source_kind = source_kind.get("kind")
+        return "modem_dat" if str(source_kind or "").strip().lower() == "modem_dat" else "edi"
+
+    def _default_wave_sign_for_source(source_kind):
+        return "+"
+
+    def _normalize_wave_sign_text(value, default="+"):
+        sign = str(value or "").strip()
+        return sign if sign in {"+", "-"} else default
+
+    def _wave_sign_label(sign):
+        normalized = _normalize_wave_sign_text(sign)
+        return f"exp({normalized}iωt)"
+
+    def _wave_sign_source_label(value):
+        normalized = str(value or "").strip().lower()
+        mapping = {
+            "header": "from file header",
+            "inferred_from_impedance": "inferred from Zxy/Zyx",
+            "default": "default",
+            "edi_default": "default",
+        }
+        return mapping.get(normalized, "")
+
+    def _format_wave_sign_summary(
+        *,
+        impedance_sign,
+        tipper_sign=None,
+        magnetic_sign=None,
+        prefix="TF convention",
+        source_label="",
+    ):
+        parts = [f"Z {_wave_sign_label(impedance_sign)}"]
+        if tipper_sign is not None:
+            parts.append(f"T {_wave_sign_label(tipper_sign)}")
+        if magnetic_sign is not None:
+            parts.append(f"M {_wave_sign_label(magnetic_sign)}")
+        text = f"{prefix}: " + ", ".join(parts)
+        if source_label:
+            text += f" ({source_label})"
+        return text
+
+    def _normalized_export_basename(value):
+        raw = str(value or "").strip()
+        if not raw:
+            return "start_model"
+        suffix_lower = raw.lower()
+        for ext in (".ws", ".dat", ".cov", ".inp", ".txt"):
+            if suffix_lower.endswith(ext):
+                raw = raw[: -len(ext)]
+                break
+        raw = raw.strip().rstrip(".")
+        return raw or "start_model"
+
+    def _decode_uploaded_text_payload(uploaded_content):
+        if not uploaded_content:
+            raise ValueError("Uploaded file content is empty")
+        try:
+            _, encoded_payload = str(uploaded_content).split(",", 1)
+        except ValueError as error:
+            raise ValueError("Invalid uploaded file payload") from error
+
+        try:
+            raw_bytes = base64.b64decode(encoded_payload)
+        except (ValueError, TypeError) as error:
+            raise ValueError("Failed to decode uploaded file payload") from error
+
+        for encoding in ("utf-8-sig", "utf-8", "cp1251", "latin-1"):
+            try:
+                return raw_bytes.decode(encoding)
+            except UnicodeDecodeError:
+                continue
+        raise ValueError("Could not decode uploaded text file")
+
+    def _augment_topography_meta_with_station_coverage(meta, stations_payload):
+        meta_copy = dict(meta or {})
+        stations = stations_from_store_payload(stations_payload)
+        if not stations:
+            meta_copy["covers_station_extent"] = None
+            return meta_copy
+
+        x_values = []
+        y_values = []
+        model_epsg = meta_copy.get("model_epsg")
+        use_projected_station_coordinates = (
+            str(meta_copy.get("coordinate_system", "")).lower() == "geographic"
+            and model_epsg is not None
+        )
+        if use_projected_station_coordinates:
+            try:
+                projection = project_stations_to_model_xy_m(
+                    stations=stations,
+                    model_epsg=int(model_epsg),
+                )
+                east_values = np.asarray(projection.get("east", []), dtype=float)
+                north_values = np.asarray(projection.get("north", []), dtype=float)
+                valid_mask = np.isfinite(east_values) & np.isfinite(north_values)
+                x_values = east_values[valid_mask].tolist()
+                y_values = north_values[valid_mask].tolist()
+            except (TypeError, ValueError, RuntimeError):
+                x_values = []
+                y_values = []
+
+        if not x_values or not y_values:
+            for station in stations:
+                try:
+                    x_value = float(station.x)
+                    y_value = float(station.y)
+                except (TypeError, ValueError):
+                    continue
+                if np.isfinite(x_value) and np.isfinite(y_value):
+                    x_values.append(x_value)
+                    y_values.append(y_value)
+
+        if not x_values or not y_values:
+            meta_copy["covers_station_extent"] = None
+            return meta_copy
+
+        station_x_min = float(np.min(x_values))
+        station_x_max = float(np.max(x_values))
+        station_y_min = float(np.min(y_values))
+        station_y_max = float(np.max(y_values))
+        meta_copy.update(
+            {
+                "station_x_min": station_x_min,
+                "station_x_max": station_x_max,
+                "station_y_min": station_y_min,
+                "station_y_max": station_y_max,
+                "covers_station_extent": bool(
+                    station_x_min >= float(meta_copy.get("x_min", station_x_min))
+                    and station_x_max <= float(meta_copy.get("x_max", station_x_max))
+                    and station_y_min >= float(meta_copy.get("y_min", station_y_min))
+                    and station_y_max <= float(meta_copy.get("y_max", station_y_max))
+                ),
+            }
+        )
+        return meta_copy
+
+    def _augment_topography_meta_with_model_coverage(meta, preview_model_data):
+        meta_copy = dict(meta or {})
+        preview_model = deserialize_preview_model(preview_model_data)
+        if not preview_model:
+            meta_copy["covers_model_extent"] = None
+            meta_copy["clipped_model_cells_estimate"] = None
+            meta_copy["uncovered_model_sides"] = []
+            return meta_copy
+
+        dx = np.asarray(preview_model.get("dx", []), dtype=float)
+        dy = np.asarray(preview_model.get("dy", []), dtype=float)
+        if dx.size == 0 or dy.size == 0:
+            meta_copy["covers_model_extent"] = None
+            meta_copy["clipped_model_cells_estimate"] = None
+            meta_copy["uncovered_model_sides"] = []
+            return meta_copy
+
+        origin = preview_model.get("origin", (0.0, 0.0, 0.0))
+        try:
+            origin_x = float(origin[0])
+            origin_y = float(origin[1])
+        except (TypeError, ValueError, IndexError):
+            meta_copy["covers_model_extent"] = None
+            meta_copy["clipped_model_cells_estimate"] = None
+            meta_copy["uncovered_model_sides"] = []
+            return meta_copy
+
+        try:
+            center_east = float(preview_model.get("center_east", np.nan))
+        except (TypeError, ValueError):
+            center_east = float(np.nan)
+        try:
+            center_north = float(preview_model.get("center_north", np.nan))
+        except (TypeError, ValueError):
+            center_north = float(np.nan)
+
+        if not np.isfinite(center_east):
+            center_east = 0.0
+        if not np.isfinite(center_north):
+            center_north = 0.0
+
+        topo_x_min, topo_x_max, topo_y_min, topo_y_max = (
+            _relief_bounds_in_station_frame(
+                meta_copy, preview_model.get("projection_epsg")
+            )
+        )
+        if not (
+            np.isfinite(topo_x_min)
+            and np.isfinite(topo_x_max)
+            and np.isfinite(topo_y_min)
+            and np.isfinite(topo_y_max)
+        ):
+            meta_copy["covers_model_extent"] = None
+            meta_copy["clipped_model_cells_estimate"] = None
+            meta_copy["uncovered_model_sides"] = []
+            return meta_copy
+
+        x_edges = center_east + origin_x + np.concatenate(([0.0], np.cumsum(dx)))
+        y_edges = center_north + origin_y + np.concatenate(([0.0], np.cumsum(dy)))
+        x_centers = 0.5 * (x_edges[:-1] + x_edges[1:])
+        y_centers = 0.5 * (y_edges[:-1] + y_edges[1:])
+
+        covers_model_extent = bool(
+            float(x_edges[0]) >= topo_x_min
+            and float(x_edges[-1]) <= topo_x_max
+            and float(y_edges[0]) >= topo_y_min
+            and float(y_edges[-1]) <= topo_y_max
+        )
+        clipped_model_cells = int(
+            np.count_nonzero(
+                (x_centers[None, :] < topo_x_min)
+                | (x_centers[None, :] > topo_x_max)
+                | (y_centers[:, None] < topo_y_min)
+                | (y_centers[:, None] > topo_y_max)
+            )
+        )
+
+        uncovered_sides = []
+        tolerance = 1e-9
+        if float(x_edges[0]) < topo_x_min - tolerance:
+            uncovered_sides.append("запад")
+        if float(x_edges[-1]) > topo_x_max + tolerance:
+            uncovered_sides.append("восток")
+        if float(y_edges[0]) < topo_y_min - tolerance:
+            uncovered_sides.append("юг")
+        if float(y_edges[-1]) > topo_y_max + tolerance:
+            uncovered_sides.append("север")
+
+        meta_copy.update(
+            {
+                "model_x_min": float(x_edges[0]),
+                "model_x_max": float(x_edges[-1]),
+                "model_y_min": float(y_edges[0]),
+                "model_y_max": float(y_edges[-1]),
+                "covers_model_extent": covers_model_extent,
+                "clipped_model_cells_estimate": clipped_model_cells,
+                "uncovered_model_sides": uncovered_sides,
+            }
+        )
+        return meta_copy
+
+    def _topography_stats_children(meta):
+        if not meta:
+            return html.Div()
+
+        def _fmt(value):
+            if value is None:
+                return "n/a"
+            try:
+                parsed = float(value)
+            except (TypeError, ValueError):
+                return str(value)
+            return f"{parsed:.6g}"
+
+        contents = []
+        if bool(meta.get("has_relief")):
+            contents.append("высоты суши")
+        if bool(meta.get("has_bathymetry")):
+            contents.append("глубины моря")
+        if not contents:
+            contents.append("значения около нуля")
+
+        station_coverage_state = meta.get("covers_station_extent")
+        if station_coverage_state is True:
+            station_coverage_text = "Покрытие станций: файл рельефа покрывает область станций."
+            station_coverage_style = {"color": "#065f46", "fontSize": "0.9rem"}
+        elif station_coverage_state is False:
+            station_coverage_text = "Покрытие станций: файл рельефа не покрывает часть станций."
+            station_coverage_style = {"color": "#b91c1c", "fontSize": "0.9rem"}
+        else:
+            station_coverage_text = "Покрытие станций: пока не удалось проверить."
+            station_coverage_style = {"color": "#6b7280", "fontSize": "0.9rem"}
+
+        model_coverage_state = meta.get("covers_model_extent")
+        uncovered_model_sides = [str(side) for side in (meta.get("uncovered_model_sides") or []) if side]
+        clipped_model_cells = int(meta.get("clipped_model_cells_estimate", 0) or 0)
+        if model_coverage_state is True:
+            model_coverage_text = "Покрытие сетки модели: файл рельефа покрывает текущую сетку."
+            model_coverage_style = {"color": "#065f46", "fontSize": "0.9rem"}
+        elif model_coverage_state is False:
+            missing_sides_text = (
+                f" Не хватает покрытия со сторон: {', '.join(uncovered_model_sides)}."
+                if uncovered_model_sides
+                else ""
+            )
+            clipped_suffix = (
+                f" По краям будут использованы крайние значения файла примерно для {clipped_model_cells} ячеек."
+                if clipped_model_cells > 0
+                else ""
+            )
+            model_coverage_text = (
+                "Покрытие сетки модели: файл рельефа не покрывает всю текущую сетку."
+                f"{missing_sides_text}{clipped_suffix}"
+            )
+            model_coverage_style = {"color": "#92400e", "fontSize": "0.9rem"}
+        else:
+            model_coverage_text = "Покрытие сетки модели: будет проверено после расчета текущей сетки."
+            model_coverage_style = {"color": "#6b7280", "fontSize": "0.9rem"}
+
+        if station_coverage_state is False:
+            readiness_text = (
+                "Генерация с учетом рельефа и глубин недоступна, пока файл не покроет все станции."
+            )
+            readiness_style = {"color": "#b91c1c", "fontSize": "0.9rem"}
+        elif model_coverage_state is False:
+            readiness_text = (
+                "Файл можно использовать, но вне покрытия будут взяты крайние значения файла рельефа."
+            )
+            readiness_style = {"color": "#92400e", "fontSize": "0.9rem"}
+        else:
+            readiness_text = (
+                "Файл рельефа готов для генерации модели с учетом рельефа и глубин."
+            )
+            readiness_style = {"color": "#065f46", "fontSize": "0.9rem"}
+
+        if str(meta.get("coordinate_system", "")).lower() == "geographic":
+            relief_epsg = meta.get("model_epsg")
+            crs_text = (
+                f"Координаты файла: географические → EPSG:{relief_epsg}"
+                if relief_epsg is not None
+                else "Координаты файла: географические"
+            )
+        else:
+            crs_text = "Координаты файла: проекционные (зона не задана)"
+
+        children = [
+            html.Div(
+                f"Сетка: {int(meta.get('nx', 0))} x {int(meta.get('ny', 0))} узлов, строк {int(meta.get('rows_count', 0))}",
+                style={"fontWeight": 500},
+            ),
+            html.Div(crs_text, style={"color": "#6b7280", "fontSize": "0.9rem"}),
+            html.Div(
+                "Значения из файла рельефа (не из сетки модели):",
+                style={
+                    "color": "#6b7280",
+                    "fontSize": "0.9rem",
+                    "fontStyle": "italic",
+                },
+            ),
+            html.Div(
+                f"X: {_fmt(meta.get('x_min'))} .. {_fmt(meta.get('x_max'))} м, шаг {_fmt(meta.get('spacing_x'))} м",
+                style={"color": "#6b7280", "fontSize": "0.9rem"},
+            ),
+            html.Div(
+                f"Y: {_fmt(meta.get('y_min'))} .. {_fmt(meta.get('y_max'))} м, шаг {_fmt(meta.get('spacing_y'))} м",
+                style={"color": "#6b7280", "fontSize": "0.9rem"},
+            ),
+            html.Div(
+                f"Z (высоты файла): {_fmt(meta.get('z_min'))} .. {_fmt(meta.get('z_max'))} м",
+                style={"color": "#6b7280", "fontSize": "0.9rem"},
+            ),
+            html.Div(
+                f"Содержимое: {', '.join(contents)}",
+                style={"color": "#6b7280", "fontSize": "0.9rem"},
+            ),
+            html.Div(station_coverage_text, style=station_coverage_style),
+            html.Div(model_coverage_text, style=model_coverage_style),
+            html.Div(readiness_text, style=readiness_style),
+        ]
+        skipped_lines = int(meta.get("skipped_lines_count", 0) or 0)
+        if skipped_lines > 0:
+            children.insert(
+                5,
+                html.Div(
+                    f"Пропущено строк при чтении: {skipped_lines}",
+                    style={"color": "#92400e", "fontSize": "0.9rem"},
+                ),
+            )
+
+        if int(meta.get("nx", 0)) * int(meta.get("ny", 0)) > 16000:
+            children.append(
+                html.Div(
+                    "На карте рельеф прорежён для визуализации "
+                    "(в расчёте модели используется полный файл).",
+                    style={"color": "#6b7280", "fontSize": "0.9rem"},
+                )
+            )
+
+        return dmc.Alert(
+            html.Div(children, style={"display": "grid", "gap": "4px"}),
+            color="gray",
+            variant="light",
+        )
+
+    @app.callback(
+        Output("dat-use-error-floor", "disabled"),
+        Output("dat-use-error-ceil", "disabled"),
+        Input("model-building-source-kind", "data"),
+    )
+    def update_dat_error_checkbox_availability(source_kind_data):
+        is_modem_dat = _normalize_model_building_source_kind(source_kind_data) == "modem_dat"
+        return is_modem_dat, is_modem_dat
+
+    def _read_model_building_source_dataset(
+        source_kind,
+        edi_contents,
+        edi_filenames,
+        dat_contents,
+        dat_filenames,
+    ):
+        normalized_kind = _normalize_model_building_source_kind(source_kind)
+        if normalized_kind == "modem_dat":
+            dataset, imported_count, skipped = read_uploaded_modem_batch(
+                uploaded_contents=dat_contents,
+                uploaded_filenames=dat_filenames,
+            )
+            return dataset, imported_count, skipped, normalized_kind, "ModEM .dat"
+
+        dataset, imported_count, skipped = read_uploaded_edi_batch(
+            uploaded_contents=edi_contents,
+            uploaded_filenames=edi_filenames,
+        )
+        return dataset, imported_count, skipped, normalized_kind, "EDI"
+
+    def _populate_projected_station_xy(dataset):
+        if not dataset.stations:
+            return None
+
+        raw_latitudes = np.array([station.lat for station in dataset.stations], dtype=float)
+        raw_longitudes = np.array([station.lon for station in dataset.stations], dtype=float)
+        coord_mask = valid_station_mask(raw_latitudes, raw_longitudes)
+        if not coord_mask.size or not np.any(coord_mask):
+            return None
+
+        projection = project_stations_to_model_xy_m(
+            stations=dataset.stations,
+            model_epsg=None,
+        )
+        projection_mask = np.asarray(projection.get("valid_mask", np.array([])), dtype=bool)
+        projection_east = np.asarray(projection.get("east", np.array([])), dtype=float)
+        projection_north = np.asarray(projection.get("north", np.array([])), dtype=float)
+        valid_index = 0
+        for station_index, station in enumerate(dataset.stations):
+            if station_index < projection_mask.size and projection_mask[station_index]:
+                if valid_index < projection_east.size and valid_index < projection_north.size:
+                    station.x = float(projection_east[valid_index])
+                    station.y = float(projection_north[valid_index])
+                valid_index += 1
+        return projection
+
+    @app.callback(
+        [
+            Output("model-building-graph", "figure"),
+            Output("edi-import-status", "children"),
+            Output("edi-stations-store", "data"),
+            Output("model-building-source-kind", "data"),
+            Output("model-building-meta-store", "data"),
+            Output("edi-recenter-target", "data"),
+            Output("edi-recenter-timer", "disabled"),
+            Output("edi-recenter-timer", "n_intervals"),
+            Output("ws-cells-between-points", "value"),
+            Output("ws-origin-easting", "value"),
+            Output("ws-origin-northing", "value"),
+            Output("ws-core-cell-size-x", "value"),
+            Output("ws-core-count-x", "value"),
+            Output("ws-margin-n-x", "value"),
+            Output("ws-margin-s-x", "value"),
+            Output("ws-pad-count-x", "children"),
+            Output("ws-pad-first-x", "value"),
+            Output("ws-pad-factor-x", "value"),
+            Output("ws-pad-blocks-x-store", "data"),
+            Output("ws-core-cell-size-y", "value"),
+            Output("ws-core-count-y", "value"),
+            Output("ws-margin-e-y", "value"),
+            Output("ws-margin-w-y", "value"),
+            Output("ws-pad-count-y", "children"),
+            Output("ws-pad-first-y", "value"),
+            Output("ws-pad-factor-y", "value"),
+            Output("ws-pad-blocks-y-store", "data"),
+            Output("ws-vertical-count", "children"),
+            Output("ws-vertical-first", "value"),
+            Output("ws-vertical-factor", "value"),
+            Output("ws-vertical-blocks-store", "data"),
+            Output("ws-initial-resistivity", "value"),
+            Output("dat-period-min", "value"),
+            Output("dat-period-max", "value"),
+            Output("dat-periods-per-decade", "value"),
+        ],
+        [
+            Input("edi-upload", "contents"),
+            Input("model-building-dat-upload", "contents"),
+        ],
+        [
+            State("edi-upload", "filename"),
+            State("model-building-dat-upload", "filename"),
+            State("edi-basemap-style", "value"),
+            State("edi-station-label-mode", "value"),
+            State("ws-depth-factor", "value"),
+        ],
+        prevent_initial_call=True,
+    )
+    def import_model_building_data_callback(
+        edi_uploaded_contents,
+        dat_uploaded_contents,
+        edi_uploaded_filenames,
+        dat_uploaded_filenames,
+        basemap_style,
+        station_label_mode,
+        depth_factor_value,
+    ):
+        triggered = callback_context.triggered_id
+        source_kind = "modem_dat" if triggered == "model-building-dat-upload" else "edi"
+        if source_kind == "modem_dat" and not dat_uploaded_contents:
+            raise dash.exceptions.PreventUpdate
+        if source_kind == "edi" and not edi_uploaded_contents:
+            raise dash.exceptions.PreventUpdate
+
+        merged_dataset, imported_count, skipped, source_kind, source_label = _read_model_building_source_dataset(
+            source_kind=source_kind,
+            edi_contents=edi_uploaded_contents,
+            edi_filenames=edi_uploaded_filenames,
+            dat_contents=dat_uploaded_contents,
+            dat_filenames=dat_uploaded_filenames,
+        )
+
+        if not merged_dataset.stations:
+            err_text = "; ".join(skipped[:4]) if skipped else f"нет валидных файлов {source_label}"
+            return (
+                create_empty_edi_map_figure("Импорт не удался", map_style=basemap_style),
+                html.Div(
+                    f"Не удалось импортировать данные ({err_text})",
+                    style={"color": "#b91c1c", "fontWeight": 500},
+                ),
+                [],
+                {"kind": source_kind},
+                {},
+                None,
+                True,
+                0,
+                no_update,
+                no_update,
+                no_update,
+                no_update,
+                no_update,
+                no_update,
+                no_update,
+                no_update,
+                no_update,
+                no_update,
+                no_update,
+                no_update,
+                no_update,
+                no_update,
+                no_update,
+                no_update,
+                no_update,
+                no_update,
+                no_update,
+                no_update,
+                no_update,
+                no_update,
+                no_update,
+                no_update,
+                no_update,
+                no_update,
+                no_update,
+            )
+
+        raw_latitudes = np.array([station.lat for station in merged_dataset.stations], dtype=float)
+        raw_longitudes = np.array([station.lon for station in merged_dataset.stations], dtype=float)
+        coord_mask = valid_station_mask(raw_latitudes, raw_longitudes)
+        valid_lats = raw_latitudes[coord_mask]
+        valid_lons = raw_longitudes[coord_mask]
+
+        projection = None
+        if valid_lats.size:
+            projection = _populate_projected_station_xy(merged_dataset)
+
+        merged_dataset.stations.sort(key=lambda station: station.x)
+        default_origin_east = None
+        default_origin_north = None
+        if source_kind == "modem_dat" and not valid_lats.size:
+            default_origin_east = 0.0
+            default_origin_north = 0.0
+
+        recommended_ws = recommend_ws_parameters(
+            merged_dataset.stations,
+            default_rho=100.0,
+            cells_between_points=5.0,
+            local_origin_east=default_origin_east,
+            local_origin_north=default_origin_north,
+            depth_factor=depth_factor_value,
+        )
+        recommended_dat = recommend_dat_period_grid(merged_dataset.stations)
+        period_values = np.array(
+            [
+                float(freq_data.period)
+                for station in merged_dataset.stations
+                for freq_data in station.frequencies
+                if freq_data.period is not None
+                and np.isfinite(float(freq_data.period))
+                and float(freq_data.period) > 0.0
+            ],
+            dtype=float,
+        )
+        model_building_meta = {
+            "period_min": float(np.nanmin(period_values)) if period_values.size else None,
+            "period_max": float(np.nanmax(period_values)) if period_values.size else None,
+            "period_count": int(period_values.size),
+            "short_period_pd_q10": recommended_ws.get("short_period_pd_q10"),
+            "source_kind": source_kind,
+            "impedance_units_internal": str(
+                merged_dataset.metadata.get("impedance_units_internal", "[mV/km]/[nT]")
+            ),
+            "wave_sign_impedance": str(merged_dataset.metadata.get("wave_sign_impedance", "+")),
+            "wave_sign_tipper": str(merged_dataset.metadata.get("wave_sign_tipper", "+")),
+            "wave_sign_magnetic": str(merged_dataset.metadata.get("wave_sign_magnetic", "+")),
+            "wave_sign_impedance_source": str(
+                merged_dataset.metadata.get("wave_sign_impedance_source", "")
+            ),
+            "wave_sign_tipper_source": str(
+                merged_dataset.metadata.get("wave_sign_tipper_source", "")
+            ),
+            "wave_sign_magnetic_source": str(
+                merged_dataset.metadata.get("wave_sign_magnetic_source", "")
+            ),
+        }
+
+        preview_model = None
+        try:
+            core_count_x_total = int(
+                int(recommended_ws["core_count_base_x"])
+                + int(recommended_ws["margin_n_x"])
+                + int(recommended_ws["margin_s_x"])
+            )
+            core_count_y_total = int(
+                int(recommended_ws["core_count_base_y"])
+                + int(recommended_ws["margin_e_y"])
+                + int(recommended_ws["margin_w_y"])
+            )
+            preview_model = build_modem_ws_model_from_stations(
+                stations=merged_dataset.stations,
+                core_cell_size_x=float(recommended_ws["core_cell_size_x"]),
+                core_cell_size_y=float(recommended_ws["core_cell_size_y"]),
+                core_count_x=core_count_x_total,
+                core_count_y=core_count_y_total,
+                core_margin_cells=0,
+                core_margin_negative_x=int(recommended_ws["margin_n_x"]),
+                core_margin_positive_x=int(recommended_ws["margin_s_x"]),
+                core_margin_negative_y=int(recommended_ws["margin_w_y"]),
+                core_margin_positive_y=int(recommended_ws["margin_e_y"]),
+                local_origin_east=float(recommended_ws["local_origin_east"]),
+                local_origin_north=float(recommended_ws["local_origin_north"]),
+                horizontal_pad_count_x=int(recommended_ws["horizontal_pad_count_x"]),
+                horizontal_pad_first_x=float(recommended_ws["horizontal_pad_first_x"]),
+                horizontal_pad_factor_x=float(recommended_ws["horizontal_pad_factor_x"]),
+                horizontal_pad_blocks_x=recommended_ws["horizontal_pad_blocks_x"],
+                horizontal_pad_count_y=int(recommended_ws["horizontal_pad_count_y"]),
+                horizontal_pad_first_y=float(recommended_ws["horizontal_pad_first_y"]),
+                horizontal_pad_factor_y=float(recommended_ws["horizontal_pad_factor_y"]),
+                horizontal_pad_blocks_y=recommended_ws["horizontal_pad_blocks_y"],
+                vertical_count=int(recommended_ws["vertical_count"]),
+                vertical_first=float(recommended_ws["vertical_first"]),
+                vertical_factor=float(recommended_ws["vertical_factor"]),
+                vertical_blocks=recommended_ws["vertical_blocks"],
+                initial_resistivity=float(recommended_ws["initial_resistivity"]),
+                allocate_res_model=False,
+            )
+        except (TypeError, ValueError, KeyError, IndexError, RuntimeError):
+            logger.exception("Failed to build preview core model for map")
+            preview_model = None
+
+        if valid_lats.size:
+            fig = create_edi_map_figure(
+                merged_dataset,
+                core_model=preview_model,
+                show_outer_model_outline=False,
+                revision_token=str(time.time_ns()),
+                map_style=basemap_style,
+                station_label_mode=station_label_mode,
+            )
+        else:
+            fig = create_empty_edi_map_figure(
+                "В источнике нет валидных lat/lon; сетка рассчитана по локальным восток/север",
+                map_style=basemap_style,
+            )
+
+        stations_payload = stations_to_store_payload(merged_dataset.stations)
+        east_values = np.array([station.x for station in merged_dataset.stations], dtype=float)
+        north_values = np.array([station.y for station in merged_dataset.stations], dtype=float)
+        status_children = [
+            dmc.Paper(
+                withBorder=True,
+                radius="sm",
+                p="sm",
+                children=[
+                    html.Div(f"Источник: {source_label}"),
+                    html.Div(f"Добавлено станций: {len(merged_dataset.stations)}"),
+                    html.Div(f"Импортировано файлов: {imported_count}"),
+                    html.Div(
+                        _format_wave_sign_summary(
+                            impedance_sign=model_building_meta["wave_sign_impedance"],
+                            tipper_sign=model_building_meta["wave_sign_tipper"],
+                            magnetic_sign=model_building_meta["wave_sign_magnetic"],
+                            source_label=_wave_sign_source_label(
+                                model_building_meta.get("wave_sign_impedance_source", "")
+                            ),
+                        )
+                    ),
+                    html.Div(
+                        f"Широта: {float(np.nanmin(valid_lats)):.6f} .. {float(np.nanmax(valid_lats)):.6f}"
+                        if valid_lats.size
+                        else "Широта: нет валидных данных"
+                    ),
+                    html.Div(
+                        f"Долгота: {float(np.nanmin(valid_lons)):.6f} .. {float(np.nanmax(valid_lons)):.6f}"
+                        if valid_lons.size
+                        else "Долгота: нет валидных данных"
+                    ),
+                    html.Div(
+                        f"Восток: {float(np.nanmin(east_values)):.1f} .. {float(np.nanmax(east_values)):.1f}"
+                        if east_values.size and np.all(np.isfinite(east_values))
+                        else "Восток: нет валидных данных"
+                    ),
+                    html.Div(
+                        f"Север: {float(np.nanmin(north_values)):.1f} .. {float(np.nanmax(north_values)):.1f}"
+                        if north_values.size and np.all(np.isfinite(north_values))
+                        else "Север: нет валидных данных"
+                    ),
+                    html.Div(
+                        f"Проекция (UTM): EPSG:{projection.get('model_epsg', 'не определена')}"
+                        if projection is not None
+                        else "Проекция (UTM): не используется"
+                    ),
+                ],
+            )
+        ]
+        if projection is not None and projection.get("warning"):
+            status_children.append(
+                html.Div(
+                    str(projection["warning"]),
+                    style={"color": "#92400e", "marginTop": "8px"},
+                )
+            )
+        if skipped:
+            status_children.append(
+                html.Div(
+                    "Пропущено: " + "; ".join(skipped[:6]),
+                    style={"color": "#92400e", "marginTop": "8px"},
+                )
+            )
+
+        recenter_target = None
+        if valid_lats.size and valid_lons.size:
+            recenter_target = {
+                "lat": float(fig.layout.map.center.lat) if fig.layout.map.center is not None else (
+                    float(0.5 * (np.nanmin(valid_lats) + np.nanmax(valid_lats)))
+                ),
+                "lon": float(fig.layout.map.center.lon) if fig.layout.map.center is not None else (
+                    float(0.5 * (np.nanmin(valid_lons) + np.nanmax(valid_lons)))
+                ),
+                "zoom": float(fig.layout.map.zoom) if fig.layout.map.zoom is not None else 8.0,
+                "revision": f"edi-recenter-{time.time_ns()}",
+            }
+
+        return (
+            fig,
+            html.Div(status_children),
+            stations_payload,
+            {"kind": source_kind},
+            model_building_meta,
+            recenter_target,
+            not bool(recenter_target),
+            0,
+            recommended_ws["cells_between_points"],
+            recommended_ws["local_origin_east"],
+            recommended_ws["local_origin_north"],
+            recommended_ws["core_cell_size_x"],
+            recommended_ws["core_count_base_x"],
+            recommended_ws["margin_n_x"],
+            recommended_ws["margin_s_x"],
+            recommended_ws["horizontal_pad_count_x"],
+            recommended_ws["horizontal_pad_first_x"],
+            recommended_ws["horizontal_pad_factor_x"],
+            recommended_ws["horizontal_pad_blocks_x"],
+            recommended_ws["core_cell_size_y"],
+            recommended_ws["core_count_base_y"],
+            recommended_ws["margin_e_y"],
+            recommended_ws["margin_w_y"],
+            recommended_ws["horizontal_pad_count_y"],
+            recommended_ws["horizontal_pad_first_y"],
+            recommended_ws["horizontal_pad_factor_y"],
+            recommended_ws["horizontal_pad_blocks_y"],
+            recommended_ws["vertical_count"],
+            recommended_ws["vertical_first"],
+            recommended_ws["vertical_factor"],
+            recommended_ws["vertical_blocks"],
+            recommended_ws["initial_resistivity"],
+            recommended_dat["period_min"],
+            recommended_dat["period_max"],
+            recommended_dat["periods_per_decade"],
+        )
+
+    @app.callback(
+        [
+            Output("topography-grid-store", "data"),
+            Output("topography-meta-store", "data"),
+            Output("topography-import-status", "children"),
+            Output("topography-import-stats", "children"),
+            Output("show-topography-raster-checkbox", "checked"),
+        ],
+        [
+            Input("topography-upload", "contents"),
+            Input("topography-path-btn", "n_clicks"),
+            Input("topography-path", "n_submit"),
+            Input("topography-decimation", "value"),
+            Input("edi-stations-store", "data"),
+        ],
+        [
+            State("topography-upload", "filename"),
+            State("topography-path", "value"),
+            State("topography-big-file-checkbox", "checked"),
+        ],
+        prevent_initial_call=True,
+    )
+    def import_topography_xyz_callback(
+        topography_uploaded_contents,
+        path_btn_clicks,
+        path_submit,
+        decimation_value,
+        stations_payload,
+        topography_uploaded_filename,
+        topography_path,
+        big_file_mode,
+    ):
+        _ = path_btn_clicks, path_submit
+        try:
+            decimation = max(1, int(decimation_value)) if decimation_value else 1
+        except (TypeError, ValueError):
+            decimation = 1
+
+        try:
+            if big_file_mode:
+                text_content, source_name = _read_topography_disk_path(
+                    topography_path
+                )
+            else:
+                if not topography_uploaded_contents:
+                    raise dash.exceptions.PreventUpdate
+                text_content = _decode_uploaded_text_payload(
+                    topography_uploaded_contents
+                )
+                source_name = str(
+                    topography_uploaded_filename or "topography.xyz"
+                )
+        except dash.exceptions.PreventUpdate:
+            raise
+        except (TypeError, ValueError, RuntimeError) as error:
+            return (
+                None,
+                None,
+                html.Div(
+                    f"Ошибка импорта рельефа: {error}",
+                    style={"color": "#b91c1c", "fontWeight": 500},
+                ),
+                html.Div(),
+                dash.no_update,
+            )
+
+        try:
+            topography_payload = read_topography_xyz_content(
+                text_content,
+                source_name=source_name,
+                decimation=decimation,
+            )
+            topography_meta = _augment_topography_meta_with_station_coverage(
+                topography_payload.get("meta", {}),
+                stations_payload,
+            )
+            topography_payload["meta"] = topography_meta
+            decimation_used = int(
+                topography_meta.get("decimation_factor", 1) or 1
+            )
+            loaded_text = (
+                f"Файл рельефа загружен (прорежён ×{decimation_used}): "
+                f"{source_name}"
+                if decimation_used > 1
+                else f"Файл рельефа загружен: {source_name}"
+            )
+            if stations_from_store_payload(stations_payload):
+                loaded_text += ". Отображение на карте включено."
+            else:
+                loaded_text += (
+                    ". Отображение включено; слой появится на карте "
+                    "после загрузки EDI-станций."
+                )
+            return (
+                topography_payload,
+                topography_meta,
+                html.Div(
+                    loaded_text,
+                    style={"color": "#065f46", "fontWeight": 500},
+                ),
+                _topography_stats_children(topography_meta),
+                True,
+            )
+        except (TypeError, ValueError, RuntimeError) as error:
+            logger.exception("Failed to import topography XYZ: %s", error)
+            return (
+                None,
+                None,
+                html.Div(
+                    f"Ошибка импорта XYZ: {error}",
+                    style={"color": "#b91c1c", "fontWeight": 500},
+                ),
+                html.Div(
+                    "Ожидается регулярная XYZ-сетка: три колонки x y z, без пропусков по узлам.",
+                    style={"color": "#92400e", "fontSize": "0.9rem"},
+                ),
+                dash.no_update,
+            )
+
+    @app.callback(
+        [
+            Output("topography-upload-block", "style"),
+            Output("topography-path-block", "style"),
+        ],
+        Input("topography-big-file-checkbox", "checked"),
+    )
+    def toggle_topography_source(big_file_mode):
+        if big_file_mode:
+            return {"display": "none"}, {"display": "block"}
+        return {"display": "block"}, {"display": "none"}
+
+    @app.callback(
+        [
+            Output("topography-meta-store", "data", allow_duplicate=True),
+            Output("topography-import-stats", "children", allow_duplicate=True),
+        ],
+        [
+            Input("topography-grid-store", "data"),
+            Input("edi-stations-store", "data"),
+            Input("ws-preview-model-store", "data"),
+        ],
+        prevent_initial_call=True,
+    )
+    def update_topography_coverage_for_current_model(
+        topography_payload,
+        stations_payload,
+        preview_model_data,
+    ):
+        if not topography_payload:
+            raise dash.exceptions.PreventUpdate
+
+        topography_meta = _augment_topography_meta_with_station_coverage(
+            topography_payload.get("meta", {}),
+            stations_payload,
+        )
+        topography_meta = _augment_topography_meta_with_model_coverage(
+            topography_meta,
+            preview_model_data,
+        )
+        return topography_meta, _topography_stats_children(topography_meta)
+
+    @app.callback(
+        [
+            Output("ws-origin-lat-info", "children"),
+            Output("ws-origin-lon-info", "children"),
+        ],
+        [
+            Input("edi-stations-store", "data"),
+            Input("ws-origin-easting", "value"),
+            Input("ws-origin-northing", "value"),
+        ],
+    )
+    def update_model_origin_geo_info(stations_payload, origin_easting, origin_northing):
+        stations = stations_from_store_payload(stations_payload)
+        if not stations:
+            return "-", "-"
+
+        raw_latitudes = np.array([station.lat for station in stations], dtype=float)
+        raw_longitudes = np.array([station.lon for station in stations], dtype=float)
+        if not np.any(valid_station_mask(raw_latitudes, raw_longitudes)):
+            return "-", "-"
+
+        try:
+            projection = project_stations_to_model_xy_m(
+                stations=stations,
+                model_epsg=None,
+                local_origin_east=float(origin_easting) if origin_easting is not None else None,
+                local_origin_north=float(origin_northing) if origin_northing is not None else None,
+            )
+            lat = float(projection.get("center_lat", np.nan))
+            lon = float(projection.get("center_lon", np.nan))
+            lat_text = f"{lat:.6f}" if np.isfinite(lat) else "-"
+            lon_text = f"{lon:.6f}" if np.isfinite(lon) else "-"
+            return lat_text, lon_text
+        except (TypeError, ValueError, RuntimeError):
+            logger.exception("Не удалось пересчитать географический центр сетки")
+            return "-", "-"
+    
+    
+    @app.callback(
+        [
+            Output("ws-core-cell-size-x", "value", allow_duplicate=True),
+            Output("ws-core-count-x", "value", allow_duplicate=True),
+            Output("ws-pad-first-x", "value", allow_duplicate=True),
+            Output("ws-core-cell-size-y", "value", allow_duplicate=True),
+            Output("ws-core-count-y", "value", allow_duplicate=True),
+            Output("ws-pad-first-y", "value", allow_duplicate=True),
+        ],
+        Input("ws-cells-between-points", "value"),
+        [
+            State("edi-stations-store", "data"),
+            State("ws-origin-easting", "value"),
+            State("ws-origin-northing", "value"),
+        ],
+        prevent_initial_call=True,
+    )
+    def recalc_core_grid_from_cells_between_points(
+        cells_between_points,
+        stations_payload,
+        origin_easting,
+        origin_northing,
+    ):
+        stations = stations_from_store_payload(stations_payload)
+        if not stations:
+            raise dash.exceptions.PreventUpdate
+        if cells_between_points is None:
+            raise dash.exceptions.PreventUpdate
+        try:
+            cells_between_value = float(cells_between_points)
+        except (TypeError, ValueError):
+            raise dash.exceptions.PreventUpdate
+        if not np.isfinite(cells_between_value) or cells_between_value <= 0.0:
+            raise dash.exceptions.PreventUpdate
+
+        def _optional_finite_float(value):
+            if value is None:
+                return None
+            try:
+                parsed = float(value)
+            except (TypeError, ValueError):
+                return None
+            if not np.isfinite(parsed):
+                return None
+            return parsed
+    
+        recommended = recommend_ws_parameters(
+            stations=stations,
+            default_rho=100.0,
+            cells_between_points=cells_between_value,
+            local_origin_east=_optional_finite_float(origin_easting),
+            local_origin_north=_optional_finite_float(origin_northing),
+        )
+    
+        core_cell_x = float(recommended["core_cell_size_x"])
+        core_cell_y = float(recommended["core_cell_size_y"])
+        return (
+            core_cell_x,
+            int(recommended["core_count_base_x"]),
+            core_cell_x,
+            core_cell_y,
+            int(recommended["core_count_base_y"]),
+            core_cell_y,
+        )
+
+
+    @app.callback(
+        [
+            Output("ws-pad-blocks-x-store", "data", allow_duplicate=True),
+            Output("ws-pad-blocks-y-store", "data", allow_duplicate=True),
+            Output("ws-vertical-first", "value", allow_duplicate=True),
+            Output("ws-vertical-blocks-store", "data", allow_duplicate=True),
+        ],
+        [
+            Input("ws-cells-between-points", "value"),
+            Input("ws-initial-resistivity", "value"),
+            Input("ws-depth-factor", "value"),
+        ],
+        [
+            State("edi-stations-store", "data"),
+            State("model-building-meta-store", "data"),
+            State("ws-pad-blocks-x-store", "data"),
+            State("ws-pad-blocks-y-store", "data"),
+            State("ws-vertical-first", "value"),
+            State("ws-vertical-blocks-store", "data"),
+        ],
+        prevent_initial_call=True,
+    )
+    def recalc_rho_dependent_recommendations(
+        cells_between_points,
+        initial_resistivity,
+        depth_factor_value,
+        stations_payload,
+        model_building_meta,
+        pad_blocks_x_store,
+        pad_blocks_y_store,
+        current_vertical_first,
+        vertical_blocks_store,
+    ):
+        stations = stations_from_store_payload(stations_payload)
+        if not stations:
+            raise dash.exceptions.PreventUpdate
+        if initial_resistivity is None or cells_between_points is None:
+            raise dash.exceptions.PreventUpdate
+        try:
+            rho_value = float(initial_resistivity)
+            cells_between = float(cells_between_points)
+        except (TypeError, ValueError):
+            raise dash.exceptions.PreventUpdate
+        if not np.isfinite(rho_value) or rho_value <= 0.0:
+            raise dash.exceptions.PreventUpdate
+        if not np.isfinite(cells_between) or cells_between <= 0.0:
+            raise dash.exceptions.PreventUpdate
+
+        recommended = recommend_ws_parameters(
+            stations=stations,
+            default_rho=rho_value,
+            cells_between_points=cells_between,
+            period_min=model_building_meta.get("period_min")
+            if isinstance(model_building_meta, dict)
+            else None,
+            period_max=model_building_meta.get("period_max")
+            if isinstance(model_building_meta, dict)
+            else None,
+            depth_factor=depth_factor_value,
+            short_period_pd_q10=model_building_meta.get("short_period_pd_q10")
+            if isinstance(model_building_meta, dict)
+            else None,
+        )
+
+        current_x_blocks = coerce_padding_blocks(
+            raw_blocks=pad_blocks_x_store,
+            default_count=int(recommended["horizontal_pad_count_x"]),
+            default_factor=float(recommended["horizontal_pad_factor_x"]),
+            min_total_count=0,
+        )
+        current_y_blocks = coerce_padding_blocks(
+            raw_blocks=pad_blocks_y_store,
+            default_count=int(recommended["horizontal_pad_count_y"]),
+            default_factor=float(recommended["horizontal_pad_factor_y"]),
+            min_total_count=0,
+        )
+        current_z_blocks = coerce_padding_blocks(
+            raw_blocks=vertical_blocks_store,
+            default_count=int(recommended["vertical_count"]),
+            default_factor=float(recommended["vertical_factor"]),
+            min_total_count=1,
+        )
+
+        next_x_blocks = redistribute_padding_blocks(
+            raw_blocks=pad_blocks_x_store,
+            target_total_count=int(recommended["horizontal_pad_count_x"]),
+            default_count=int(recommended["horizontal_pad_count_x"]),
+            default_factor=float(recommended["horizontal_pad_factor_x"]),
+            min_total_count=0,
+        )
+        next_y_blocks = redistribute_padding_blocks(
+            raw_blocks=pad_blocks_y_store,
+            target_total_count=int(recommended["horizontal_pad_count_y"]),
+            default_count=int(recommended["horizontal_pad_count_y"]),
+            default_factor=float(recommended["horizontal_pad_factor_y"]),
+            min_total_count=0,
+        )
+        next_z_blocks = redistribute_padding_blocks(
+            raw_blocks=vertical_blocks_store,
+            target_total_count=int(recommended["vertical_count"]),
+            default_count=int(recommended["vertical_count"]),
+            default_factor=float(recommended["vertical_factor"]),
+            min_total_count=1,
+        )
+
+        next_vertical_first = float(recommended["vertical_first"])
+        current_vertical_first_value = (
+            float(current_vertical_first) if current_vertical_first is not None else np.nan
+        )
+
+        if (
+            _same_padding_blocks(current_x_blocks, next_x_blocks)
+            and _same_padding_blocks(current_y_blocks, next_y_blocks)
+            and _same_padding_blocks(current_z_blocks, next_z_blocks)
+            and np.isfinite(current_vertical_first_value)
+            and np.isclose(current_vertical_first_value, next_vertical_first, rtol=0.0, atol=1e-9)
+        ):
+            raise dash.exceptions.PreventUpdate
+
+        return next_x_blocks, next_y_blocks, next_vertical_first, next_z_blocks
+
+
+    def _same_padding_blocks(left: list[dict[str, float]], right: list[dict[str, float]]) -> bool:
+        if len(left) != len(right):
+            return False
+        for l_item, r_item in zip(left, right):
+            if int(l_item.get("count", 0)) != int(r_item.get("count", 0)):
+                return False
+            if not np.isclose(
+                float(l_item.get("factor", 0.0)),
+                float(r_item.get("factor", 0.0)),
+                rtol=0.0,
+                atol=1e-9,
+            ):
+                return False
+        return True
+    
+    
+    @app.callback(
+        Output("ws-pad-blocks-x-store", "data", allow_duplicate=True),
+        [
+            Input("ws-pad-blocks-x-add", "n_clicks"),
+            Input("ws-pad-blocks-x-remove", "n_clicks"),
+            Input({"type": "ws-pad-block-count", "axis": "x", "index": ALL}, "value"),
+            Input({"type": "ws-pad-block-factor", "axis": "x", "index": ALL}, "value"),
+        ],
+        [
+            State("ws-pad-blocks-x-store", "data"),
+            State("ws-pad-factor-x", "value"),
+        ],
+        prevent_initial_call=True,
+    )
+    def update_padding_blocks_x_store(
+        add_clicks,
+        remove_clicks,
+        block_counts,
+        block_factors,
+        current_store,
+        default_factor,
+    ):
+        _ = add_clicks, remove_clicks
+        base_factor = float(default_factor) if default_factor is not None else 1.35
+        if not np.isfinite(base_factor) or base_factor <= 0.0:
+            base_factor = 1.35
+        current = coerce_padding_blocks(current_store, 6, base_factor, min_total_count=0)
+        triggered = callback_context.triggered_id
+    
+        if triggered == "ws-pad-blocks-x-add" or triggered == "ws-pad-blocks-x-remove":
+            target_blocks = len(current) + (1 if triggered == "ws-pad-blocks-x-add" else -1)
+            if target_blocks < 1:
+                raise dash.exceptions.PreventUpdate
+            total_count = int(sum(int(block["count"]) for block in current))
+            counts = split_counts_even(total_count, target_blocks)
+            updated: list[dict[str, float]] = []
+            for idx in range(target_blocks):
+                _ = idx
+                updated.append({"count": float(counts[idx]), "factor": float(base_factor)})
+            updated = coerce_padding_blocks(updated, 6, base_factor, min_total_count=0)
+            if _same_padding_blocks(updated, current):
+                raise dash.exceptions.PreventUpdate
+            return updated
+    
+        if isinstance(block_counts, list) and isinstance(block_factors, list):
+            item_count = max(len(block_counts), len(block_factors), 1)
+            edited: list[dict[str, float]] = []
+            for idx in range(item_count):
+                raw_count = block_counts[idx] if idx < len(block_counts) else 0
+                raw_factor = block_factors[idx] if idx < len(block_factors) else base_factor
+                if raw_count is None or raw_factor is None:
+                    raise dash.exceptions.PreventUpdate
+                try:
+                    count_val = int(raw_count)
+                except (TypeError, ValueError):
+                    raise dash.exceptions.PreventUpdate
+                if count_val < 0:
+                    raise dash.exceptions.PreventUpdate
+                try:
+                    factor_val = float(raw_factor)
+                except (TypeError, ValueError):
+                    raise dash.exceptions.PreventUpdate
+                if not np.isfinite(factor_val) or factor_val <= 0.0:
+                    raise dash.exceptions.PreventUpdate
+                edited.append({"count": float(count_val), "factor": float(factor_val)})
+            edited = coerce_padding_blocks(edited, 6, base_factor, min_total_count=0)
+            if _same_padding_blocks(edited, current):
+                raise dash.exceptions.PreventUpdate
+            return edited
+    
+        raise dash.exceptions.PreventUpdate
+    
+    
+    @app.callback(
+        Output("ws-pad-blocks-y-store", "data", allow_duplicate=True),
+        [
+            Input("ws-pad-blocks-y-add", "n_clicks"),
+            Input("ws-pad-blocks-y-remove", "n_clicks"),
+            Input({"type": "ws-pad-block-count", "axis": "y", "index": ALL}, "value"),
+            Input({"type": "ws-pad-block-factor", "axis": "y", "index": ALL}, "value"),
+        ],
+        [
+            State("ws-pad-blocks-y-store", "data"),
+            State("ws-pad-factor-y", "value"),
+        ],
+        prevent_initial_call=True,
+    )
+    def update_padding_blocks_y_store(
+        add_clicks,
+        remove_clicks,
+        block_counts,
+        block_factors,
+        current_store,
+        default_factor,
+    ):
+        _ = add_clicks, remove_clicks
+        base_factor = float(default_factor) if default_factor is not None else 1.35
+        if not np.isfinite(base_factor) or base_factor <= 0.0:
+            base_factor = 1.35
+        current = coerce_padding_blocks(current_store, 6, base_factor, min_total_count=0)
+        triggered = callback_context.triggered_id
+    
+        if triggered == "ws-pad-blocks-y-add" or triggered == "ws-pad-blocks-y-remove":
+            target_blocks = len(current) + (1 if triggered == "ws-pad-blocks-y-add" else -1)
+            if target_blocks < 1:
+                raise dash.exceptions.PreventUpdate
+            total_count = int(sum(int(block["count"]) for block in current))
+            counts = split_counts_even(total_count, target_blocks)
+            updated: list[dict[str, float]] = []
+            for idx in range(target_blocks):
+                _ = idx
+                updated.append({"count": float(counts[idx]), "factor": float(base_factor)})
+            updated = coerce_padding_blocks(updated, 6, base_factor, min_total_count=0)
+            if _same_padding_blocks(updated, current):
+                raise dash.exceptions.PreventUpdate
+            return updated
+    
+        if isinstance(block_counts, list) and isinstance(block_factors, list):
+            item_count = max(len(block_counts), len(block_factors), 1)
+            edited: list[dict[str, float]] = []
+            for idx in range(item_count):
+                raw_count = block_counts[idx] if idx < len(block_counts) else 0
+                raw_factor = block_factors[idx] if idx < len(block_factors) else base_factor
+                if raw_count is None or raw_factor is None:
+                    raise dash.exceptions.PreventUpdate
+                try:
+                    count_val = int(raw_count)
+                except (TypeError, ValueError):
+                    raise dash.exceptions.PreventUpdate
+                if count_val < 0:
+                    raise dash.exceptions.PreventUpdate
+                try:
+                    factor_val = float(raw_factor)
+                except (TypeError, ValueError):
+                    raise dash.exceptions.PreventUpdate
+                if not np.isfinite(factor_val) or factor_val <= 0.0:
+                    raise dash.exceptions.PreventUpdate
+                edited.append({"count": float(count_val), "factor": float(factor_val)})
+            edited = coerce_padding_blocks(edited, 6, base_factor, min_total_count=0)
+            if _same_padding_blocks(edited, current):
+                raise dash.exceptions.PreventUpdate
+            return edited
+    
+        raise dash.exceptions.PreventUpdate
+    
+    
+    @app.callback(
+        Output("ws-vertical-blocks-store", "data", allow_duplicate=True),
+        [
+            Input("ws-vertical-blocks-add", "n_clicks"),
+            Input("ws-vertical-blocks-remove", "n_clicks"),
+            Input({"type": "ws-pad-block-count", "axis": "z", "index": ALL}, "value"),
+            Input({"type": "ws-pad-block-factor", "axis": "z", "index": ALL}, "value"),
+        ],
+        [
+            State("ws-vertical-blocks-store", "data"),
+            State("ws-vertical-factor", "value"),
+        ],
+        prevent_initial_call=True,
+    )
+    def update_vertical_blocks_store(
+        add_clicks,
+        remove_clicks,
+        block_counts,
+        block_factors,
+        current_store,
+        default_factor,
+    ):
+        _ = add_clicks, remove_clicks
+        base_factor = float(default_factor) if default_factor is not None else 1.2
+        if not np.isfinite(base_factor) or base_factor <= 0.0:
+            base_factor = 1.2
+        current = coerce_padding_blocks(current_store, 45, base_factor, min_total_count=1)
+        triggered = callback_context.triggered_id
+    
+        if triggered == "ws-vertical-blocks-add" or triggered == "ws-vertical-blocks-remove":
+            target_blocks = len(current) + (1 if triggered == "ws-vertical-blocks-add" else -1)
+            if target_blocks < 1:
+                raise dash.exceptions.PreventUpdate
+            total_count = int(sum(int(block["count"]) for block in current))
+            total_count = max(1, total_count)
+            counts = split_counts_even(total_count, target_blocks)
+            updated: list[dict[str, float]] = []
+            for idx in range(target_blocks):
+                _ = idx
+                updated.append({"count": float(counts[idx]), "factor": float(base_factor)})
+            updated = coerce_padding_blocks(updated, 45, base_factor, min_total_count=1)
+            if _same_padding_blocks(updated, current):
+                raise dash.exceptions.PreventUpdate
+            return updated
+    
+        if isinstance(block_counts, list) and isinstance(block_factors, list):
+            item_count = max(len(block_counts), len(block_factors), 1)
+            edited: list[dict[str, float]] = []
+            for idx in range(item_count):
+                raw_count = block_counts[idx] if idx < len(block_counts) else 0
+                raw_factor = block_factors[idx] if idx < len(block_factors) else base_factor
+                if raw_count is None or raw_factor is None:
+                    raise dash.exceptions.PreventUpdate
+                try:
+                    count_val = int(raw_count)
+                except (TypeError, ValueError):
+                    raise dash.exceptions.PreventUpdate
+                if count_val < 0:
+                    raise dash.exceptions.PreventUpdate
+                try:
+                    factor_val = float(raw_factor)
+                except (TypeError, ValueError):
+                    raise dash.exceptions.PreventUpdate
+                if not np.isfinite(factor_val) or factor_val <= 0.0:
+                    raise dash.exceptions.PreventUpdate
+                edited.append({"count": float(count_val), "factor": float(factor_val)})
+            edited = coerce_padding_blocks(edited, 45, base_factor, min_total_count=1)
+            if _same_padding_blocks(edited, current):
+                raise dash.exceptions.PreventUpdate
+            return edited
+    
+        raise dash.exceptions.PreventUpdate
+    
+    
+    @app.callback(
+        [
+            Output("ws-pad-blocks-x-container", "children"),
+            Output("ws-pad-blocks-x-remove", "disabled"),
+            Output("ws-pad-count-x", "children", allow_duplicate=True),
+        ],
+        Input("ws-pad-blocks-x-store", "data"),
+        prevent_initial_call=True,
+    )
+    def render_padding_blocks_x(store_data):
+        blocks = coerce_padding_blocks(store_data, 6, 1.35, min_total_count=0)
+        return (
+            make_padding_block_editor_rows("x", blocks),
+            len(blocks) <= 1,
+            int(sum(int(block["count"]) for block in blocks)),
+        )
+    
+    
+    @app.callback(
+        [
+            Output("ws-pad-blocks-y-container", "children"),
+            Output("ws-pad-blocks-y-remove", "disabled"),
+            Output("ws-pad-count-y", "children", allow_duplicate=True),
+        ],
+        Input("ws-pad-blocks-y-store", "data"),
+        prevent_initial_call=True,
+    )
+    def render_padding_blocks_y(store_data):
+        blocks = coerce_padding_blocks(store_data, 6, 1.35, min_total_count=0)
+        return (
+            make_padding_block_editor_rows("y", blocks),
+            len(blocks) <= 1,
+            int(sum(int(block["count"]) for block in blocks)),
+        )
+    
+    
+    @app.callback(
+        [
+            Output("ws-vertical-blocks-container", "children"),
+            Output("ws-vertical-blocks-remove", "disabled"),
+            Output("ws-vertical-count", "children", allow_duplicate=True),
+        ],
+        Input("ws-vertical-blocks-store", "data"),
+        prevent_initial_call=True,
+    )
+    def render_vertical_blocks(store_data):
+        blocks = coerce_padding_blocks(store_data, 45, 1.2, min_total_count=1)
+        return (
+            make_padding_block_editor_rows("z", blocks),
+            len(blocks) <= 1,
+            int(sum(int(block["count"]) for block in blocks)),
+        )
+    
+    
+    @app.callback(
+        Output("ws-air-editor-block", "style"),
+        Input("use-topography-checkbox", "checked"),
+    )
+    def toggle_air_editor(use_topography):
+        return {"marginTop": "12px"} if use_topography else {"display": "none"}
+
+    @app.callback(
+        Output("ws-air-mode", "value"),
+        Input("use-topography-checkbox", "checked"),
+        State("ws-air-blocks-store", "data"),
+    )
+    def sync_air_mode_from_store(_use_topography, store_data):
+        return "blocks" if store_data else "fixed"
+
+    @app.callback(
+        [
+            Output("ws-air-auto-note", "style"),
+            Output("ws-air-blocks-buttons", "style"),
+        ],
+        Input("ws-air-mode", "value"),
+    )
+    def toggle_air_mode_ui(mode):
+        if mode == "blocks":
+            return {"display": "none"}, {"display": "block"}
+        return (
+            {
+                "color": "#6b7280",
+                "fontSize": "0.85rem",
+                "margin": "8px 0",
+            },
+            {"display": "none"},
+        )
+
+    @app.callback(
+        Output("ws-air-blocks-store", "data", allow_duplicate=True),
+        Input("ws-air-mode", "value"),
+        [
+            State("ws-air-blocks-store", "data"),
+            State("ws-preview-model-store", "data"),
+            State("ws-air-first-cell", "value"),
+        ],
+        prevent_initial_call=True,
+    )
+    def set_air_mode(mode, current_store, preview_model_data, first_cell):
+        if mode == "fixed":
+            if current_store:
+                return None
+            raise dash.exceptions.PreventUpdate
+        if current_store:
+            raise dash.exceptions.PreventUpdate
+        model = deserialize_preview_model(preview_model_data)
+        extremes = (
+            model.get("relief_extremes_m")
+            if isinstance(model, dict)
+            else None
+        )
+        if not extremes:
+            return [{"count": 10.0, "factor": 1.0}]
+        return default_air_blocks(extremes, first_cell)
+
+    @app.callback(
+        [
+            Output("ws-air-blocks-container", "children"),
+            Output("ws-air-blocks-remove", "disabled"),
+        ],
+        [
+            Input("ws-air-blocks-store", "data"),
+            Input("ws-air-first-cell", "value"),
+        ],
+    )
+    def render_air_blocks(store_data, first_cell):
+        if not store_data:
+            return [], True
+        blocks = coerce_padding_blocks(
+            store_data,
+            10,
+            1.0,
+            min_total_count=0,
+        )
+        return make_air_block_editor_rows(store_data, first_cell), len(blocks) <= 1
+
+    @app.callback(
+        Output("ws-air-blocks-store", "data", allow_duplicate=True),
+        [
+            Input("ws-air-blocks-add", "n_clicks"),
+            Input("ws-air-blocks-remove", "n_clicks"),
+            Input(
+                {
+                    "type": "ws-pad-block-count",
+                    "axis": "air",
+                    "index": ALL,
+                },
+                "value",
+            ),
+            Input(
+                {
+                    "type": "ws-pad-block-factor",
+                    "axis": "air",
+                    "index": ALL,
+                },
+                "value",
+            ),
+        ],
+        State("ws-air-blocks-store", "data"),
+        prevent_initial_call=True,
+    )
+    def update_air_blocks_store(
+        add_clicks,
+        remove_clicks,
+        counts,
+        factors,
+        current_store,
+    ):
+        _ = add_clicks, remove_clicks
+        triggered = callback_context.triggered_id
+        current = (
+            coerce_padding_blocks(current_store, 0, 1.0, 0)
+            if current_store
+            else []
+        )
+        if triggered == "ws-air-blocks-add":
+            return current + [{"count": 10.0, "factor": 1.0}]
+        if triggered == "ws-air-blocks-remove":
+            if len(current) <= 1:
+                raise dash.exceptions.PreventUpdate
+            return current[:-1]
+
+        if isinstance(counts, list) and counts:
+            edited = []
+            for index, raw_count in enumerate(counts):
+                raw_factor = factors[index] if index < len(factors) else 1.0
+                if raw_count is None or raw_factor is None:
+                    raise dash.exceptions.PreventUpdate
+                try:
+                    count_value = int(raw_count)
+                    factor_value = float(raw_factor)
+                except (TypeError, ValueError):
+                    raise dash.exceptions.PreventUpdate
+                if (
+                    count_value < 0
+                    or not np.isfinite(factor_value)
+                    or factor_value <= 0.0
+                ):
+                    raise dash.exceptions.PreventUpdate
+                edited.append(
+                    {
+                        "count": float(count_value),
+                        "factor": float(factor_value),
+                    }
+                )
+            edited = coerce_padding_blocks(edited, 0, 1.0, 0)
+            if _same_padding_blocks(edited, current):
+                raise dash.exceptions.PreventUpdate
+            return edited
+        raise dash.exceptions.PreventUpdate
+
+    @app.callback(
+        Output("dat-period-total", "children"),
+        [
+            Input("dat-period-min", "value"),
+            Input("dat-period-max", "value"),
+            Input("dat-periods-per-decade", "value"),
+        ],
+    )
+    def update_dat_total_periods_label(
+        period_min,
+        period_max,
+        periods_per_decade,
+    ):
+        try:
+            p_min = float(period_min) if period_min is not None else 0.01
+            p_max = float(period_max) if period_max is not None else 1000.0
+            ppd = float(periods_per_decade) if periods_per_decade is not None else 5.0
+            grid = make_log_period_grid(
+                period_min=p_min,
+                period_max=p_max,
+                periods_per_decade=ppd,
+            )
+            return str(int(grid.size))
+        except (TypeError, ValueError):
+            return "ошибка"
+    
+    
+    @app.callback(
+        [
+            Output("ws-core-width-x-info", "children"),
+            Output("ws-core-total-count-x-info", "children"),
+            Output("ws-pad-width-x-info", "children"),
+            Output("ws-core-width-y-info", "children"),
+            Output("ws-core-total-count-y-info", "children"),
+            Output("ws-pad-width-y-info", "children"),
+            Output("ws-depth-z-info", "children"),
+            Output("ws-total-cells-info", "children"),
+            Output("femtic-total-cells-info", "children"),
+            Output("ws-topography-alignment-info", "children"),
+            Output("ws-air-info", "children"),
+        ],
+        Input("ws-preview-model-store", "data"),
+    )
+    def update_ws_grid_info(preview_model_data):
+        model = deserialize_preview_model(preview_model_data)
+        if model is None:
+            empty_cells_info = html.Div([html.Strong("ModEM"), html.Div("-")])
+            empty_femtic_info = html.Div([html.Strong("FEMTIC"), html.Div("-")])
+            return (
+                "-", "-", "-", "-", "-", "-", "-",
+                empty_cells_info, empty_femtic_info, "", [],
+            )
+    
+        dx = np.asarray(model.get("dx", np.array([])), dtype=float)
+        dy = np.asarray(model.get("dy", np.array([])), dtype=float)
+        dz = np.asarray(model.get("dz", np.array([])), dtype=float)
+        core_nx = int(model.get("core_nx", 0))
+        core_ny = int(model.get("core_ny", 0))
+    
+        def _fmt(value: float) -> str:
+            if not np.isfinite(value):
+                return "-"
+            return f"{value:.1f}"
+    
+        nx = int(dx.size)
+        ny = int(dy.size)
+        nz = int(dz.size)
+    
+        if nx > 0 and core_nx > 0 and core_nx <= nx:
+            pad_x = max(0, (nx - core_nx) // 2)
+            core_wx = float(np.sum(dx[pad_x : pad_x + core_nx]))
+        else:
+            core_wx = np.nan
+        pad_wx = float(np.sum(dx)) - core_wx if np.isfinite(core_wx) else np.nan
+    
+        if ny > 0 and core_ny > 0 and core_ny <= ny:
+            pad_y = max(0, (ny - core_ny) // 2)
+            core_wy = float(np.sum(dy[pad_y : pad_y + core_ny]))
+        else:
+            core_wy = np.nan
+        pad_wy = float(np.sum(dy)) - core_wy if np.isfinite(core_wy) else np.nan
+    
+        topography_layers = max(0, min(int(model.get("topography_air_layers", 0) or 0), nz))
+        depth_dz = dz[topography_layers:] if topography_layers > 0 else dz
+        depth = float(np.sum(depth_dz)) if depth_dz.size > 0 else np.nan
+        total_cells = int(nx * ny * nz) if nx > 0 and ny > 0 and nz > 0 else 0
+        base_nz = max(0, nz - topography_layers)
+        base_cells = int(nx * ny * base_nz) if nx > 0 and ny > 0 and base_nz > 0 else 0
+        topography_cells = (
+            int(nx * ny * topography_layers)
+            if nx > 0 and ny > 0 and topography_layers > 0
+            else 0
+        )
+
+        def _fmt_int(value: int) -> str:
+            return f"{int(value):,}".replace(",", " ")
+
+        depth_info = _fmt(depth)
+
+        total_cells_info = html.Div(
+            [
+                html.Strong("ModEM"),
+                html.Div(
+                    f"Основная сетка: {nx} x {ny} x {base_nz} = {_fmt_int(base_cells)}"
+                ),
+                html.Div(
+                    "Добавлено для рельефа: "
+                    f"{topography_layers} верхних слоев = {_fmt_int(topography_cells)} ячеек"
+                ),
+                html.Div(
+                    f"Итого: {nx} x {ny} x {nz} = {_fmt_int(total_cells)}"
+                ),
+            ],
+            style={"lineHeight": "1.35"},
+        )
+
+        femtic_cells_info = "-"
+        if nx > 0 and ny > 0 and base_nz > 0:
+            femtic_model = dict(model)
+            femtic_model["dz"] = depth_dz
+            femtic_shape = build_femtic_rectangular_meshgen(
+                model=femtic_model,
+                initial_resistivity=1.0,
+            )
+            femtic_air_layers = int(femtic_shape["air_layer_count"])
+            femtic_nz = int(femtic_shape["nz"])
+            femtic_air_cells = int(nx * ny * femtic_air_layers)
+            femtic_total_cells = int(nx * ny * femtic_nz)
+            femtic_cells_info = html.Div(
+                [
+                    html.Strong("FEMTIC"),
+                    html.Div(
+                        f"Основная сетка: {nx} x {ny} x {base_nz} = {_fmt_int(base_cells)}"
+                    ),
+                    html.Div(
+                        "Добавлено воздуха: "
+                        f"{femtic_air_layers} верхних слоев = {_fmt_int(femtic_air_cells)} ячеек"
+                    ),
+                    html.Div(
+                        f"Итого: {nx} x {ny} x {femtic_nz} = {_fmt_int(femtic_total_cells)}"
+                    ),
+                ],
+                style={"lineHeight": "1.35"},
+            )
+    
+        return (
+            _fmt(core_wx),
+            str(core_nx),
+            _fmt(pad_wx),
+            _fmt(core_wy),
+            str(core_ny),
+            _fmt(pad_wy),
+            depth_info,
+            total_cells_info,
+            femtic_cells_info,
+            topography_alignment_warning_text(model),
+            _topography_air_info_children(model),
+        )
+    
+    
+    @app.callback(
+        [
+            Output("model-building-graph", "figure", allow_duplicate=True),
+            Output("edi-recenter-target", "data", allow_duplicate=True),
+            Output("edi-recenter-timer", "disabled", allow_duplicate=True),
+        ],
+        Input("edi-recenter-timer", "n_intervals"),
+        State("edi-recenter-target", "data"),
+        State("model-building-graph", "figure"),
+        prevent_initial_call=True,
+    )
+    def apply_deferred_map_recenter(_n_intervals, recenter_target, current_figure):
+        if not recenter_target or not current_figure:
+            raise dash.exceptions.PreventUpdate
+    
+        lat = float(recenter_target.get("lat", 0.0))
+        lon = float(recenter_target.get("lon", 0.0))
+        zoom = float(recenter_target.get("zoom", 8.0))
+        revision = str(recenter_target.get("revision", f"edi-recenter-{time.time_ns()}"))
+    
+        fig = go.Figure(current_figure)
+        fig.update_layout(
+            map={
+                "center": {"lat": lat, "lon": lon},
+                "zoom": zoom,
+                "uirevision": revision,
+            },
+            uirevision=revision,
+        )
+    
+        return fig, None, True
+    
+    
+    @app.callback(
+        Output("ws-preview-model-store", "data"),
+        [
+            Input("edi-stations-store", "data"),
+            Input("ws-origin-easting", "value"),
+            Input("ws-origin-northing", "value"),
+            Input("ws-core-cell-size-x", "value"),
+            Input("ws-core-count-x", "value"),
+            Input("ws-margin-n-x", "value"),
+            Input("ws-margin-s-x", "value"),
+            Input("ws-pad-first-x", "value"),
+            Input("ws-pad-blocks-x-store", "data"),
+            Input("ws-core-cell-size-y", "value"),
+            Input("ws-core-count-y", "value"),
+            Input("ws-margin-e-y", "value"),
+            Input("ws-margin-w-y", "value"),
+            Input("ws-pad-first-y", "value"),
+            Input("ws-pad-blocks-y-store", "data"),
+            Input("ws-vertical-first", "value"),
+            Input("ws-vertical-blocks-store", "data"),
+            Input("ws-initial-resistivity", "value"),
+            Input("use-topography-checkbox", "checked"),
+            Input("topography-grid-store", "data"),
+            Input("ws-air-blocks-store", "data"),
+            Input("ws-air-first-cell", "value"),
+            Input("topography-sampling-mode", "value"),
+            Input("topography-land-taper-north-cells", "value"),
+            Input("topography-land-taper-south-cells", "value"),
+            Input("topography-land-taper-east-cells", "value"),
+            Input("topography-land-taper-west-cells", "value"),
+            Input("topography-ocean-mode", "value"),
+            Input("topography-ocean-resistivity", "value"),
+            Input("topography-ocean-fix-threshold", "value"),
+            Input("topography-air-resistivity", "value"),
+        ],
+        [
+            State("ws-cells-between-points", "value"),
+        ],
+        prevent_initial_call=True,
+    )
+    def build_preview_model_store(
+        stations_payload,
+        local_origin_east,
+        local_origin_north,
+        core_cell_size_x,
+        core_count_x,
+        margin_n_x,
+        margin_s_x,
+        pad_first_x,
+        pad_blocks_x_store,
+        core_cell_size_y,
+        core_count_y,
+        margin_e_y,
+        margin_w_y,
+        pad_first_y,
+        pad_blocks_y_store,
+        vertical_first,
+        vertical_blocks_store,
+        initial_resistivity,
+        use_topography,
+        topography_grid_data,
+        air_blocks_store,
+        air_first_cell,
+        topography_sampling_mode,
+        topography_land_taper_north_cells,
+        topography_land_taper_south_cells,
+        topography_land_taper_east_cells,
+        topography_land_taper_west_cells,
+        topography_ocean_mode,
+        topography_ocean_resistivity,
+        topography_ocean_fix_threshold,
+        topography_air_resistivity,
+        cells_between_points,
+    ):
+        stations = stations_from_store_payload(stations_payload)
+        if not stations:
+            logger.warning(
+                "build_preview_model_store: список станций пуст; "
+                "карта и срезы не обновлены"
+            )
+            return None
+        try:
+            model = build_preview_model_from_controls(
+                stations=stations,
+                cells_between_points=cells_between_points,
+                local_origin_east=local_origin_east,
+                local_origin_north=local_origin_north,
+                core_cell_size_x=core_cell_size_x,
+                core_count_x_base=core_count_x,
+                margin_n_x=margin_n_x,
+                margin_s_x=margin_s_x,
+                horizontal_pad_first_x=pad_first_x,
+                horizontal_pad_blocks_x=pad_blocks_x_store,
+                core_cell_size_y=core_cell_size_y,
+                core_count_y_base=core_count_y,
+                margin_e_y=margin_e_y,
+                margin_w_y=margin_w_y,
+                horizontal_pad_first_y=pad_first_y,
+                horizontal_pad_blocks_y=pad_blocks_y_store,
+                vertical_first=vertical_first,
+                vertical_blocks=vertical_blocks_store,
+                initial_resistivity=initial_resistivity,
+                topography=topography_grid_data if bool(use_topography) else None,
+                air_blocks=air_blocks_store if bool(use_topography) else None,
+                air_first_cell=air_first_cell,
+                topography_sampling_mode=topography_sampling_mode,
+                topography_land_taper_cells={
+                    "north": topography_land_taper_north_cells,
+                    "south": topography_land_taper_south_cells,
+                    "east": topography_land_taper_east_cells,
+                    "west": topography_land_taper_west_cells,
+                },
+                ocean_mode=topography_ocean_mode,
+                ocean_fix_threshold=topography_ocean_fix_threshold,
+                ocean_resistivity=topography_ocean_resistivity,
+                air_resistivity=topography_air_resistivity,
+            )
+            return serialize_preview_model(model)
+        except (TypeError, ValueError, KeyError):
+            logger.exception(
+                "build_preview_model_store: не удалось пересобрать превью-модель"
+            )
+            raise dash.exceptions.PreventUpdate
+    
+    
+    @app.callback(
+        Output("model-building-graph", "figure", allow_duplicate=True),
+        [
+            Input("edi-stations-store", "data"),
+            Input("ws-preview-model-store", "data"),
+            Input("topography-grid-store", "data"),
+            Input("topography-meta-store", "data"),
+            Input("show-topography-raster-checkbox", "checked"),
+            Input("edi-station-label-mode", "value"),
+        ],
+        State("edi-basemap-style", "value"),
+        prevent_initial_call=True,
+    )
+    def update_model_building_map_from_preview(
+        stations_payload,
+        preview_model_data,
+        topography_grid,
+        topography_meta,
+        show_topography_raster,
+        station_label_mode,
+        basemap_style,
+    ):
+        stations = stations_from_store_payload(stations_payload)
+        if not stations:
+            raise dash.exceptions.PreventUpdate
+    
+        dataset = MTDataset(stations=stations)
+        model = deserialize_preview_model(preview_model_data)
+        try:
+            figure = create_edi_map_figure(
+                dataset,
+                core_model=model,
+                topography_grid=topography_grid,
+                topography_meta=topography_meta,
+                show_topography_raster=bool(show_topography_raster),
+                revision_token=f"map-preview-{time.time_ns()}",
+                map_style=basemap_style,
+                station_label_mode=station_label_mode,
+            )
+        except Exception:
+            logger.exception("update_model_building_map: ошибка построения карты")
+            raise
+        return figure
+
+
+    @app.callback(
+        Output("model-building-graph", "figure", allow_duplicate=True),
+        Input("edi-basemap-style", "value"),
+        State("model-building-graph", "figure"),
+        prevent_initial_call=True,
+    )
+    def update_map_style_only(basemap_style, current_figure):
+        if not current_figure:
+            raise dash.exceptions.PreventUpdate
+
+        style_value = basemap_style
+        if isinstance(style_value, dict):
+            style_value = style_value.get("value")
+        if isinstance(style_value, (list, tuple)):
+            style_value = style_value[0] if style_value else None
+        if not isinstance(style_value, str) or not style_value:
+            raise dash.exceptions.PreventUpdate
+
+        fig = go.Figure(current_figure)
+        fig.update_layout(map={"style": style_value})
+        return fig
+
+
+    @app.callback(
+        [
+            Output("ws-slice-xy-graph", "figure"),
+            Output("ws-slice-xz-graph", "figure"),
+            Output("ws-slice-yz-graph", "figure"),
+            Output("ws-slice-xy-title", "children"),
+            Output("ws-slice-xz-title", "children"),
+            Output("ws-slice-yz-title", "children"),
+        ],
+        [
+            Input("edi-stations-store", "data"),
+            Input("ws-preview-model-store", "data"),
+            Input("slice-zoom-core-chip", "checked"),
+            Input("edi-station-label-mode", "value"),
+        ],
+    )
+    def update_ws_slice_figures(
+        stations_payload,
+        preview_model_data,
+        zoom_core_checked,
+        station_label_mode,
+    ):
+        stations = stations_from_store_payload(stations_payload)
+        if not stations:
+            empty_xy = create_empty_mesh_slice_figure("", "Импортируйте .edi файлы")
+            empty_xz = create_empty_mesh_slice_figure("", "Импортируйте .edi файлы")
+            empty_yz = create_empty_mesh_slice_figure("", "Импортируйте .edi файлы")
+            return (
+                empty_xy,
+                empty_xz,
+                empty_yz,
+                "Срез Восток-Север",
+                "Срез Восток-Глубина",
+                "Срез Север-Глубина",
+            )
+
+        model = deserialize_preview_model(preview_model_data)
+        if model is None:
+            wait_xy = create_empty_mesh_slice_figure("", "Пересчёт сетки...")
+            wait_xz = create_empty_mesh_slice_figure("", "Пересчёт сетки...")
+            wait_yz = create_empty_mesh_slice_figure("", "Пересчёт сетки...")
+            return (
+                wait_xy,
+                wait_xz,
+                wait_yz,
+                "Срез Восток-Север",
+                "Срез Восток-Глубина",
+                "Срез Север-Глубина",
+            )
+
+        try:
+            east_edges, north_edges, depth_edges = model_east_north_edges(model)
+            core_east_min, core_east_max, core_north_min, core_north_max = (
+                core_bounds_east_north(model)
+            )
+        except (TypeError, ValueError, KeyError):
+            logger.exception("Ошибка построения срезов сетки")
+            empty_xy = create_empty_mesh_slice_figure("", "Ошибка построения модели")
+            empty_xz = create_empty_mesh_slice_figure("", "Ошибка построения модели")
+            empty_yz = create_empty_mesh_slice_figure("", "Ошибка построения модели")
+            return (
+                empty_xy,
+                empty_xz,
+                empty_yz,
+                "Срез Восток-Север",
+                "Срез Восток-Глубина",
+                "Срез Север-Глубина",
+            )
+
+        selected_east = (
+            float(0.5 * (east_edges[0] + east_edges[-1])) if east_edges.size else 0.0
+        )
+        selected_north = (
+            float(0.5 * (north_edges[0] + north_edges[-1])) if north_edges.size else 0.0
+        )
+        selected_depth = float(depth_edges[0]) if depth_edges.size else 0.0
+
+        east_range_full = (float(east_edges[0]), float(east_edges[-1]))
+        north_range_full = (float(north_edges[0]), float(north_edges[-1]))
+        depth_range_full = (float(depth_edges[0]), float(depth_edges[-1]))
+        surface_depth = float(depth_range_full[0])
+        bottom_depth = float(depth_range_full[1])
+        depth_span = max(1.0, bottom_depth - surface_depth)
+        top_buffer_depth = max(5.0, 0.05 * depth_span)
+        depth_display_range = (surface_depth - top_buffer_depth, bottom_depth)
+        marker_depth_level = surface_depth - 0.5 * top_buffer_depth
+
+        use_full = not bool(zoom_core_checked)
+        east_range = (
+            east_range_full if use_full else (float(core_east_min), float(core_east_max))
+        )
+        north_range = (
+            north_range_full
+            if use_full
+            else (float(core_north_min), float(core_north_max))
+        )
+
+        proj = project_stations_to_model_xy_m(
+            stations=stations,
+            model_epsg=model.get("projection_epsg"),
+            local_origin_east=model.get("center_east"),
+            local_origin_north=model.get("center_north"),
+        )
+        east_proj_all = np.asarray(proj.get("x", np.array([])), dtype=float)
+        north_proj_all = np.asarray(proj.get("y", np.array([])), dtype=float)
+        proj_mask = np.isfinite(east_proj_all) & np.isfinite(north_proj_all)
+
+        center_east = model.get("center_east")
+        center_north = model.get("center_north")
+        try:
+            center_east = float(center_east)
+        except (TypeError, ValueError):
+            center_east = 0.0
+        try:
+            center_north = float(center_north)
+        except (TypeError, ValueError):
+            center_north = 0.0
+
+        station_east_all = np.asarray([station.x for station in stations], dtype=float)
+        station_north_all = np.asarray([station.y for station in stations], dtype=float)
+        east_local_all = station_east_all - center_east
+        north_local_all = station_north_all - center_north
+        local_mask = np.isfinite(east_local_all) & np.isfinite(north_local_all)
+
+        def _has_en_spread(east_values: np.ndarray, north_values: np.ndarray) -> bool:
+            if east_values.size < 2 or north_values.size < 2:
+                return False
+            return bool(
+                float(np.ptp(east_values)) > 0.0 or float(np.ptp(north_values)) > 0.0
+            )
+
+        east_proj = east_proj_all[proj_mask]
+        north_proj = north_proj_all[proj_mask]
+        east_local = east_local_all[local_mask]
+        north_local = north_local_all[local_mask]
+
+        use_local_en = _has_en_spread(east_local, north_local) and not _has_en_spread(
+            east_proj, north_proj
+        )
+        valid_station_mask = local_mask if use_local_en else proj_mask
+        station_east = (
+            east_local_all[valid_station_mask]
+            if use_local_en
+            else east_proj_all[valid_station_mask]
+        )
+        station_north = (
+            north_local_all[valid_station_mask]
+            if use_local_en
+            else north_proj_all[valid_station_mask]
+        )
+
+        site_names_all = [str(station.name) for station in stations]
+        file_names_all = []
+        for station in stations:
+            source_name = str(getattr(station, "source_name", "") or "")
+            file_names_all.append(Path(source_name).stem if source_name else Path(str(station.name)).stem)
+
+        site_names_en = [
+            label for label, keep in zip(site_names_all, valid_station_mask) if bool(keep)
+        ]
+        file_names_en = [
+            label for label, keep in zip(file_names_all, valid_station_mask) if bool(keep)
+        ]
+
+        station_labels_en = None
+        label_mode = str(station_label_mode or "no_labels")
+        if label_mode == "from_filenames":
+            station_labels_en = list(file_names_en)
+        elif label_mode == "from_sitenames":
+            station_labels_en = list(site_names_en)
+
+        station_east_abs = np.asarray(station_east, dtype=float) + center_east
+        station_north_abs = np.asarray(station_north, dtype=float) + center_north
+        station_lat_all = np.asarray(
+            [float(getattr(station, "lat", np.nan)) for station in stations],
+            dtype=float,
+        )
+        station_lon_all = np.asarray(
+            [float(getattr(station, "lon", np.nan)) for station in stations],
+            dtype=float,
+        )
+        station_lat_en = station_lat_all[valid_station_mask]
+        station_lon_en = station_lon_all[valid_station_mask]
+
+        def _apply_annotations_batch(figure: go.Figure, annotations: list[dict]) -> None:
+            if not annotations:
+                return
+            existing_annotations = (
+                list(figure.layout.annotations) if figure.layout.annotations else []
+            )
+            figure.update_layout(annotations=tuple(existing_annotations + annotations))
+
+        scale_to_km = 1.0 / 1000.0
+        east_edges_km = east_edges * scale_to_km
+        north_edges_km = north_edges * scale_to_km
+        depth_edges_km = depth_edges * scale_to_km
+        east_range_km = (east_range[0] * scale_to_km, east_range[1] * scale_to_km)
+        north_range_km = (north_range[0] * scale_to_km, north_range[1] * scale_to_km)
+        depth_display_range_km = (
+            depth_display_range[0] * scale_to_km,
+            depth_display_range[1] * scale_to_km,
+        )
+        depth_range_full_km = (
+            depth_range_full[0] * scale_to_km,
+            depth_range_full[1] * scale_to_km,
+        )
+        core_east_min_km = core_east_min * scale_to_km
+        core_east_max_km = core_east_max * scale_to_km
+        core_north_min_km = core_north_min * scale_to_km
+        core_north_max_km = core_north_max * scale_to_km
+        station_east_km = station_east * scale_to_km
+        station_north_km = station_north * scale_to_km
+        marker_depth_level_km = marker_depth_level * scale_to_km
+        selected_east_km = selected_east * scale_to_km
+        selected_north_km = selected_north * scale_to_km
+        selected_depth_km = selected_depth * scale_to_km
+
+        xy_fig = draw_grid_slice(
+            x_edges=east_edges_km,
+            y_edges=north_edges_km,
+            x_range=east_range_km,
+            y_range=north_range_km,
+            title="",
+            x_label="Восток, \u043a\u043c",
+            y_label="Север, \u043a\u043c",
+            core_rect=(
+                core_east_min_km,
+                core_east_max_km,
+                core_north_min_km,
+                core_north_max_km,
+            ),
+            markers_xy=(station_east_km, station_north_km),
+            reverse_y=False,
+            equal_aspect=True,
+        )
+        xy_fig.update_xaxes(zeroline=False)
+        xy_fig.update_yaxes(zeroline=False)
+        xy_fig.add_vline(x=0.0, line_width=1, line_dash="4px,3px", line_color="rgba(15,23,42,0.55)")
+        xy_fig.add_hline(y=0.0, line_width=1, line_dash="4px,3px", line_color="rgba(15,23,42,0.55)")
+
+        if station_east_km.size:
+            xy_custom = np.column_stack(
+                (
+                    np.array(site_names_en, dtype=object),
+                    np.array(file_names_en, dtype=object),
+                    np.asarray(station_east, dtype=float),
+                    np.asarray(station_north, dtype=float),
+                    station_east_abs,
+                    station_north_abs,
+                    station_lat_en,
+                    station_lon_en,
+                    np.asarray(station_north, dtype=float),
+                    station_east_abs,
+                    station_north_abs,
+                    station_lat_en,
+                    station_lon_en,
+                )
+            )
+            xy_fig.add_trace(
+                go.Scatter(
+                    x=station_east_km,
+                    y=station_north_km,
+                    mode="markers",
+                    marker={"size": 14, "color": "rgba(0,0,0,0)", "opacity": 0.0},
+                    customdata=xy_custom,
+                    showlegend=False,
+                    hovertemplate=(
+                        "<b>%{customdata[0]}</b><br>"
+                        "\u0424\u0430\u0439\u043b: %{customdata[1]}<br>"
+                        "ModEM X (С): %{customdata[3]:.1f} м<br>"
+                        "ModEM Y (В): %{customdata[2]:.1f} м<br>"
+                        "UTM E: %{customdata[4]:.1f} м<br>"
+                        "UTM N: %{customdata[5]:.1f} м<br>"
+                        "Шир: %{customdata[6]:.5f}<br>"
+                        "Дол: %{customdata[7]:.5f}<extra></extra>"
+                    ),
+                )
+            )
+        if station_labels_en:
+            xy_annotations = [
+                {
+                    "x": float(x_val),
+                    "y": float(y_val),
+                    "xref": "x",
+                    "yref": "y",
+                    "text": str(label),
+                    "showarrow": False,
+                    "xanchor": "center",
+                    "yanchor": "bottom",
+                    "yshift": 4,
+                    "font": {"size": 9, "color": "#111111"},
+                    "bgcolor": "rgba(255,255,255,0.5)",
+                    "borderpad": 1,
+                }
+                for x_val, y_val, label in zip(
+                    station_east_km,
+                    station_north_km,
+                    station_labels_en,
+                )
+                if label
+            ]
+            _apply_annotations_batch(xy_fig, xy_annotations)
+
+        xz_fig = draw_grid_slice(
+            x_edges=east_edges_km,
+            y_edges=depth_edges_km,
+            x_range=east_range_km,
+            y_range=depth_display_range_km,
+            title="",
+            x_label="Восток, \u043a\u043c",
+            y_label="Глубина, \u043a\u043c",
+            core_rect=(
+                core_east_min_km,
+                core_east_max_km,
+                depth_range_full_km[0],
+                depth_range_full_km[1],
+            ),
+            markers_xy=None,
+            reverse_y=True,
+            equal_aspect=False,
+        )
+        if station_east_km.size:
+            xz_depth = np.full(
+                station_east_km.shape,
+                float(marker_depth_level_km),
+                dtype=float,
+            )
+            xz_custom = np.column_stack(
+                (
+                    np.array(site_names_en, dtype=object),
+                    np.array(file_names_en, dtype=object),
+                    np.asarray(station_east, dtype=float),
+                )
+            )
+            xz_fig.add_trace(
+                go.Scatter(
+                    x=station_east_km,
+                    y=xz_depth,
+                    mode="markers",
+                    marker={"size": 6, "color": "#111827", "opacity": 0.9, "symbol": "triangle-down"},
+                    customdata=xz_custom,
+                    showlegend=False,
+                    hovertemplate=(
+                        "<b>%{customdata[0]}</b><br>"
+                        "\u0424\u0430\u0439\u043b: %{customdata[1]}<br>"
+                        "ModEM X (С): %{customdata[3]:.1f} м<br>"
+                        "ModEM Y (В): %{customdata[2]:.1f} м<br>"
+                        "UTM E: %{customdata[4]:.1f} м<br>"
+                        "UTM N: %{customdata[5]:.1f} м<br>"
+                        "Шир: %{customdata[6]:.5f}<br>"
+                        "Дол: %{customdata[7]:.5f}<br>"
+                        "Глубина: 0 м<extra></extra>"
+                    ),
+                )
+            )
+            if station_labels_en:
+                xz_annotations = [
+                    {
+                        "x": float(x_val),
+                        "y": float(y_val),
+                        "xref": "x",
+                        "yref": "y",
+                        "text": str(label),
+                        "showarrow": False,
+                        "textangle": -90,
+                        "xanchor": "center",
+                        "yanchor": "bottom",
+                        "xshift": 0,
+                        "yshift": 4,
+                        "font": {"size": 8, "color": "#111111"},
+                        "bgcolor": "rgba(255,255,255,0.5)",
+                        "borderpad": 1,
+                    }
+                    for x_val, y_val, label in zip(
+                        station_east_km,
+                        xz_depth,
+                        station_labels_en,
+                    )
+                    if label
+                ]
+                _apply_annotations_batch(xz_fig, xz_annotations)
+        yz_fig = draw_grid_slice(
+            x_edges=north_edges_km,
+            y_edges=depth_edges_km,
+            x_range=north_range_km,
+            y_range=depth_display_range_km,
+            title="",
+            x_label="Север, \u043a\u043c",
+            y_label="Глубина, \u043a\u043c",
+            core_rect=(
+                core_north_min_km,
+                core_north_max_km,
+                depth_range_full_km[0],
+                depth_range_full_km[1],
+            ),
+            markers_xy=None,
+            reverse_y=True,
+            equal_aspect=False,
+        )
+        if station_north_km.size:
+            yz_depth = np.full(
+                station_north_km.shape,
+                float(marker_depth_level_km),
+                dtype=float,
+            )
+            yz_custom = np.column_stack(
+                (
+                    np.array(site_names_en, dtype=object),
+                    np.array(file_names_en, dtype=object),
+                    np.asarray(station_east, dtype=float),
+                    np.asarray(station_north, dtype=float),
+                    station_east_abs,
+                    station_north_abs,
+                    station_lat_en,
+                    station_lon_en,
+                )
+            )
+            yz_fig.add_trace(
+                go.Scatter(
+                    x=station_north_km,
+                    y=yz_depth,
+                    mode="markers",
+                    marker={"size": 6, "color": "#111827", "opacity": 0.9, "symbol": "triangle-down"},
+                    customdata=yz_custom,
+                    showlegend=False,
+                    hovertemplate=(
+                        "<b>%{customdata[0]}</b><br>"
+                        "\u0424\u0430\u0439\u043b: %{customdata[1]}<br>"
+                        "ModEM X (С): %{customdata[3]:.1f} м<br>"
+                        "ModEM Y (В): %{customdata[2]:.1f} м<br>"
+                        "UTM E: %{customdata[4]:.1f} м<br>"
+                        "UTM N: %{customdata[5]:.1f} м<br>"
+                        "Шир: %{customdata[6]:.5f}<br>"
+                        "Дол: %{customdata[7]:.5f}<br>"
+                        "Глубина: 0 м<extra></extra>"
+                    ),
+                )
+            )
+            if station_labels_en:
+                yz_annotations = [
+                    {
+                        "x": float(x_val),
+                        "y": float(y_val),
+                        "xref": "x",
+                        "yref": "y",
+                        "text": str(label),
+                        "showarrow": False,
+                        "textangle": -90,
+                        "xanchor": "center",
+                        "yanchor": "bottom",
+                        "xshift": 0,
+                        "yshift": 4,
+                        "font": {"size": 8, "color": "#111111"},
+                        "bgcolor": "rgba(255,255,255,0.5)",
+                        "borderpad": 1,
+                    }
+                    for x_val, y_val, label in zip(
+                        station_north_km,
+                        yz_depth,
+                        station_labels_en,
+                    )
+                    if label
+                ]
+                _apply_annotations_batch(yz_fig, yz_annotations)
+        return (
+            xy_fig,
+            xz_fig,
+            yz_fig,
+            f"Срез Восток-Север (Глубина = {selected_depth_km:.2f} км)",
+            f"Срез Восток-Глубина (Север = {selected_north_km:.2f} км)",
+            f"Срез Север-Глубина (Восток = {selected_east_km:.2f} км)",
+        )
+
+
+    @app.callback(
+        [
+            Output("ws-slice-xy-graph", "figure", allow_duplicate=True),
+            Output("ws-slice-xz-graph", "figure", allow_duplicate=True),
+            Output("ws-slice-yz-graph", "figure", allow_duplicate=True),
+        ],
+        [
+            Input("ws-slice-xy-graph", "relayoutData"),
+            Input("ws-slice-xz-graph", "relayoutData"),
+            Input("ws-slice-yz-graph", "relayoutData"),
+        ],
+        [
+            State("ws-slice-xy-graph", "figure"),
+            State("ws-slice-xz-graph", "figure"),
+            State("ws-slice-yz-graph", "figure"),
+            State("ws-preview-model-store", "data"),
+            State("slice-zoom-core-chip", "checked"),
+        ],
+        prevent_initial_call=True,
+    )
+    def override_slice_doubleclick_reset(
+        xy_relayout,
+        xz_relayout,
+        yz_relayout,
+        xy_figure,
+        xz_figure,
+        yz_figure,
+        preview_model_data,
+        zoom_core_checked,
+    ):
+        triggered = callback_context.triggered_id
+        if triggered not in {
+            "ws-slice-xy-graph",
+            "ws-slice-xz-graph",
+            "ws-slice-yz-graph",
+        }:
+            raise dash.exceptions.PreventUpdate
+
+        relayout_map = {
+            "ws-slice-xy-graph": xy_relayout,
+            "ws-slice-xz-graph": xz_relayout,
+            "ws-slice-yz-graph": yz_relayout,
+        }
+        relayout = relayout_map.get(triggered)
+        if not isinstance(relayout, dict) or not relayout:
+            raise dash.exceptions.PreventUpdate
+
+        # Double-click reset/autoscale typically sends autorange/autosize flags.
+        if not any(
+            key == "autosize" or str(key).endswith(".autorange")
+            for key in relayout.keys()
+        ):
+            raise dash.exceptions.PreventUpdate
+
+        model = deserialize_preview_model(preview_model_data)
+        if model is None:
+            raise dash.exceptions.PreventUpdate
+
+        try:
+            east_edges, north_edges, depth_edges = model_east_north_edges(model)
+            core_east_min, core_east_max, core_north_min, core_north_max = (
+                core_bounds_east_north(model)
+            )
+        except (TypeError, ValueError, KeyError):
+            raise dash.exceptions.PreventUpdate
+
+        if east_edges.size == 0 or north_edges.size == 0 or depth_edges.size == 0:
+            raise dash.exceptions.PreventUpdate
+
+        scale_to_km = 1.0 / 1000.0
+        east_range_full = (
+            float(east_edges[0]) * scale_to_km,
+            float(east_edges[-1]) * scale_to_km,
+        )
+        north_range_full = (
+            float(north_edges[0]) * scale_to_km,
+            float(north_edges[-1]) * scale_to_km,
+        )
+        east_range_core = (
+            float(core_east_min) * scale_to_km,
+            float(core_east_max) * scale_to_km,
+        )
+        north_range_core = (
+            float(core_north_min) * scale_to_km,
+            float(core_north_max) * scale_to_km,
+        )
+
+        surface_depth = float(depth_edges[0])
+        bottom_depth = float(depth_edges[-1])
+        depth_span = max(1.0, bottom_depth - surface_depth)
+        top_buffer_depth = max(5.0, 0.05 * depth_span)
+        depth_display_range_km = (
+            (surface_depth - top_buffer_depth) * scale_to_km,
+            bottom_depth * scale_to_km,
+        )
+        # Keep depth downward (inverted Y on vertical slices).
+        depth_display_reversed = [
+            depth_display_range_km[1],
+            depth_display_range_km[0],
+        ]
+
+        use_full = not bool(zoom_core_checked)
+        east_target = east_range_full if use_full else east_range_core
+        north_target = north_range_full if use_full else north_range_core
+
+        if triggered == "ws-slice-xy-graph":
+            if not xy_figure:
+                raise dash.exceptions.PreventUpdate
+            fig = go.Figure(xy_figure)
+            fig.update_xaxes(range=[east_target[0], east_target[1]], autorange=False)
+            fig.update_yaxes(range=[north_target[0], north_target[1]], autorange=False)
+            return fig, no_update, no_update
+
+        if triggered == "ws-slice-xz-graph":
+            if not xz_figure:
+                raise dash.exceptions.PreventUpdate
+            fig = go.Figure(xz_figure)
+            fig.update_xaxes(range=[east_target[0], east_target[1]], autorange=False)
+            fig.update_yaxes(range=depth_display_reversed, autorange=False)
+            return no_update, fig, no_update
+
+        if not yz_figure:
+            raise dash.exceptions.PreventUpdate
+        fig = go.Figure(yz_figure)
+        fig.update_xaxes(range=[north_target[0], north_target[1]], autorange=False)
+        fig.update_yaxes(range=depth_display_reversed, autorange=False)
+        return no_update, no_update, fig
+
+
+    @app.callback(
+        [
+            Output("ws-apparent-rho-graph", "figure"),
+            Output("ws-initial-resistivity", "value", allow_duplicate=True),
+        ],
+        [
+            Input("edi-stations-store", "data"),
+            Input("ws-rho-mode-select", "value"),
+        ],
+        prevent_initial_call=True,
+    )
+    def update_apparent_rho_figure(stations_payload, rho_mode):
+        stations = stations_from_store_payload(stations_payload)
+        rho_mode_value = str(rho_mode or "both")
+        if rho_mode_value not in {"both", "rho_xy", "rho_yx", "rho_eff"}:
+            rho_mode_value = "both"
+
+        fig = go.Figure()
+        fig.update_layout(
+            template="plotly_white",
+            margin={"l": 56, "r": 16, "t": 8, "b": 48},
+            legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "x": 0.0},
+        )
+        fig.update_xaxes(type="log", title="Период, с", showgrid=True, gridcolor="rgba(148,163,184,0.22)")
+        fig.update_yaxes(type="log", title="ρ<sub>каж</sub>, Ом·м", showgrid=True, gridcolor="rgba(148,163,184,0.22)")
+
+        default_rho_value = no_update
+        rho_max = 1e20
+        period_min = 1e-9
+        period_max = 1e9
+
+        if not stations:
+            fig.add_annotation(
+                text="Импортируйте .edi файлы",
+                xref="paper",
+                yref="paper",
+                x=0.5,
+                y=0.5,
+                showarrow=False,
+                font={"size": 14, "color": "#64748b"},
+            )
+            return fig, default_rho_value
+
+        def _extract_apparent_series(station_obj, component_key: str):
+            periods_vals: list[float] = []
+            rho_vals: list[float] = []
+
+            if getattr(station_obj, "frequencies", None):
+                for freq in station_obj.frequencies:
+                    try:
+                        period_val = float(freq.period)
+                    except (TypeError, ValueError):
+                        continue
+                    if not np.isfinite(period_val) or period_val <= 0.0:
+                        continue
+                    if period_val < period_min or period_val > period_max:
+                        continue
+
+                    rho_val = None
+                    if component_key == "rho_xy":
+                        comp_data = freq.zxy
+                        if comp_data is not None:
+                            rho_val = apparent_resistivity_from_component(comp_data)
+                    elif component_key == "rho_yx":
+                        comp_data = freq.zyx
+                        if comp_data is not None:
+                            rho_val = apparent_resistivity_from_component(comp_data)
+                    elif component_key == "rho_eff":
+                        rho_val = effective_apparent_resistivity(freq)
+
+                    if rho_val is None:
+                        continue
+                    if np.isfinite(rho_val) and rho_val > 0.0:
+                        periods_vals.append(period_val)
+                        rho_vals.append(rho_val)
+                return periods_vals, rho_vals
+
+            periods_attr = {
+                "rho_xy": "stored_rho_xy_periods",
+                "rho_yx": "stored_rho_yx_periods",
+                "rho_eff": "stored_rho_eff_periods",
+            }[component_key]
+            values_attr = {
+                "rho_xy": "stored_rho_xy_values",
+                "rho_yx": "stored_rho_yx_values",
+                "rho_eff": "stored_rho_eff_values",
+            }[component_key]
+            return list(getattr(station_obj, periods_attr, []) or []), list(getattr(station_obj, values_attr, []) or [])
+
+        # Soft, readable palette.
+        cloud_colors = {
+            "rho_xy": "rgba(109, 176, 255, 0.25)",
+            "rho_yx": "rgba(255, 173, 133, 0.25)",
+            "rho_eff": "rgba(182, 156, 255, 0.25)",
+        }
+        mean_color = "#ff6fae"
+        median_color = "#22b8b0"
+
+        selected_components = []
+        if rho_mode_value == "both":
+            selected_components = ["rho_xy", "rho_yx"]
+        elif rho_mode_value in {"rho_xy", "rho_yx", "rho_eff"}:
+            selected_components = [rho_mode_value]
+
+        points_by_component = {
+            "rho_xy": {"x": [], "y": [], "site": []},
+            "rho_yx": {"x": [], "y": [], "site": []},
+            "rho_eff": {"x": [], "y": [], "site": []},
+        }
+        summary_by_period: dict[float, list[float]] = {}
+        x_values_plot: list[float] = []
+        y_values_plot: list[float] = []
+
+        for station in stations:
+            site_name = str(station.name)
+            for component_key in selected_components:
+                px, py = _extract_apparent_series(station, component_key)
+                for p_val, rho_val in zip(px, py):
+                    try:
+                        p_float = float(p_val)
+                        rho_float = float(rho_val)
+                    except (TypeError, ValueError):
+                        continue
+                    if not (np.isfinite(p_float) and np.isfinite(rho_float)):
+                        continue
+                    if p_float <= 0.0 or rho_float <= 0.0:
+                        continue
+                    if p_float < period_min or p_float > period_max:
+                        continue
+                    if rho_float > rho_max:
+                        continue
+
+                    points_by_component[component_key]["x"].append(p_float)
+                    points_by_component[component_key]["y"].append(rho_float)
+                    points_by_component[component_key]["site"].append(site_name)
+
+                    period_key = float(round(p_float, 12))
+                    summary_by_period.setdefault(period_key, []).append(rho_float)
+
+        # Clouds as Scattergl for speed.
+        legend_names = {
+            "rho_xy": "ρ<sub>xy</sub>",
+            "rho_yx": "ρ<sub>yx</sub>",
+            "rho_eff": "ρ<sub>eff</sub>",
+        }
+        for component_key in selected_components:
+            xs = points_by_component[component_key]["x"]
+            ys = points_by_component[component_key]["y"]
+            if not xs:
+                continue
+            fig.add_trace(
+                go.Scattergl(
+                    x=xs,
+                    y=ys,
+                    mode="markers",
+                    name=legend_names[component_key],
+                    marker={"color": cloud_colors[component_key], "size": 3, "symbol": "circle"},
+                    customdata=points_by_component[component_key]["site"],
+                    hovertemplate=(
+                        "Станция: %{customdata}<br>"
+                        "Период: %{x:.4g} с<br>"
+                        f"{legend_names[component_key]}: %{{y:.4g}}<extra></extra>"
+                    ),
+                )
+            )
+
+        for component_key in selected_components:
+            x_values_plot.extend(points_by_component[component_key]["x"])
+            y_values_plot.extend(points_by_component[component_key]["y"])
+
+        if summary_by_period:
+            periods_sorted = sorted(summary_by_period.keys())
+            means_log = []
+            medians_log = []
+            for p in periods_sorted:
+                vals = [float(v) for v in summary_by_period[p] if np.isfinite(v) and float(v) > 0.0 and float(v) <= rho_max]
+                if not vals:
+                    means_log.append(np.nan)
+                    medians_log.append(np.nan)
+                    continue
+                vals_log = np.log10(np.asarray(vals, dtype=float))
+                vals_log = vals_log[np.isfinite(vals_log)]
+                if vals_log.size == 0:
+                    means_log.append(np.nan)
+                    medians_log.append(np.nan)
+                    continue
+                means_log.append(float(np.mean(vals_log)))
+                medians_log.append(float(np.median(vals_log)))
+
+            valid_triplets = [
+                (pp, mm_log, md_log)
+                for pp, mm_log, md_log in zip(periods_sorted, means_log, medians_log)
+                if np.isfinite(mm_log) and np.isfinite(md_log)
+            ]
+            if not valid_triplets:
+                fig.add_annotation(
+                    text="\u041d\u0435\u0442 \u0434\u0430\u043d\u043d\u044b\u0445 \u0434\u043b\u044f \u043e\u0442\u043e\u0431\u0440\u0430\u0436\u0435\u043d\u0438\u044f",
+                    xref="paper",
+                    yref="paper",
+                    x=0.5,
+                    y=0.5,
+                    showarrow=False,
+                    font={"size": 14, "color": "#64748b"},
+                )
+                return fig, default_rho_value
+
+            periods_sorted = [t[0] for t in valid_triplets]
+            means_log = [t[1] for t in valid_triplets]
+            medians_log = [t[2] for t in valid_triplets]
+            means = [float(10.0 ** v) for v in means_log]
+            medians = [float(10.0 ** v) for v in medians_log]
+
+            fig.add_trace(
+                go.Scatter(
+                    x=periods_sorted,
+                    y=means,
+                    mode="lines+markers",
+                    name="Среднее по периодам",
+                    line={"color": mean_color, "width": 2.0},
+                    marker={"color": mean_color, "size": 3, "symbol": "square"},
+                    hovertemplate="Период: %{x:.4g} с<br>Среднее: %{y:.4g}<extra></extra>",
+                )
+            )
+
+            fig.add_trace(
+                go.Scatter(
+                    x=periods_sorted,
+                    y=medians,
+                    mode="lines+markers",
+                    name="Медиана по периодам",
+                    line={"color": median_color, "width": 2.0},
+                    marker={"color": median_color, "size": 3, "symbol": "diamond"},
+                    hovertemplate="Период: %{x:.4g} с<br>Медиана: %{y:.4g}<extra></extra>",
+                )
+            )
+
+            mean_of_means_log = float(np.mean(means_log))
+            median_of_medians_log = float(np.median(medians_log))
+            mean_of_means = float(10.0 ** mean_of_means_log)
+            median_of_medians = float(10.0 ** median_of_medians_log)
+            mean_of_means_label = f"{int(round(mean_of_means))}"
+            median_of_medians_label = f"{int(round(median_of_medians))}"
+            default_rho_value = int(round(mean_of_means))
+
+            y_values_plot.extend(means)
+            y_values_plot.extend(medians)
+            y_values_plot.append(mean_of_means)
+            y_values_plot.append(median_of_medians)
+            x_values_plot.extend(periods_sorted)
+
+            p_min = float(periods_sorted[0])
+            p_max = float(periods_sorted[-1])
+
+            fig.add_trace(
+                go.Scatter(
+                    x=[p_min, p_max],
+                    y=[mean_of_means, mean_of_means],
+                    mode="lines",
+                    name=f"Среднее средних = {mean_of_means_label} Ом·м",
+                    line={"color": mean_color, "width": 2.6, "dash": "5px, 3px"},
+                    hovertemplate="Среднее средних: %{y:.4g} Ом·м<extra></extra>",
+                )
+            )
+            fig.add_trace(
+                go.Scatter(
+                    x=[p_min, p_max],
+                    y=[median_of_medians, median_of_medians],
+                    mode="lines",
+                    name=f"Медиана медиан = {median_of_medians_label} Ом·м",
+                    line={"color": median_color, "width": 2.6, "dash": "5px, 3px"},
+                    hovertemplate="Медиана медиан: %{y:.4g} Ом·м<extra></extra>",
+                )
+            )
+
+            fig.add_annotation(
+                x=p_max,
+                y=mean_of_means,
+                xref="x",
+                yref="y",
+                text=f"Ој = {mean_of_means:.3g}",
+                showarrow=False,
+                xanchor="left",
+                yanchor="bottom",
+                font={"size": 11, "color": mean_color},
+                bgcolor="rgba(255,255,255,0.7)",
+            )
+            fig.add_annotation(
+                x=p_max,
+                y=median_of_medians,
+                xref="x",
+                yref="y",
+                text=f"med = {median_of_medians:.3g}",
+                showarrow=False,
+                xanchor="left",
+                yanchor="top",
+                font={"size": 11, "color": median_color},
+                bgcolor="rgba(255,255,255,0.7)",
+            )
+
+        x_arr = np.asarray(
+            [v for v in x_values_plot if np.isfinite(v) and float(v) > 0.0 and float(v) >= period_min and float(v) <= period_max],
+            dtype=float,
+        )
+        if x_arr.size:
+            x_min = float(np.min(x_arr))
+            x_max = float(np.max(x_arr))
+            if not np.isfinite(x_min) or not np.isfinite(x_max) or x_min <= 0.0:
+                fig.update_xaxes(autorange=True)
+            else:
+                if x_max <= x_min:
+                    x_max = x_min * 1.25
+                lx_min = float(np.log10(x_min))
+                lx_max = float(np.log10(x_max))
+                xpad = max(0.08, 0.05 * (lx_max - lx_min))
+                fig.update_xaxes(range=[lx_min - xpad, lx_max + xpad], autorange=False)
+        else:
+            fig.update_xaxes(range=[float(np.log10(period_min)), float(np.log10(period_max))], autorange=False)
+
+        y_arr = np.asarray(
+            [v for v in y_values_plot if np.isfinite(v) and float(v) > 0.0 and float(v) <= rho_max],
+            dtype=float,
+        )
+        if y_arr.size:
+            y_min = float(np.min(y_arr))
+            y_max = float(np.max(y_arr))
+            if not np.isfinite(y_min) or not np.isfinite(y_max) or y_min <= 0.0:
+                fig.update_yaxes(autorange=True)
+            else:
+                if y_max <= y_min:
+                    y_max = y_min * 1.25
+                log_min = float(np.log10(y_min))
+                log_max = float(np.log10(y_max))
+                pad = max(0.08, 0.05 * (log_max - log_min))
+                fig.update_yaxes(range=[log_min - pad, log_max + pad], autorange=False)
+        else:
+            fig.update_yaxes(autorange=True)
+
+        if not fig.data:
+            fig.add_annotation(
+                text="Нет данных для отображения",
+                xref="paper",
+                yref="paper",
+                x=0.5,
+                y=0.5,
+                showarrow=False,
+                font={"size": 14, "color": "#64748b"},
+            )
+
+        return fig, default_rho_value
+
+
+    @app.callback(
+        [
+            Output("ws-download", "data"),
+            Output("dat-download", "data"),
+            Output("cov-download", "data"),
+            Output("ws-generation-status", "children"),
+        ],
+        Input("ws-generate-button", "n_clicks"),
+        [
+            State("edi-stations-store", "data"),
+            State("ws-cells-between-points", "value"),
+            State("ws-origin-easting", "value"),
+            State("ws-origin-northing", "value"),
+            State("ws-core-cell-size-x", "value"),
+            State("ws-core-count-x", "value"),
+            State("ws-margin-n-x", "value"),
+            State("ws-margin-s-x", "value"),
+            State("ws-pad-first-x", "value"),
+            State("ws-pad-blocks-x-store", "data"),
+            State("ws-core-cell-size-y", "value"),
+            State("ws-core-count-y", "value"),
+            State("ws-margin-e-y", "value"),
+            State("ws-margin-w-y", "value"),
+            State("ws-pad-first-y", "value"),
+            State("ws-pad-blocks-y-store", "data"),
+            State("ws-vertical-first", "value"),
+            State("ws-vertical-blocks-store", "data"),
+            State("ws-initial-resistivity", "value"),
+            State("model-export-basename", "value"),
+            State("dat-period-min", "value"),
+            State("dat-period-max", "value"),
+            State("dat-periods-per-decade", "value"),
+            State("dat-impedance-error-value", "value"),
+            State("dat-tipper-error-value", "value"),
+            State("dat-use-error-floor", "checked"),
+            State("dat-use-error-ceil", "checked"),
+            State("dat-impedance-mode", "value"),
+            State("dat-include-tipper", "checked"),
+            State("dat-include-magnetic", "checked"),
+            State("cov-create-enabled", "checked"),
+            State("cov-smoothing-horizontal", "value"),
+            State("cov-smoothing-vertical", "value"),
+            State("cov-smoothing-iterations", "value"),
+            State("model-building-source-kind", "data"),
+            State("edi-upload", "contents"),
+            State("edi-upload", "filename"),
+            State("model-building-dat-upload", "contents"),
+            State("model-building-dat-upload", "filename"),
+            State("use-topography-checkbox", "checked"),
+            State("topography-grid-store", "data"),
+            State("topography-meta-store", "data"),
+            State("ws-air-blocks-store", "data"),
+            State("ws-air-first-cell", "value"),
+            State("topography-sampling-mode", "value"),
+            State("topography-land-taper-north-cells", "value"),
+            State("topography-land-taper-south-cells", "value"),
+            State("topography-land-taper-east-cells", "value"),
+            State("topography-land-taper-west-cells", "value"),
+            State("topography-ocean-mode", "value"),
+            State("topography-ocean-resistivity", "value"),
+            State("topography-ocean-fix-threshold", "value"),
+            State("topography-ocean-station-position", "value"),
+            State("topography-air-resistivity", "value"),
+        ],
+        prevent_initial_call=True,
+    )
+    def generate_ws_model_callback(
+        n_clicks,
+        stations_payload,
+        _cells_between_points,
+        local_origin_east,
+        local_origin_north,
+        core_cell_size_x,
+        core_count_x,
+        margin_n_x,
+        margin_s_x,
+        pad_first_x,
+        pad_blocks_x_store,
+        core_cell_size_y,
+        core_count_y,
+        margin_e_y,
+        margin_w_y,
+        pad_first_y,
+        pad_blocks_y_store,
+        vertical_first,
+        vertical_blocks_store,
+        initial_resistivity,
+        export_basename,
+        dat_period_min,
+        dat_period_max,
+        dat_periods_per_decade,
+        dat_impedance_error_value,
+        dat_tipper_error_value,
+        dat_use_error_floor,
+        dat_use_error_ceil,
+        dat_impedance_mode,
+        dat_include_tipper,
+        dat_include_magnetic,
+        cov_create_enabled,
+        cov_smoothing_horizontal,
+        cov_smoothing_vertical,
+        cov_smoothing_iterations,
+        source_kind_data,
+        edi_uploaded_contents,
+        edi_uploaded_filenames,
+        dat_uploaded_contents,
+        dat_uploaded_filenames,
+        use_topography,
+        topography_grid_data,
+        topography_meta,
+        air_blocks_store,
+        air_first_cell,
+        topography_sampling_mode,
+        topography_land_taper_north_cells,
+        topography_land_taper_south_cells,
+        topography_land_taper_east_cells,
+        topography_land_taper_west_cells,
+        topography_ocean_mode,
+        topography_ocean_resistivity,
+        topography_ocean_fix_threshold,
+        topography_ocean_station_position,
+        topography_air_resistivity,
+    ):
+        if not n_clicks:
+            raise dash.exceptions.PreventUpdate
+    
+        stations = stations_from_store_payload(stations_payload)
+        if not stations:
+            return no_update, no_update, no_update, html.Div(
+                "Сначала импортируйте хотя бы один .edi файл.",
+                style={"color": "#92400e", "fontWeight": 500},
+            )
+    
+        if bool(use_topography) and (not topography_grid_data or not topography_meta):
+            return (
+                no_update,
+                no_update,
+                no_update,
+                html.Div(
+                    "Учет рельефа и глубин включен, но XYZ-файл не загружен или не прошел проверку.",
+                    style={"color": "#b91c1c", "fontWeight": 500},
+                ),
+            )
+
+        if bool(use_topography) and topography_meta.get("covers_station_extent") is False:
+            return (
+                no_update,
+                no_update,
+                no_update,
+                html.Div(
+                    "Файл рельефа не покрывает часть станций. Генерация с учетом рельефа и глубин остановлена.",
+                    style={"color": "#b91c1c", "fontWeight": 500},
+                ),
+            )
+
+        def _num(value, default, cast):
+            if value is None:
+                return cast(default)
+            return cast(value)
+    
+        def _optional_finite_float(value):
+            if value is None:
+                return None
+            try:
+                parsed = float(value)
+            except (TypeError, ValueError):
+                return None
+            if not np.isfinite(parsed):
+                return None
+            return parsed
+
+        def _normalized_export_basename(value):
+            raw = str(value or "").strip()
+            if not raw:
+                return "start_model"
+            suffix_lower = raw.lower()
+            for ext in (".ws", ".dat", ".cov"):
+                if suffix_lower.endswith(ext):
+                    raw = raw[: -len(ext)]
+                    break
+            raw = raw.strip().rstrip(".")
+            return raw or "start_model"
+    
+        try:
+            base_core_x = _num(core_count_x, 20, int)
+            base_core_y = _num(core_count_y, 20, int)
+            margin_n = max(0, _num(margin_n_x, 5, int))
+            margin_s = max(0, _num(margin_s_x, 5, int))
+            margin_e = max(0, _num(margin_e_y, 5, int))
+            margin_w = max(0, _num(margin_w_y, 5, int))
+            core_count_total_x = max(1, base_core_x + margin_n + margin_s)
+            core_count_total_y = max(1, base_core_y + margin_e + margin_w)
+            pad_blocks_x = coerce_padding_blocks(
+                raw_blocks=pad_blocks_x_store,
+                default_count=6,
+                default_factor=1.35,
+                min_total_count=0,
+            )
+            pad_blocks_y = coerce_padding_blocks(
+                raw_blocks=pad_blocks_y_store,
+                default_count=6,
+                default_factor=1.35,
+                min_total_count=0,
+            )
+            vertical_blocks = coerce_padding_blocks(
+                raw_blocks=vertical_blocks_store,
+                default_count=45,
+                default_factor=1.2,
+                min_total_count=1,
+            )
+            pad_count_x_total = int(sum(int(block["count"]) for block in pad_blocks_x))
+            pad_count_y_total = int(sum(int(block["count"]) for block in pad_blocks_y))
+            vertical_count_total = int(sum(int(block["count"]) for block in vertical_blocks))
+            first_factor_x = float(pad_blocks_x[0]["factor"]) if pad_blocks_x else 1.35
+            first_factor_y = float(pad_blocks_y[0]["factor"]) if pad_blocks_y else 1.35
+            first_factor_z = float(vertical_blocks[0]["factor"]) if vertical_blocks else 1.2
+            topography_enabled = bool(use_topography)
+    
+            model = build_modem_ws_model_from_stations(
+                stations=stations,
+                core_cell_size_x=_num(core_cell_size_x, 1000.0, float),
+                core_count_x=core_count_total_x,
+                horizontal_pad_count_x=pad_count_x_total,
+                horizontal_pad_first_x=_num(pad_first_x, 1000.0, float),
+                horizontal_pad_factor_x=first_factor_x,
+                core_cell_size_y=_num(core_cell_size_y, 1000.0, float),
+                core_count_y=core_count_total_y,
+                horizontal_pad_count_y=pad_count_y_total,
+                horizontal_pad_first_y=_num(pad_first_y, 1000.0, float),
+                horizontal_pad_factor_y=first_factor_y,
+                vertical_count=vertical_count_total,
+                vertical_first=_num(vertical_first, 50.0, float),
+                vertical_factor=first_factor_z,
+                horizontal_pad_blocks_x=pad_blocks_x,
+                horizontal_pad_blocks_y=pad_blocks_y,
+                vertical_blocks=vertical_blocks,
+                initial_resistivity=_num(initial_resistivity, 100.0, float),
+                core_margin_cells=0,
+                core_margin_negative_x=margin_n,
+                core_margin_positive_x=margin_s,
+                core_margin_negative_y=margin_w,
+                core_margin_positive_y=margin_e,
+                local_origin_east=_optional_finite_float(local_origin_east),
+                local_origin_north=_optional_finite_float(local_origin_north),
+                topography=topography_grid_data if topography_enabled else None,
+                air_resistivity=_num(topography_air_resistivity, 1e12, float),
+                ocean_resistivity=_num(topography_ocean_resistivity, 0.3, float),
+                air_blocks=air_blocks_store if topography_enabled else None,
+                air_first_cell=_optional_finite_float(air_first_cell),
+                topography_sampling_mode=topography_sampling_mode,
+                topography_land_taper_cells={
+                    "north": max(0, _num(topography_land_taper_north_cells, 0, int)),
+                    "south": max(0, _num(topography_land_taper_south_cells, 0, int)),
+                    "east": max(0, _num(topography_land_taper_east_cells, 0, int)),
+                    "west": max(0, _num(topography_land_taper_west_cells, 0, int)),
+                },
+                ocean_mode=topography_ocean_mode,
+                ocean_fix_threshold=_num(topography_ocean_fix_threshold, 1.0, float),
+            )
+            ws_text = modem_ws_model_to_string(
+                dx=model["dx"],
+                dy=model["dy"],
+                dz=model["dz"],
+                res_model=model["res_model"],
+                origin=model["origin"],
+                rotation=model["rotation"],
+                metadata=model,
+            )
+            cov_text = None
+            if bool(cov_create_enabled) and not topography_enabled:
+                cov_text = modem_covariance_to_string(
+                    nx=int(model["dx"].size),
+                    ny=int(model["dy"].size),
+                    nz=int(model["dz"].size),
+                    smoothing_horizontal=_num(cov_smoothing_horizontal, 0.3, float),
+                    smoothing_vertical=_num(cov_smoothing_vertical, 0.3, float),
+                    smoothing_iterations=_num(cov_smoothing_iterations, 2, int),
+                )
+            elif bool(cov_create_enabled) and topography_enabled:
+                mask_model = model.get("covariance_mask")
+                if mask_model is None:
+                    res_arr = np.asarray(model["res_model"], dtype=float)
+                    mask_model = np.ones_like(res_arr, dtype=int)
+                    mask_model[res_arr >= 1e8] = 0
+                cov_text = modem_covariance_to_string(
+                    nx=int(model["dx"].size),
+                    ny=int(model["dy"].size),
+                    nz=int(model["dz"].size),
+                    smoothing_horizontal=_num(cov_smoothing_horizontal, 0.3, float),
+                    smoothing_vertical=_num(cov_smoothing_vertical, 0.3, float),
+                    smoothing_iterations=_num(cov_smoothing_iterations, 2, int),
+                    mask_model=mask_model,
+                )
+
+            dat_result = None
+            dat_warning = ""
+            export_warning = ""
+            active_source_kind = _normalize_model_building_source_kind(source_kind_data)
+            source_wave_sign_default = _default_wave_sign_for_source(active_source_kind)
+            dat_wave_sign_impedance = source_wave_sign_default
+            dat_wave_sign_tipper = source_wave_sign_default
+            dat_wave_sign_magnetic = source_wave_sign_default
+            try:
+                source_dataset, _, parse_skipped, _, source_label = _read_model_building_source_dataset(
+                    source_kind=active_source_kind,
+                    edi_contents=edi_uploaded_contents,
+                    edi_filenames=edi_uploaded_filenames,
+                    dat_contents=dat_uploaded_contents,
+                    dat_filenames=dat_uploaded_filenames,
+                )
+                if not source_dataset.stations:
+                    details = "; ".join(parse_skipped[:4]) if parse_skipped else f"нет станций в {source_label}"
+                    raise ValueError(f"Не удалось собрать .dat: {details}")
+
+                if active_source_kind == "edi" or (
+                    active_source_kind == "modem_dat" and topography_enabled
+                ):
+                    _populate_projected_station_xy(source_dataset)
+
+                dat_wave_sign_impedance = str(
+                    source_dataset.metadata.get("wave_sign_impedance", source_wave_sign_default)
+                )
+                dat_wave_sign_tipper = str(
+                    source_dataset.metadata.get("wave_sign_tipper", source_wave_sign_default)
+                )
+                dat_wave_sign_magnetic = str(
+                    source_dataset.metadata.get("wave_sign_magnetic", source_wave_sign_default)
+                )
+
+                dat_result = build_modem_data_from_stations(
+                    stations=source_dataset.stations,
+                    use_edi_periods=False,
+                    period_min=_num(dat_period_min, 0.01, float),
+                    period_max=_num(dat_period_max, 1000.0, float),
+                    periods_per_decade=_num(dat_periods_per_decade, 5.0, float),
+                    interpolate_extrapolate=False,
+                    model_epsg=model.get("projection_epsg"),
+                    local_origin_east=_optional_finite_float(local_origin_east),
+                    local_origin_north=_optional_finite_float(local_origin_north),
+                    mesh_dx=(model["dx"] if topography_enabled else None),
+                    mesh_dy=(model["dy"] if topography_enabled else None),
+                    mesh_dz=(model["dz"] if topography_enabled else None),
+                    mesh_origin=(model["origin"] if topography_enabled else None),
+                    mesh_res_model=(model["res_model"] if topography_enabled else None),
+                    mesh_covariance_mask=(model["covariance_mask"] if topography_enabled else None),
+                    mesh_water_depth_grid=(
+                        model["topography_water_depth_grid"] if topography_enabled else None
+                    ),
+                    mesh_sea_level_depth_m=(
+                        model["sea_level_depth_m"] if topography_enabled else 0.0
+                    ),
+                    center_stations_to_mesh_cells=topography_enabled,
+                    project_stations_on_topography=topography_enabled,
+                    ocean_bottom=(topography_ocean_station_position == "seafloor"),
+                    flatten_station_elevation=not topography_enabled,
+                    model_metadata=(model if topography_enabled else None),
+                    impedance_error_value=_num(dat_impedance_error_value, 0.05, float),
+                    impedance_error_floor=bool(dat_use_error_floor),
+                    impedance_error_ceil=bool(dat_use_error_ceil),
+                    impedance_mode=dat_impedance_mode,
+                    include_tipper=bool(dat_include_tipper),
+                    include_magnetic=bool(dat_include_magnetic),
+                    tipper_default_error=_num(dat_tipper_error_value, 0.02, float),
+                    ignore_input_impedance_errors=(active_source_kind == "modem_dat"),
+                    ignore_input_tipper_errors=(active_source_kind == "modem_dat"),
+                    ignore_input_magnetic_errors=(active_source_kind == "modem_dat"),
+                    wave_sign_impedance=dat_wave_sign_impedance,
+                    wave_sign_tipper=dat_wave_sign_tipper,
+                    wave_sign_magnetic=dat_wave_sign_magnetic,
+                )
+            except (TypeError, ValueError, KeyError, IndexError, RuntimeError, OSError) as error:
+                logger.exception("Failed to generate .dat from active source: %s", error)
+                dat_warning = f".dat не сформирован: {error}"
+        except (TypeError, ValueError, KeyError, IndexError, RuntimeError, OSError) as error:
+            logger.exception("Failed to generate .ws/.dat: %s", error)
+            return (
+                no_update,
+                no_update,
+                no_update,
+                html.Div(
+                    f"Failed to generate .ws/.dat: {error}",
+                    style={"color": "#b91c1c", "fontWeight": 500},
+                ),
+            )
+
+        base_name = _normalized_export_basename(export_basename)
+        ws_file_name = f"{base_name}.ws"
+        dat_file_name = f"{base_name}.dat"
+        cov_file_name = f"{base_name}.cov"
+
+        if dat_result is None:
+            dat_summary_text = ".dat: не сформирован"
+            dat_periods_text = dat_warning or ".dat недоступен для текущего источника"
+            dat_periods_style = {"color": "#92400e", "fontSize": "0.9rem"}
+        else:
+            dat_summary_text = (
+                f".dat: строк данных {dat_result.get('rows_count', 0)}, "
+                f"периодов {dat_result.get('periods_count', 0)}, "
+                f"станций {dat_result.get('stations_count', 0)}"
+            )
+            dat_periods_text = (
+                "Периоды .dat: лог-сетка "
+                f"{_num(dat_period_min, 0.01, float):.6g}..{_num(dat_period_max, 1000.0, float):.6g}, "
+                f"{_num(dat_periods_per_decade, 5.0, float):.3g} / декаду, "
+                f"всего N={int(np.asarray(dat_result.get('target_periods', np.array([]))).size)}"
+            )
+            dat_periods_style = {"color": "#6b7280", "fontSize": "0.9rem"}
+    
+        latitudes = np.array([station.lat for station in stations], dtype=float)
+        longitudes = np.array([station.lon for station in stations], dtype=float)
+        generated_files = [ws_file_name]
+        if dat_result is not None:
+            generated_files.append(dat_file_name)
+        if cov_text is not None:
+            generated_files.append(cov_file_name)
+        status_children = [
+            html.Div(f"Файлы: {', '.join(generated_files)}"),
+            html.Div(
+                f"Сетка (nx, ny, nz): {model['dx'].size}, {model['dy'].size}, {model['dz'].size}"
+            ),
+            html.Div(f"Ядро (nx, ny): {model['core_nx']}, {model['core_ny']}"),
+            html.Div(
+                f"Широта станций: {float(np.nanmin(latitudes)):.6f} .. {float(np.nanmax(latitudes)):.6f}"
+            ),
+            html.Div(
+                f"Долгота станций: {float(np.nanmin(longitudes)):.6f} .. {float(np.nanmax(longitudes)):.6f}"
+            ),
+            html.Div(
+                f"Охват станций (восток/север): {model['raw_extent_x_m']:.1f} x {model['raw_extent_y_m']:.1f} м",
+                style={"color": "#6b7280", "fontSize": "0.9rem"},
+            ),
+            html.Div(
+                f"Ядро (восток/север): {model['extent_x_m']:.1f} x {model['extent_y_m']:.1f} м",
+                style={"color": "#6b7280", "fontSize": "0.9rem"},
+            ),
+            html.Div(
+                f"Ячейка ядра (восток/север): {model.get('core_cell_size_x_m', np.nan):.1f} / "
+                f"{model.get('core_cell_size_y_m', np.nan):.1f} Рј, "
+                f"отступы N/S/E/W: {margin_n}/{margin_s}/{margin_e}/{margin_w} яч",
+                style={"color": "#6b7280", "fontSize": "0.9rem"},
+            ),
+            html.Div(
+                f"Сдвиг origin (восток/север): {model.get('origin_shift_x_m', 0.0):.2f} / "
+                f"{model.get('origin_shift_y_m', 0.0):.2f} Рј",
+                style={"color": "#6b7280", "fontSize": "0.9rem"},
+            ),
+            html.Div(
+                dat_summary_text,
+                style={"color": "#6b7280", "fontSize": "0.9rem"},
+            ),
+            html.Div(
+                _format_wave_sign_summary(
+                    impedance_sign=dat_wave_sign_impedance,
+                    tipper_sign=(
+                        None
+                        if dat_result is None or not bool(dat_include_tipper)
+                        else dat_wave_sign_tipper
+                    ),
+                    magnetic_sign=(
+                        None
+                        if dat_result is None or not bool(dat_include_magnetic)
+                        else dat_wave_sign_magnetic
+                    ),
+                    prefix=".dat convention",
+                ),
+                style={"color": "#6b7280", "fontSize": "0.9rem"},
+            ),
+            html.Div(
+                dat_periods_text,
+                style=dat_periods_style,
+            ),
+        ]
+    
+        if model.get("topography_active"):
+            status_children.append(
+                html.Div(
+                    "Рельеф и глубины (.ws): "
+                    f"{model.get('topography_source_name', 'XYZ')}, "
+                    f"Z {float(model.get('topography_surface_min_m', np.nan)):.3g} .. "
+                    f"{float(model.get('topography_surface_max_m', np.nan)):.3g} м, "
+                    f"добавлено верхних слоев {int(model.get('topography_air_layers', 0))}, "
+                    f"уровень моря на глубине {float(model.get('sea_level_depth_m', 0.0)):.3g} м от верха модели",
+                    style={"color": "#6b7280", "fontSize": "0.9rem"},
+                )
+            )
+            status_children.append(
+                html.Div(
+                    f"Координаты станций в .dat приведены к сетке модели: "
+                    f"в центр ячеек перенесено "
+                    f"{int(dat_result.get('centered_station_count', 0)) if dat_result else 0}, "
+                    f"высота уточнена для "
+                    f"{int(dat_result.get('projected_station_count', 0)) if dat_result else 0}. "
+                    "В .cov маска 0 обозначает воздух, маска 9 - море.",
+                    style={"color": "#92400e", "fontSize": "0.9rem"},
+                )
+            )
+            for diagnostic_text, is_warning in ocean_diagnostic_messages(
+                model, dat_result
+            ):
+                status_children.append(
+                    html.Div(
+                        diagnostic_text,
+                        style={
+                            "color": "#92400e" if is_warning else "#6b7280",
+                            "fontSize": "0.9rem",
+                        },
+                    )
+                )
+        if int(model.get("topography_clipped_model_cells", 0) or 0) > 0:
+            status_children.append(
+                html.Div(
+                    f"Часть ячеек модели вышла за пределы покрытия файла рельефа "
+                    f"({int(model.get('topography_clipped_model_cells', 0) or 0)} ячеек). "
+                    "Вне покрытия использованы крайние значения файла, а не экстраполяция.",
+                    style={"color": "#92400e", "fontSize": "0.9rem"},
+                )
+            )
+        topography_warning = topography_alignment_warning_text(model)
+        if topography_warning:
+            status_children.append(
+                html.Div(
+                    topography_warning,
+                    style={"color": "#92400e", "fontSize": "0.9rem"},
+                )
+            )
+        relief_extremes_info = _topography_relief_extremes_text(model)
+        if relief_extremes_info:
+            status_children.append(
+                html.Div(
+                    relief_extremes_info,
+                    style={"color": "#6b7280", "fontSize": "0.9rem"},
+                )
+            )
+        air_budget_warning = topography_air_budget_text(model)
+        if air_budget_warning:
+            status_children.append(
+                html.Div(
+                    air_budget_warning,
+                    style={"color": "#92400e", "fontSize": "0.9rem"},
+                )
+            )
+        if export_warning:
+            status_children.append(
+                html.Div(
+                    export_warning,
+                    style={"color": "#92400e", "fontSize": "0.9rem"},
+                )
+            )
+    
+        projection_epsg = model.get("projection_epsg")
+        if projection_epsg:
+            status_children.append(
+                html.Div(
+                    f"Проекция XY: EPSG:{projection_epsg} ({model.get('projection_method', 'utm')})",
+                    style={"color": "#6b7280", "fontSize": "0.9rem"},
+                )
+            )
+        projection_warning = model.get("projection_warning")
+        if projection_warning:
+            status_children.append(
+                html.Div(
+                    projection_warning,
+                    style={"color": "#92400e", "fontSize": "0.9rem"},
+                )
+            )
+        if dat_result is not None and dat_result.get("warning"):
+            status_children.append(
+                html.Div(
+                    str(dat_result["warning"]),
+                    style={"color": "#92400e", "fontSize": "0.9rem"},
+                )
+            )
+    
+        status = dmc.Paper(withBorder=True, radius="sm", p="sm", children=status_children)
+    
+        return (
+            {"content": ws_text, "filename": ws_file_name, "type": "text/plain"},
+            no_update if dat_result is None else {"content": dat_result["text"], "filename": dat_file_name, "type": "text/plain"},
+            no_update if cov_text is None else {"content": cov_text, "filename": cov_file_name, "type": "text/plain"},
+            status,
+        )
+
+    @app.callback(
+        [
+            Output("femtic-package-download", "data"),
+            Output("femtic-generation-status", "children"),
+        ],
+        Input("femtic-generate-button", "n_clicks"),
+        [
+            State("model-building-source-kind", "data"),
+            State("edi-upload", "contents"),
+            State("edi-upload", "filename"),
+            State("model-building-dat-upload", "contents"),
+            State("model-building-dat-upload", "filename"),
+            State("dat-period-min", "value"),
+            State("dat-period-max", "value"),
+            State("dat-periods-per-decade", "value"),
+            State("dat-impedance-error-value", "value"),
+            State("dat-tipper-error-value", "value"),
+            State("dat-use-error-floor", "checked"),
+            State("dat-use-error-ceil", "checked"),
+            State("dat-impedance-mode", "value"),
+            State("dat-include-tipper", "checked"),
+            State("ws-cells-between-points", "value"),
+            State("ws-origin-easting", "value"),
+            State("ws-origin-northing", "value"),
+            State("ws-core-cell-size-x", "value"),
+            State("ws-core-count-x", "value"),
+            State("ws-margin-n-x", "value"),
+            State("ws-margin-s-x", "value"),
+            State("ws-pad-first-x", "value"),
+            State("ws-pad-blocks-x-store", "data"),
+            State("ws-core-cell-size-y", "value"),
+            State("ws-core-count-y", "value"),
+            State("ws-margin-e-y", "value"),
+            State("ws-margin-w-y", "value"),
+            State("ws-pad-first-y", "value"),
+            State("ws-pad-blocks-y-store", "data"),
+            State("ws-vertical-first", "value"),
+            State("ws-vertical-blocks-store", "data"),
+            State("ws-initial-resistivity", "value"),
+            State("use-topography-checkbox", "checked"),
+            State("topography-grid-store", "data"),
+            State("femtic-topography-max-points", "value"),
+            State("femtic-topography-search-radius", "value"),
+            State("femtic-topography-epsilon", "value"),
+        ],
+        prevent_initial_call=True,
+    )
+    def generate_femtic_mesh_callback(
+        n_clicks,
+        source_kind_data,
+        edi_uploaded_contents,
+        edi_uploaded_filenames,
+        dat_uploaded_contents,
+        dat_uploaded_filenames,
+        dat_period_min,
+        dat_period_max,
+        dat_periods_per_decade,
+        dat_impedance_error_value,
+        dat_tipper_error_value,
+        dat_use_error_floor,
+        dat_use_error_ceil,
+        dat_impedance_mode,
+        dat_include_tipper,
+        cells_between_points,
+        local_origin_east,
+        local_origin_north,
+        core_cell_size_x,
+        core_count_x,
+        margin_n_x,
+        margin_s_x,
+        pad_first_x,
+        pad_blocks_x_store,
+        core_cell_size_y,
+        core_count_y,
+        margin_e_y,
+        margin_w_y,
+        pad_first_y,
+        pad_blocks_y_store,
+        vertical_first,
+        vertical_blocks_store,
+        initial_resistivity,
+        use_topography,
+        topography_grid_data,
+        topography_max_points,
+        topography_search_radius,
+        topography_epsilon,
+    ):
+        if not n_clicks:
+            raise dash.exceptions.PreventUpdate
+
+        active_source_kind = _normalize_model_building_source_kind(source_kind_data)
+        source_dataset, _, parse_skipped, _, source_label = _read_model_building_source_dataset(
+            source_kind=active_source_kind,
+            edi_contents=edi_uploaded_contents,
+            edi_filenames=edi_uploaded_filenames,
+            dat_contents=dat_uploaded_contents,
+            dat_filenames=dat_uploaded_filenames,
+        )
+        stations = source_dataset.stations
+        if not stations:
+            return no_update, html.Div(
+                "Сначала импортируйте станции и соберите сетку.",
+                style={"color": "#92400e", "fontWeight": 500},
+            )
+
+        try:
+            def _num(value, default, cast):
+                if value is None:
+                    return cast(default)
+                return cast(value)
+
+            def _optional_finite_float(value):
+                if value is None:
+                    return None
+                try:
+                    parsed = float(value)
+                except (TypeError, ValueError):
+                    return None
+                if not np.isfinite(parsed):
+                    return None
+                return parsed
+
+            if not stations:
+                details = "; ".join(parse_skipped[:4]) if parse_skipped else f"no stations in {source_label}"
+                raise ValueError(f"Failed to assemble FEMTIC observe.dat: {details}")
+
+            if active_source_kind == "edi":
+                _populate_projected_station_xy(source_dataset)
+
+            source_wave_sign_default = _default_wave_sign_for_source(active_source_kind)
+            meta = source_dataset.metadata if isinstance(source_dataset.metadata, dict) else {}
+            normalized_impedance_mode = str(dat_impedance_mode or "full").strip().lower()
+            if normalized_impedance_mode == "full_impedance":
+                normalized_impedance_mode = "full"
+            elif normalized_impedance_mode == "off_diagonal_impedance":
+                normalized_impedance_mode = "off_diagonal"
+            elif normalized_impedance_mode not in {"full", "off_diagonal", "none"}:
+                raise ValueError(f"Unsupported FEMTIC impedance mode: {dat_impedance_mode}")
+            include_impedance = normalized_impedance_mode != "none"
+            include_tipper = bool(dat_include_tipper)
+            if not include_impedance and not include_tipper:
+                raise ValueError(
+                    "No FEMTIC observe.dat sections selected: impedance mode is none and tipper export is disabled"
+                )
+            topography_enabled = bool(use_topography)
+            if topography_enabled and not isinstance(topography_grid_data, dict):
+                raise ValueError("Рельеф включён, но XYZ-сетка не загружена")
+            model = build_preview_model_from_controls(
+                stations=stations,
+                cells_between_points=cells_between_points,
+                local_origin_east=local_origin_east,
+                local_origin_north=local_origin_north,
+                core_cell_size_x=core_cell_size_x,
+                core_cell_size_y=core_cell_size_y,
+                core_count_x_base=core_count_x,
+                core_count_y_base=core_count_y,
+                margin_n_x=margin_n_x,
+                margin_s_x=margin_s_x,
+                margin_e_y=margin_e_y,
+                margin_w_y=margin_w_y,
+                horizontal_pad_first_x=pad_first_x,
+                horizontal_pad_blocks_x=pad_blocks_x_store,
+                horizontal_pad_first_y=pad_first_y,
+                horizontal_pad_blocks_y=pad_blocks_y_store,
+                vertical_first=vertical_first,
+                vertical_blocks=vertical_blocks_store,
+                initial_resistivity=initial_resistivity,
+                topography=topography_grid_data if topography_enabled else None,
+            )
+            model_dz = np.asarray(model.get("dz", np.array([])), dtype=float)
+            topography_layers = max(
+                0,
+                min(int(model.get("topography_air_layers", 0) or 0), int(model_dz.size)),
+            )
+            femtic_model = dict(model)
+            femtic_model["dz"] = model_dz[topography_layers:]
+            meshgen_result = build_femtic_rectangular_meshgen(
+                model=femtic_model,
+                initial_resistivity=initial_resistivity,
+                topography=topography_grid_data if topography_enabled else None,
+                topography_max_points=topography_max_points,
+                topography_search_radius_km=topography_search_radius,
+                topography_epsilon_km=topography_epsilon,
+            )
+            obs_site_result = build_femtic_minimal_obs_site()
+            prepared_modem_result = build_modem_data_from_stations(
+                stations=source_dataset.stations,
+                use_edi_periods=False,
+                period_min=_num(dat_period_min, 0.01, float),
+                period_max=_num(dat_period_max, 1000.0, float),
+                periods_per_decade=_num(dat_periods_per_decade, 5.0, float),
+                interpolate_extrapolate=False,
+                model_epsg=model.get("projection_epsg"),
+                local_origin_east=_optional_finite_float(local_origin_east),
+                local_origin_north=_optional_finite_float(local_origin_north),
+                impedance_error_value=_num(dat_impedance_error_value, 0.05, float),
+                impedance_error_floor=bool(dat_use_error_floor),
+                impedance_error_ceil=bool(dat_use_error_ceil),
+                impedance_mode=normalized_impedance_mode,
+                include_tipper=include_tipper,
+                include_magnetic=False,
+                tipper_default_error=_num(dat_tipper_error_value, 0.02, float),
+                ignore_input_impedance_errors=(active_source_kind == "modem_dat"),
+                ignore_input_tipper_errors=(active_source_kind == "modem_dat"),
+                ignore_input_magnetic_errors=(active_source_kind == "modem_dat"),
+                wave_sign_impedance=str(meta.get("wave_sign_impedance", source_wave_sign_default)),
+                wave_sign_tipper=str(meta.get("wave_sign_tipper", source_wave_sign_default)),
+                wave_sign_magnetic=str(meta.get("wave_sign_magnetic", source_wave_sign_default)),
+            )
+            prepared_dataset = read_modem_content(
+                prepared_modem_result["text"],
+                source_name="prepared_modem_for_femtic.dat",
+                units="m",
+            )
+            prepared_meta = prepared_dataset.metadata if isinstance(prepared_dataset.metadata, dict) else {}
+            owner_element_mode = -1
+            control_result = build_femtic_basic_control(
+                owner_element_mode=owner_element_mode,
+            )
+            observe_result = build_femtic_observe_data_from_stations(
+                stations=prepared_dataset.stations,
+                include_impedance=include_impedance,
+                include_tipper=(include_tipper or include_impedance),
+                owner_element_mode=owner_element_mode,
+                source_wave_sign_impedance=str(
+                    prepared_meta.get("wave_sign_impedance", source_wave_sign_default)
+                ),
+                source_wave_sign_tipper=str(
+                    prepared_meta.get("wave_sign_tipper", source_wave_sign_default)
+                ),
+                impedance_units_internal=str(
+                    prepared_meta.get("impedance_units_internal", "[mV/km]/[nT]")
+                ),
+            )
+            input_files = {
+                "meshgen.inp": meshgen_result["text"],
+                "obs_site.dat": obs_site_result["text"],
+                "observe.dat": observe_result["text"],
+                "control.dat": control_result["text"],
+            }
+            if meshgen_result.get("topography_text") is not None:
+                input_files["topo.xyz"] = meshgen_result["topography_text"]
+            package_result = _run_make_dhexa_mesh_package(input_files)
+        except (TypeError, ValueError, KeyError, IndexError, RuntimeError, OSError) as error:
+            logger.exception("Failed to generate FEMTIC mesh files: %s", error)
+            return no_update, html.Div(
+                f"Не удалось сформировать FEMTIC mesh-файлы: {error}",
+                style={"color": "#b91c1c", "fontWeight": 500},
+            )
+
+        generated_files = package_result["file_names"]
+        observe_sections = ", ".join(
+            name
+            for name in [
+                "MT" if observe_result.get("has_impedance") else "",
+                "VTF" if observe_result.get("has_tipper") else "",
+            ]
+            if name
+        ) or "none"
+        selection_text = (
+            f"Selection: impedance={normalized_impedance_mode}, tipper={'on' if include_tipper else 'off'}."
+        )
+        coordinate_text = "Координаты: local km из текущей модельной системы"
+        if meshgen_result.get("projection_epsg"):
+            coordinate_text += f"; исходная проекция EPSG:{meshgen_result['projection_epsg']}"
+        status = dmc.Paper(
+            withBorder=True,
+            radius="sm",
+            p="sm",
+            children=[
+                html.Div("Архив: femtic_model.zip"),
+                html.Div(f"Файлы: {', '.join(generated_files)}"),
+                html.Div(
+                    f"makeDHexaMesh завершён за {package_result['elapsed_seconds']:.1f} с",
+                    style={"color": "#166534", "fontSize": "0.9rem"},
+                ),
+                html.Div(
+                    f"Сетка (nx, ny, nz): {meshgen_result['nx']}, {meshgen_result['ny']}, {meshgen_result['nz']}"
+                ),
+                html.Div(
+                    f"X (км): {meshgen_result['x_min_km']:.3f} .. {meshgen_result['x_max_km']:.3f}"
+                ),
+                html.Div(
+                    f"Y (км): {meshgen_result['y_min_km']:.3f} .. {meshgen_result['y_max_km']:.3f}"
+                ),
+                html.Div(
+                    f"Глубина (км): 0 .. {meshgen_result['depth_max_km']:.3f}"
+                ),
+                html.Div(
+                    coordinate_text,
+                    style={"color": "#6b7280", "fontSize": "0.9rem"},
+                ),
+                html.Div(
+                    (
+                        f"observe.dat: sections {observe_sections}; "
+                        "frequency in Hz; periods/errors match current .dat export settings; "
+                        "Z scaled by pi/2500; imag sign aligned to FEMTIC (-)."
+                    ),
+                    style={"color": "#6b7280", "fontSize": "0.9rem"},
+                ),
+                html.Div(
+                    (
+                        "Отключено через SE < 0: "
+                        f"Z — {observe_result.get('masked_impedance_components', 0)}, "
+                        f"T — {observe_result.get('masked_tipper_components', 0)}."
+                    ),
+                    style={"color": "#6b7280", "fontSize": "0.9rem"},
+                ),
+                html.Div(
+                    (
+                        _format_wave_sign_summary(
+                            impedance_sign=prepared_meta.get("wave_sign_impedance", source_wave_sign_default),
+                            tipper_sign=(
+                                prepared_meta.get("wave_sign_tipper", source_wave_sign_default)
+                                if include_tipper
+                                else None
+                            ),
+                            prefix="observe.dat source",
+                        )
+                        + "; target: "
+                        + _format_wave_sign_summary(
+                            impedance_sign="+",
+                            tipper_sign="+" if include_tipper else None,
+                            prefix="FEMTIC",
+                        ).replace("FEMTIC: ", "")
+                    ),
+                    style={"color": "#6b7280", "fontSize": "0.9rem"},
+                ),
+                html.Div(
+                    selection_text,
+                    style={"color": "#6b7280", "fontSize": "0.9rem"},
+                ),
+                html.Div(
+                    (
+                        "Рельеф отключён; TOPO и CUBOIDS опущены."
+                        if meshgen_result.get("topography_text") is None
+                        else (
+                            f"Рельеф: {meshgen_result['topography_point_count']} точек; "
+                            f"IDW N={meshgen_result['topography_max_points']}, "
+                            f"радиус={meshgen_result['topography_search_radius_km']:g} км, "
+                            f"ε={meshgen_result['topography_epsilon_km']:g} км; "
+                            f"Z={meshgen_result['topography_z_min_km']:.3f} .. "
+                            f"{meshgen_result['topography_z_max_km']:.3f} км."
+                        )
+                    ),
+                    style={"color": "#6b7280", "fontSize": "0.9rem"},
+                ),
+                html.Div(
+                    "CUBOIDS опущен, obs_site.dat сформирован как минимальный 0/0.",
+                    style={"color": "#6b7280", "fontSize": "0.9rem"},
+                ),
+            ],
+        )
+
+        return package_result["download"], status
+    
+    
+
+
+
+
+
+
+
+
+
+
+
+
+
+

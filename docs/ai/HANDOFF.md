@@ -1,0 +1,2255 @@
+# HANDOFF
+
+## Checkpoint 2026-08-27 - Stable 3D station anchors across clipping
+
+Implemented:
+- ModEM, DHEXA, and tetra 3D station markers now derive their anchor from the
+  original loaded model instead of the current display-clipped geometry.
+- Rectilinear/ModEM anchors use the exact upper non-air cell edge; the previous
+  positive-down offset based on the largest Z layer was removed.
+- Unstructured anchors use a cached air-filtered surface of the original grid,
+  so profile/core/manual clipping and style restyling do not reproject markers
+  onto deeper remaining faces.
+- Marker geometry and the 2D section-marker pipeline remain unchanged.
+
+Validation:
+- Modified modules compile.
+- Focused `tests/test_vtk_render.py`: `37 passed`.
+- Regression coverage confirms exact rectilinear contact and that profile
+  clipping keeps unstructured projection tied to the original surface.
+- `python tools/scan_text_encoding.py --root mtvis` passed.
+
+Remaining:
+- Restart the app and visually verify real ModEM, DHEXA, and tetra models with
+  profile clipping toggled. Markers over removed cells should remain at their
+  original anchors and appear suspended in space.
+
+## Checkpoint 2026-08-27 - Import-time X/Y convention selector
+
+Implemented:
+- Added an unlocked visualization-import selector with the existing default
+  `X=northing, Y=easting` and the alternative `X=easting, Y=northing`.
+- The selector is callback `State`: changing it does not mutate or redraw
+  loaded data; the value is used only by the next upload/path import.
+- ModEM `.rho/.ws/.dat` and FEMTIC `.vtk/observe.dat` normalize either file
+  convention to internal `x=easting, y=northing`. FEMTIC result CSV is
+  unchanged because coordinates are merged from observed data.
+- The import status reports the convention applied to the import.
+
+Validation:
+- Modified modules compile; five targeted new scenarios pass.
+- The broader focused run reached `96 passed`; six unrelated EDI tests require
+  missing local `test_files` fixtures.
+- Text encoding scan passed.
+
+Remaining verification:
+- Check one real non-default `.rho/.ws` producer if its scalar traversal differs
+  from the assumed row-major X/Y convention.
+
+## Checkpoint 2026-08-27 - Deterministic equal-scale depth updates
+
+Final acceptance:
+- User confirmed the depth-change/equal-scale result is correct. The shared
+  viewport and modebar-overlap fix applies to ModEM, DHEXA, and tetra; the real
+  ModEM workflow was the final reported control scenario. This stage is closed.
+
+Implemented:
+- The profile Graph wrapper now uses the existing geometry-scoped
+  `uirevision` as its React `key`. Geometry/max-depth/equal-scale changes mount
+  a clean Plotly graph, while color-only changes keep the same graph and zoom.
+- Kept the established `xaxis.scaleanchor="y"`; no axis-policy, sampling, or
+  dynamic-container change was introduced.
+- Increased the profile-figure top margin from `16` to `45 px` in both the
+  ModEM/rectilinear and shared tetra/DHEXA builders so the modebar does not
+  overlap station markers or the upper raster edge.
+
+Root cause and validation:
+- Plotly.js `3.1.0` reproduced the stale constraint state: after
+  `Plotly.react` from depth `50` to `10`, the requested Y range was ignored and
+  the computed range remained `[50, -2]`. Explicit domains, `autorange=False`,
+  and a changed `uirevision` did not clear it.
+- A fresh Plotly graph produced the required `[10, -2]` range and compressed
+  Y domain without expanding X.
+- Real Dash browser smoke on a synthetic rectilinear model confirmed Graph
+  remount for `50 -> 10`, no remount for a color-only change, preserved full X
+  range, compressed Y domain, and runtime top margin `45 px`.
+- Focused sections: `33 passed`; compile and encoding checks passed.
+
+## Checkpoint 2026-08-27 - Unified 2D heatmap viewport and markers
+
+Implemented:
+- ModEM/rectilinear and shared tetra/DHEXA figures now pass exact X/Y cell
+  edges to Plotly Heatmap instead of asking Plotly to infer cell geometry from
+  centres.
+- One shared X-range rule uses the union of valid raster bounds and all finite
+  station positions. This fixes clipped outer ModEM markers without changing
+  profile sampling.
+- All three model branches use the same station marker trace and existing
+  local-earth-surface lookup.
+- A geometry-scoped `uirevision` preserves interactive zoom across color-only
+  restyling and resets it when raster geometry or equal-axis mode changes.
+- Equal-axis `constrain="domain"` remains unchanged; unused figure domain is
+  expected when the data and container aspect ratios differ.
+
+Validation:
+- Focused sections: `33 passed`; modified-module compilation and encoding scan
+  passed.
+- Regression coverage confirms exact nonuniform ModEM depth edges, exact
+  unstructured raster edges, visible manual-profile endpoint markers, stable
+  color-only `uirevision`, and one cached unstructured spatial sample.
+
+Remaining:
+- User-side visual acceptance on the reported real ModEM model and repeated
+  zoom/reset/equal-scale interactions.
+
+## Checkpoint 2026-08-27 - Physical tetra/DHEXA sections and fast restyling
+
+Implemented:
+- Tetra and DHEXA 2D sections now share physical-Z left/right cell sampling;
+  deformed DHEXA relief is no longer flattened into representative layers.
+- Unstructured heatmaps include earth above `Z=0` and keep `max_depth` relative
+  to zero. Tetra, DHEXA, and ModEM/rectilinear 2D figures project each station
+  marker onto the local upper earth edge of the displayed raster; common
+  horizontal picket lines were removed.
+- Switched VTK probing from `vtkStaticCellLocator` to exact
+  `vtkCellTreeLocator` and added a one-entry server raster cache. Style-only
+  color/equal-axis changes do not repeat the spatial probe.
+
+Validation:
+- Focused sections: `33 passed`; compile and encoding scan passed.
+- Real SUNG tetra: first section `1.33 s`, restyle `0.020 s` (`63 x 153`).
+- Real Silchar DHEXA: first section `0.469 s`, restyle `0.033 s` (`12 x 1181`);
+  sampled upper boundary spans `1.516 km` instead of appearing flat.
+- Real Silchar station markers occupy five local surface levels over a
+  `1.213 km` Z span.
+
+Not implemented:
+- No profile-corridor filtering, resolution reduction, loading indicator,
+  exact polygonal section renderer, or ModEM changes.
+
+## Checkpoint 2026-08-06 - FEMTIC land-relief stage closure
+
+Stage outcome:
+- The existing shared relief input and switch now feed both ModEM and FEMTIC;
+  no separate FEMTIC relief module was added.
+- Conforming FEMTIC export writes `TOPO`/`topo.xyz`, exposes the three native
+  IDW parameters, runs the packaged `mtvis/bin/makeDHexaMesh.exe`, and returns
+  one ZIP with inputs, outputs, and the process log.
+- Relief-deformed logical DHEXA grids remain `vtkUnstructuredGrid` but retain
+  logical edges for cell-count clipping, core detection, axes, and camera fit.
+  Core clipping preserves the top surface (`Z start=0`); air is hidden by the
+  independent default resistivity filter.
+- Real SUNG FEMTIC/ModEM relief agreement is strong on the auto-core:
+  `r=0.99757`, slope `0.9890`, MAE `6.19 m`, RMSE `7.85 m` after the constant
+  internal-Z-origin offset is removed.
+
+Problems resolved:
+- Removed the false `3587.13 km` IDW-radius preflight requirement caused by
+  demanding DEM coverage at far padding nodes.
+- Removed the environment-specific executable path; the binary is resolved
+  relative to the package.
+- Corrected the assumption that a relief-deformed conforming mesh should be a
+  `vtkRectilinearGrid`; logical structure is tracked without changing its VTK
+  geometry type.
+- Corrected automatic core Z cropping, post-crop camera framing, and air-driven
+  axis scaling.
+- The failed camera-reset suppression based on an incorrect dash-vtk diagnosis
+  was reverted.
+
+Possibly extra or still experimental:
+- Station markers currently use `GeometryRepresentation` for both rectilinear
+  and unstructured grids. This was introduced to test the reproducible
+  `FEMTIC obs -> model.ws` dash-vtk `getViewMatrix` failure by eliminating a
+  `GeometryRepresentation -> GlyphRepresentation` child-type transition. It
+  is backend-tested but not yet browser-accepted and may be reverted if it is
+  not causal.
+- Cached logical/visible DHEXA bounds and generalized geometry-event camera
+  refitting are useful for the accepted visualization pipeline, but should not
+  grow into a separate DHEXA scene framework.
+
+Changed stage code:
+- `mtvis/femtic_export.py`
+- `mtvis/callbacks/model_building_callbacks.py`
+- `mtvis/layout/main_layout.py`
+- `mtvis/femtic_vtk_loader.py`
+- `mtvis/app_runtime.py`
+- `mtvis/vtk_render.py`
+- `mtvis/callbacks/visualization_callbacks.py`
+- focused tests for those modules
+- `mtvis/bin/makeDHexaMesh.exe`
+
+Remaining / next stages:
+1. Browser-repeat `FEMTIC model -> FEMTIC obs -> model.ws`; keep or revert the
+   unified marker representation strictly from that result.
+2. Add optional observation-site refinement using one agreed shared nested-zone
+   template before considering per-site overrides.
+3. Add independent `CUBOIDS` refinement zones, starting with the smallest
+   useful unrotated single-level UI; nested levels/rotation only if required.
+4. Treat bathymetry/`SEA_DEPTH` as a separate stage because its exact-Z-edge
+   and sea semantics differ from the current ModEM water model.
+5. Optimize the C++ topography search or cap repeated warnings only if runtime
+   remains unacceptable after geometry acceptance.
+
+## Checkpoint 2026-08-06 - SUNG FEMTIC/ModEM relief comparison
+
+- Compared the FEMTIC deformed air/earth surface from `MeshData.vtk` with the
+  discretized ModEM air/earth boundary from `model.ws` in internal east/north,
+  positive-down kilometres.
+- On the FEMTIC auto-core (`2754` paired columns), Pearson `r=0.99757`, fitted
+  slope `0.9890`, and mean vertical-datum offset `1.39488 km`.
+- After removing that constant offset: MAE `6.19 m`, RMSE `7.85 m`, 95th
+  absolute error `15.05 m`, maximum `39.76 m`.
+- No code changes were needed; this is a read-only generation acceptance check.
+
+## Checkpoint 2026-08-05 - FEMTIC relief-grid clipping pipeline accepted
+
+- Logical DHEXA core clipping now preserves the relief surface (`Z start=0`)
+  and trims only the deep bottom; air remains a separate enabled-by-default
+  resistivity filter.
+- Geometry changes refit the camera from final rendered bounds, while
+  style-only changes preserve the view. Axis auto-style uses cached exact
+  non-air Z bounds.
+- Real SUNG result: grid `135 x 88 x 59`, core `79 x 32`, clipping `X 27/27`,
+  `Y 27/27`, `Z 0/16`, visible axis Z range `-1.383..6.539 km`.
+- Focused FEMTIC/VTK/callback/runtime suite: `58 passed`. Browser visual
+  acceptance remains.
+
+## Checkpoint 2026-08-05 - FEMTIC relief-grid horizontal clipping
+
+Runtime status: pipeline review required before acceptance. X/Y limits and
+logical core detection work on real SUNG data, but automatic core clipping
+currently removes top layers (`Z start=37`) and post-clip camera/axes/label
+behavior is not aligned with the rectilinear workflow.
+
+Pipeline findings:
+- Core clipping must not remove the top of a relief grid. Preserve all top
+  layers (`Z start=0`); expose terrain by the separate air-cell visibility
+  filter, and trim only the deep bottom automatically.
+- The renderer computes final surface bounds after clipping/filtering, but
+  camera reset is limited to model load/core-trigger events.
+- Axis geometry uses final bounds, while UI axis-style overrides are predicted
+  in a separate callback; for DHEXA that prediction currently retains full Z,
+  so tick spacing, labels, and offsets stay scaled to the original model.
+- Next step must define one effective-bounds/post-clip contract shared by
+  rectilinear and DHEXA branches before changing code.
+
+Implemented:
+- Conforming FEMTIC meshes deformed only by relief remain
+  `vtkUnstructuredGrid`, but now retain logical internal X/Y edges as field
+  data when their node/cell counts prove tensor topology.
+- Existing X/Y cell-count controls are translated to physical box bounds and
+  use the existing unstructured-grid clip; custom axes use the same bounds.
+- Locally refined/non-tensor DHEXA grids are unchanged.
+
+Changed code:
+- `mtvis/femtic_vtk_loader.py`
+- `mtvis/vtk_render.py`
+- `mtvis/app_runtime.py`
+- `mtvis/callbacks/visualization_callbacks.py`
+- `tests/test_femtic_vtk_loader.py`
+- `tests/test_app_runtime.py`
+- `tests/test_visualization_callbacks.py`
+
+Validation:
+- Modified-module compilation passed.
+- Focused UI-limit, core-detection, and relief-deformed clipping tests passed.
+- Real SUNG file loaded as logical `135 x 88 x 59`; core detection returned
+  `X 27/27`, `Y 27/27`, `Z 37/16`.
+- Text encoding scan passed.
+
+## Checkpoint 2026-08-05 - FEMTIC conforming land-topography export
+
+Implemented:
+- Extended the existing conforming FEMTIC export with optional `TOPO` and
+  `topo.xyz`; no separate relief module or upload path was added.
+- `topo.xyz` uses makeDHexaMesh axes/units: X = local north km, Y = local east
+  km, Z positive downward.
+- Added editable IDW controls with defaults: maximum points `3`, search radius
+  `3.0 km`, epsilon `0.001 km`.
+- Reused the current topography alignment and stripped ModEM-only relief air
+  layers before generating FEMTIC air layers.
+- Added land-only validation for bathymetry, invalid coordinates/alignment,
+  non-positive IDW settings, and relief above the FEMTIC air-layer top.
+- The existing FEMTIC button now runs `makeDHexaMesh.exe` and downloads one
+  `femtic_model.zip` containing all inputs, model outputs, and the process log.
+- Flat export remains unchanged when topography is disabled; `CUBOIDS` and
+  observation-site refinement remain out of scope.
+
+Changed code:
+- `mtvis/femtic_export.py`
+- `mtvis/callbacks/model_building_callbacks.py`
+- `mtvis/layout/main_layout.py`
+- `tests/test_femtic_export.py`
+- `tests/test_model_building_helpers.py`
+
+Validation:
+- Modified-module compilation passed.
+- Focused FEMTIC export and packaging suites: `44 passed`.
+- Text encoding scan and narrow diff check passed.
+
+Real-data correction:
+- SUNG initially reported a required IDW radius of `3587.13 km` because an
+  added preflight guard incorrectly required the local DEM to cover every far
+  geometric-padding node.
+- Removed that guard and preserved the user-entered radius unchanged.
+- Verified that SUNG coordinate frames are aligned within hundreds of metres;
+  the error was not a metre/kilometre or X/Y conversion defect.
+- The focused suite still passes with a regression fixture whose padding is
+  deliberately thousands of kilometres beyond the local DEM.
+
+Next minimal step:
+- Run the SUNG land-topography set from the UI and inspect `depth.vtk` from the
+  downloaded archive; then proceed to observation-site refinement only after
+  user acceptance.
+
+Local build/run feasibility 2026-08-05:
+- The reference Makefile names Intel `icpc`, but the source has no external
+  dependencies and compiles unchanged with installed MinGW `g++`.
+- The Windows executable (`340348` bytes) is included at
+  `mtvis/bin/makeDHexaMesh.exe` and resolved relative to the package.
+- A minimal smoke-run completed and produced `mesh.dat`,
+  `resistivity_block_iter0.dat`, and `MeshData.vtk`; `depth.vtk` is emitted by
+  the topography branch.
+- The executable takes no CLI arguments and reads/writes fixed filenames in
+  its current working directory. Runtime integration uses an isolated per-run
+  temporary directory and deletes it after building the ZIP.
+
+## Checkpoint 2026-08-04 - Relief and sea algorithm agreement implemented
+
+Implemented:
+- Replaced legacy `off/depth/resistivity` sea modes with `none/sea`; default is
+  `sea`. Water-filled cells are always mixed through conductivity, then frozen
+  with mask 9 only when their water fraction reaches the advanced threshold
+  (default `1.0`, tolerance `1e-6`).
+- `none` keeps negative relief as dry ground, uses the minimum sampled relief as
+  datum, and never creates mask 9.
+- Land sampling defaults to adaptive footprint averaging. Land-only edge taper
+  is independently configurable for north/south/east/west padding and targets
+  the inner regional land elevation.
+- Air, normal model, and fixed sea use explicit masks 0/1/9 in model building,
+  covariance export, and station elevation placement.
+- Offshore stations default to the sea surface and can be placed on the
+  discretized seafloor.
+- WS and DAT headers now store model-top elevation, sea-level depth, air-layer
+  count, and relief range; the loaders restore these metadata.
+- Export status reports signed sea-conductance errors, relief-edge sea
+  continuation, wet stations, mixed cells in the core, maximum rock above water,
+  and a recommended first underwater cell thickness.
+- Sea resistivity remains `0.3 Ohm*m`; air resistivity remains `1e12 Ohm*m` and
+  is clamped to at least `1e8 Ohm*m`.
+
+Real-data acceptance:
+- SUNG: 18 EDI stations, `SUNG_COP30.xyz` decimated x8. Both modes built an
+  `11x11x36` model; no water or mask 9 was expected or produced. WS/DAT/COV
+  generation and WS/DAT readback passed.
+- Kunashir: 292 stations from `data.dat` and the full `100x98`
+  `topo_kunashir_with_sea.dat`. `none` produced no mask 9. `sea` built an
+  `11x11x48` model with 87 fixed-sea cells and 29 mixed cells (one in the core).
+  Signed conductance error rounded to `+0.000%` whole-grid and `-0.000%` core.
+- Kunashir diagnostics for this acceptance mesh: recommended first underwater
+  cell `5.4 m`, maximum rock above water in the core `42.1 m`, 19 sea cells
+  continued beyond DEM coverage, and no stations inside water.
+
+Validation:
+- Modified-module compilation and `import mtvis.app` passed.
+- Focused layout/helper tests: `29 passed`; focused relief/sea/mask/metadata
+  tests: `16 passed`.
+- Full suite: `219 passed`; 6 failures only because the repository lacks
+  `test_files/125-116.edi`, `test_files/DM0wFIN_W.EDI`, and the `test_files`
+  folder used by those tests.
+- Text encoding scan and `git diff --check` passed.
+
+Remaining:
+- Run the generated production files in the real ModEM executable.
+- Decide whether layered water distribution is justified by the production
+  mesh. The current Kunashir acceptance has only one mixed core cell, although
+  its rock cap is about 42 m.
+- Configurable sea level and smooth interpolation/averaging transition remain
+  intentionally postponed.
+
+## Checkpoint 2026-07-29 - FEMTIC observed/model pseudo-section fixes
+
+Implemented:
+- FEMTIC `observe.dat` components with negative standard errors are no longer
+  converted into observed `ComponentData`; their dummy values do not enter
+  curves or pseudo-sections.
+- Loading only `observe.dat` no longer dereferences a missing VTK model while
+  formatting visualization status.
+- VTF-only FEMTIC stations are normalized to the MT-equivalent `StaID` using
+  the dynamic MT/VTF block offset already used by the result CSV loader.
+- Manual-profile pseudo-sections match the complete observed/model station
+  sets before applying the profile corridor, so stations outside the selected
+  profile are not reported as unmatched.
+
+Changed code:
+- `mtvis/femtic_obs_loader.py`
+- `mtvis/callbacks/visualization_callbacks.py`
+- `mtvis/sections_plotting.py`
+- `tests/test_femtic_obs_loader.py`
+- `tests/test_visualization_callbacks.py`
+- `tests/test_sections_plotting.py`
+
+Validation:
+- FEMTIC observe loader: 5 focused tests passed.
+- Visualization callback helpers: 11 focused tests passed.
+- Manual-profile alignment regression: 1 focused test passed.
+- Real Silchar DHEXA acceptance with `observe.dat` and 30
+  `result_*_iter2.csv` files: 40 observed stations, 40 model stations,
+  40 coordinate merges, 40 station pairs, no unmatched stations.
+- Real narrow manual profile selected 2 stations while retaining 40 valid
+  global pairs and no matching errors.
+- Compile and encoding scans passed.
+
+Remaining / risks:
+- Current pseudo-sections intentionally remain raw, without interpolation.
+  The Silchar union grid has 71 periods for 40 stations and is sparse:
+  observed impedance matrices are about 30-34% finite, model matrices about
+  40% finite, and residual matrices about 21-25% finite.
+- Do not hide negative-error masks or irregular station frequencies by
+  interpolation unless an explicit interpolated display mode is requested.
+- VTF canonicalization assumes the same positional MT/VTF block-offset rule
+  as the existing FEMTIC result CSV loader.
+- Next minimal step: user-side browser confirmation of the corrected Silchar
+  manual-profile pseudo-section; otherwise stop.
+
+## Checkpoint 2026-07-29 - FEMTIC DHEXA visualization and 2D sections
+
+Implemented:
+- Added FEMTIC `vtkUnstructuredGrid`/DHEXA visualization without changing the existing rectilinear path.
+- Added dynamic vertical layers, core/manual vertical clipping, whole-cell clipping, and server-side vertical station markers.
+- Added DHEXA 2D profile heatmaps while preserving the existing left/right profile averaging and fallback behavior.
+- Projected DHEXA stations onto the first visible surface face; verified the reported FEM1005 and FEM1007 cases.
+
+Changed code:
+- `mtvis/femtic_vtk_loader.py`
+- `mtvis/app_runtime.py`
+- `mtvis/callbacks/visualization_callbacks.py`
+- `mtvis/vtk_render.py`
+- `mtvis/sections_plotting.py`
+- `tests/test_femtic_vtk_loader.py`
+- `tests/test_app_runtime.py`
+- `tests/test_visualization_callbacks.py`
+- `tests/test_vtk_render.py`
+- `tests/test_sections_plotting.py`
+
+Validation:
+- DHEXA 3D focused suite: 48 tests passed.
+- DHEXA 2D focused suite: 29 tests passed; compile, application import, and encoding scan passed.
+- Real `result_0_iter2.vtk` plus `observe.dat`: 40 stations, 83 layers, 1181 profile columns, 98023 finite heatmap values, about 7.7 seconds.
+
+Remaining:
+- User-side visual acceptance of the real DHEXA 2D section.
+- Initial DHEXA camera framing still uses full dataset bounds; it differs from rectilinear framing and was diagnosed but not changed.
+- Add locator caching only if repeated DHEXA section interaction proves too slow.
+
+## Checkpoint 2026-07-16 - Partial FEMTIC observe export
+
+Implemented:
+
+- FEMTIC `observe.dat` now keeps a frequency row when at least one requested
+  impedance or tipper component is finite.
+- Missing complex components are serialized as `Real=0`, `Imag=0`, with both
+  standard errors set to `-1`, so FEMTIC excludes them from inversion.
+- Fully empty MT/VTF frequency rows are still omitted.
+- Existing conversion, wave-sign handling, and positive component errors are
+  unchanged for present data.
+- FEMTIC off-diagonal impedance export is now accepted; missing diagonal
+  components are disabled through negative standard errors.
+- Export status reports masked complex-component counts for `Z` and `T`.
+- ModEM list serialization was not changed: the ModEM user guide explicitly
+  allows missing components as absent list rows.
+
+Changed code:
+
+- `mtvis/femtic_export.py`
+- `mtvis/callbacks/model_building_callbacks.py`
+- `tests/test_femtic_export.py`
+
+Validation:
+
+- `python -m py_compile mtvis\femtic_export.py mtvis\callbacks\model_building_callbacks.py tests\test_femtic_export.py`
+- `python -m pytest -q tests\test_femtic_export.py` (`16 passed`)
+- `python tools\scan_text_encoding.py --root mtvis`
+- Real `SIL27.edi` acceptance generated
+  `B:\Work\GEMRC\Projects\SPL_SILCHAR2023\SIL27_observe_partial_test.dat`:
+  one MT station with 18 rows, one VTF station with 20 rows, 36 masked `Z`
+  components and no masked `T` components.
+- Every generated MT row has 17 fields; missing `ZYX/ZYY` values are `0` and
+  their four error fields are `-1`.
+
+Remaining / risks:
+
+- The generated file has not yet been run through the FEMTIC executable; the
+  masking contract is based on the FEMTIC guide rule that negative SE disables
+  the corresponding component.
+- EDI batch import still drops per-file wave-sign metadata and falls back to
+  `exp(+i\omega t)` downstream; this is a separate existing issue.
+- Next minimal step: inspect or run the generated SIL27 file in FEMTIC, then
+  address wave-sign metadata propagation separately.
+
+## Checkpoint 2026-07-13 - Control diff and full backend acceptance
+
+Reference check:
+
+- Compared only relief/ocean/model-building zones against
+  `B:\Work\GEMRC\Projects\mtvis\mtvis3d_12.06.26`.
+- Files checked: `mtvis/io_parsers.py`,
+  `mtvis/callbacks/model_building_callbacks.py`,
+  `mtvis/layout/main_layout.py`, `mtvis/model_building_helpers.py`.
+- Reference has no additional relief UI ids missing from current.
+- Current-only Stage 4/5/6 controls and wiring:
+  `topography-sampling-mode`, `topography-land-taper-cells`,
+  `topography-ocean-mode`, `topography-ocean-resistivity`,
+  `topography-air-resistivity`, `topography_sampling_mode`,
+  `topography_land_taper_cells`, `ocean_mode`.
+- Reference only had `air_resistivity`/`ocean_resistivity` and center-sample
+  ocean assignment; current has explicit `covariance_mask`, footprint average,
+  taper, and ocean modes.
+
+Full backend acceptance:
+
+- SUNG:
+  18 EDI stations, `SUNG_COP30.xyz` decimated x4, geographic and
+  projected-payload branches, bilinear/adaptive/depth/resistivity modes,
+  custom air blocks, `.ws/.dat/.cov` export and `.ws/.dat` roundtrip.
+- Kunashir:
+  292 stations from `data.dat`, `topo_kunashir_with_sea.dat` decimated x3,
+  Z `-200..808.6 m`, ocean modes `off/depth/resistivity`, `.ws/.dat/.cov`
+  export and `.ws/.dat` roundtrip.
+- Kunashir ocean results:
+  `off` mask9 `0`;
+  `depth` mask9 `1285`, fixed partial sea cells `322`;
+  `resistivity` mask9 `962`, free blended partial cells `322`.
+- Warning remains: Kunashir generated mesh has 1266 clipped topography cells
+  because DEM coverage is smaller than the padded mesh.
+
+Validation:
+
+- `python -m py_compile mtvis\io_parsers.py mtvis\model_building_helpers.py mtvis\callbacks\model_building_callbacks.py mtvis\layout\main_layout.py tests\test_io_parsers.py tests\test_main_layout.py`
+- `python -m pytest -q tests\test_io_parsers.py -k "aggregate_regular_surface_to_grid or positive_edge_taper or ocean or topography_air_and_ocean or covariance_to_string_writes_air_and_ocean_masks"`
+  (`7 passed`)
+- `python -m pytest -q tests\test_main_layout.py tests\test_app_runtime.py`
+  (`6 passed`)
+- `python -c "import mtvis.app; print('ok')"`
+- `python tools\scan_text_encoding.py --root mtvis`
+
+## Checkpoint 2026-07-13 - Final merge acceptance
+
+Acceptance on real data:
+
+- Real input folder:
+  `B:\Work\GEMRC\Projects\SUNG-AMT-3D-inputs_ver1`.
+- Read 18 EDI stations from `EDI`.
+- Read real DEM files:
+  `Relief\SUNG_COP30.xyz` (`324 x 504`, Z `852.000..1432.393`,
+  geographic, EPSG 32646) and `Relief\SUNG_COP90_output_hh.xyz`
+  decimated x4 (`26 x 40`, Z `888.787..1400.477`, geographic, EPSG 32646).
+- Built real-data models for:
+  bilinear/depth, adaptive/depth, adaptive/off, adaptive/resistivity.
+- Generated custom-air model with `air_first_cell=25` and air blocks.
+- Exported `.ws`, `.dat`, `.cov` payloads from the adaptive/resistivity model.
+- `.dat` acceptance: 18 stations, 456 rows, 26 periods, 18 stations centered,
+  18 stations projected to topography.
+- Note: SUNG DEM is all positive relief, so real-data ocean cells are not
+  present; ocean behavior is covered by focused regression tests.
+
+Kunashir ocean acceptance:
+
+- Real folder: `B:\Work\nikita\kunashir`.
+- Used `data.dat` as ModEM station/data source: 292 stations.
+- Used `topo_kunashir_with_sea.dat` as projected XYZ DEM, decimated x3:
+  `32 x 33`, Z `-200.000..808.596`.
+- Built adaptive relief models for ocean modes:
+  `off`, `depth`, `resistivity`.
+- Results:
+  `off` mask9 `0`;
+  `depth` mask9 `1284`, including 322 conductance-exact partial fixed sea
+  cells;
+  `resistivity` mask9 `961` plus 322 free blended partial cells.
+- Export acceptance from `resistivity`: `.ws` payload, `.dat` with 292
+  stations and 12110 rows, `.cov` payload.
+- Warning: generated model has 1266 clipped topography cells because the DEM
+  coverage is much smaller than the generated padded mesh. Ocean logic passed,
+  but production mesh/DEM coverage should be reviewed.
+
+Validation:
+
+- `python -m py_compile mtvis\io_parsers.py mtvis\model_building_helpers.py mtvis\callbacks\model_building_callbacks.py mtvis\layout\main_layout.py tests\test_io_parsers.py tests\test_main_layout.py`
+- `python -m pytest -q tests\test_io_parsers.py -k "aggregate_regular_surface_to_grid or positive_edge_taper or ocean or topography_air_and_ocean or covariance_to_string_writes_air_and_ocean_masks"`
+  (`7 passed`)
+- `python -m pytest -q tests\test_main_layout.py tests\test_app_runtime.py`
+  (`6 passed`)
+- `python -c "import mtvis.app; print('ok')"`
+- `python tools\scan_text_encoding.py --root mtvis`
+
+## Checkpoint 2026-07-13 - Stage 6 advanced relief panel
+
+Implemented:
+
+- Added advanced relief controls to the model-builder relief accordion:
+  `topography-sampling-mode`, `topography-land-taper-cells`,
+  `topography-ocean-mode`, `topography-ocean-resistivity`,
+  `topography-air-resistivity`.
+- Wired the controls into preview model rebuilding and final `.ws/.dat/.cov`
+  export.
+- Kept defaults aligned with existing behavior and Stage 5 sign-off:
+  bilinear sampling, taper `0`, ocean `depth`, sea rho `0.3`, air rho `1e12`.
+- Updated layout tests for the new controls and defaults.
+
+Validation:
+
+- `python -m py_compile mtvis\layout\main_layout.py mtvis\callbacks\model_building_callbacks.py mtvis\model_building_helpers.py tests\test_main_layout.py`
+- `python -m pytest -q tests\test_main_layout.py tests\test_app_runtime.py`
+  (`6 passed`)
+- `python -c "import mtvis.app; print('ok')"`
+- `python tools\scan_text_encoding.py --root mtvis`
+
+## Checkpoint 2026-07-13 - Stage 5 ocean handling
+
+Implemented:
+
+- Confirmed project semantics from user: `.cov` mask `0` = air, `9` = ocean,
+  `1` = normal model cell.
+- Added `ocean_mode` to `build_modem_ws_model_from_stations`:
+  `off`, `depth` default, `resistivity`.
+- Treated `air_resistivity` and `ocean_resistivity` as resistivity values
+  (`rho_air`, `rho_sea`), not conductivity/sigma.
+- Clamped `air_resistivity` to at least `1e8` so existing air detection
+  `res >= 1e8` remains valid.
+- `off`: no ocean cells; negative relief remains normal model cells.
+- `depth`: water overlap is fixed ocean mask `9`; partial cells get
+  conductance-exact effective resistivity.
+- `resistivity`: full water cells are fixed ocean mask `9`; partial cells are
+  blended by conductivity and remain free mask `1`.
+- `build_modem_ws_model_from_stations` now returns explicit
+  `covariance_mask`; `.cov` export uses it when available instead of guessing
+  ocean from resistivity.
+
+Validation:
+
+- `python -m py_compile mtvis\io_parsers.py mtvis\callbacks\model_building_callbacks.py tests\test_io_parsers.py`
+- `python -m pytest -q tests\test_io_parsers.py -k "ocean or topography_air_and_ocean or covariance_to_string_writes_air_and_ocean_masks"`
+  (`4 passed`)
+- `python tools\scan_text_encoding.py --root mtvis`
+
+## Checkpoint 2026-07-13 - Stage 4 footprint topography sampling
+
+Implemented:
+
+- Added adaptive/footprint topography sampling in `mtvis/io_parsers.py`.
+- Kept `build_modem_ws_model_from_stations` default behavior as bilinear.
+- Added `topography_sampling_mode` with adaptive aliases:
+  `adaptive`, `footprint`, `mean`, `average`.
+- Added finite-node summed-area tables for coarse model-cell footprint means;
+  fine cells still use existing bilinear center sampling.
+- Added optional positive-land edge taper through
+  `topography_land_taper_cells`, default off and not wired into UI.
+- Added focused tests in `tests/test_io_parsers.py` for coarse-cell averaging,
+  fine-cell bilinear fallback, and land-only taper behavior.
+
+Validation:
+
+- `python -m py_compile mtvis\io_parsers.py tests\test_io_parsers.py`
+- `python -m pytest -q tests\test_io_parsers.py -k "aggregate_regular_surface_to_grid or positive_edge_taper"`
+  (`3 passed`)
+- `python tools\scan_text_encoding.py --root mtvis`
+
+Note:
+
+- Full `tests\test_io_parsers.py` was attempted and reached `60 passed`, but
+  failed on six pre-existing `FileNotFoundError` cases because
+  `test_files/*.edi` fixtures are unavailable in this environment.
+
+## Checkpoint 2026-06-29 - VTK/download audit
+
+Audited nine reference-only functions.
+
+Transferred missing behavior:
+
+- model and station VTK downloads, using binary legacy VTK base64 payloads;
+- download button enable/disable callback;
+- low-memory VTK ghost-cell blanking for air/resistivity hiding;
+- materialization of blanking only for unstructured profile results;
+- per-axis clip clamping so an invalid axis no longer discards valid clipping
+  on the other axes.
+
+Intentionally not transferred:
+
+- `_station_span_for_marker_size`: current
+  `_characteristic_station_marker_span_from_coords` is equivalent and tested;
+- `show_auto_axis_style_hints` and `_hint`: current callback populates actual
+  control values and is stronger than reference placeholders; reference hint
+  text is also corrupted.
+
+Validation:
+
+- VTK/callback/layout tests: `39 passed`.
+- `py_compile`, full app import, and encoding scan passed.
+
+Changed files:
+
+- `mtvis/vtk_render.py`
+- `mtvis/callbacks/visualization_callbacks.py`
+- `mtvis/layout/main_layout.py`
+- `tests/test_vtk_render.py`
+- `tests/test_visualization_callbacks.py`
+- `tests/test_main_layout.py`
+
+## Checkpoint 2026-06-29 - Model-builder accordion
+
+Implemented:
+
+- Reorganized the model-builder controls into one 11-item `dmc.Accordion`.
+- Preserved all 91 component ids in the replaced two-column region.
+- Kept relief generation opt-in (`use-topography-checkbox.checked=False`).
+- Moved FEMTIC mesh export into the final accordion item.
+- Applied the requested section order, labels, tint backgrounds, icons, local
+  field row layout, sticky right slice column, air-control size, and `.cov`
+  default.
+- Added and pinned `dash-iconify==0.1.2` in `requirements.txt`.
+
+Validation:
+
+- `python -m py_compile mtvis\layout\main_layout.py` passed.
+- `python -c "import mtvis.app"` passed.
+- Layout/runtime tests: `6 passed`.
+- Encoding scan passed.
+- Playwright/Edge at `http://127.0.0.1:8051`: 11 expandable controls,
+  11 open initially, 10 after collapsing one item, no page/callback errors.
+
+Changed files:
+
+- `mtvis/layout/main_layout.py`
+- `requirements.txt`
+- `tests/test_main_layout.py`
+
+## Checkpoint 2026-06-28 - Real-data acceptance and coordinate frames
+
+Implemented:
+
+- Completed acceptance on 18 SUNG EDI stations and real SUNG COP30/COP90 relief.
+- Verified geographic/projected relief, decimation, fixed/custom air, and
+  `.ws/.dat/.cov` generation; WS/DAT round trips preserved all cells/stations.
+- Unified map and XY/XZ/YZ hover diagnostics as model-local ModEM X/Y,
+  absolute UTM E/N, and latitude/longitude.
+- Fixed `center_lat/lon` for custom model origins.
+- Replaced station-affine/map-bbox outline fallbacks with exact inverse
+  projection, densified rectangle edges, and a guard that skips geographically
+  misleading huge-padding outlines.
+- Added logging for preview-model and preview-map failures.
+
+Validation:
+
+- Browser upload/path acceptance passed before the coordinate edit: 18 EDI,
+  COP30 upload, COP90 path, automatic relief-map display, no callback errors.
+- Focused coordinate/relief/air/runtime tests: `31 passed`.
+- `py_compile` and `python tools/scan_text_encoding.py --root mtvis` passed.
+- Post-edit browser comparison was stopped because the local single-process
+  development server repeatedly stalled after interrupted upload requests;
+  no server traceback was produced. Final browser QA is deferred until the
+  accordion step to avoid repeated heavy UI runs.
+
+Changed files:
+
+- `mtvis/io_parsers.py`
+- `mtvis/plotly_views.py`
+- `mtvis/callbacks/model_building_callbacks.py`
+- `tests/test_io_parsers.py`
+- `tests/test_plotly_views.py`
+
+## Checkpoint 2026-06-28 - Relief branch merge without deferred TASKs
+
+Implemented:
+
+- Merged block-average relief decimation and vectorized regular-grid loading
+  while preserving the current ASC converter and newer ModEM numeric parser.
+- Geographic relief is rebuilt in the station EPSG; model coverage checks use
+  relief bounds in that same frame. Alignment metadata is serialized into the
+  preview and shown in preview/export diagnostics.
+- Added configurable exact-fit air blocks, localized station/core/padding relief
+  extrema, overshoot/undershoot diagnostics, preview serialization, editor UI,
+  disk-path relief loading, and callback/export wiring.
+- Relief map raster now uses the believed input CRS with no three-station gate
+  and the fixed Surfer-derived `[-4000, 4500] m` colorscale.
+- Kept `use-topography-checkbox` opt-in (`checked=False`).
+
+Intentionally deferred:
+
+- `TASK_accordion_ws_block.md`.
+- `TASK_fix_map_coordinate_frames.md`, including local/UTM hover unification,
+  exact model outlines, perimeter densification, and large-outline guards.
+- Unrelated external VTK download/blanking and axis-hint functions.
+
+Validation:
+
+- Targeted relief/parser tests: `17 passed`.
+- Helper/layout/map tests: `33 passed`.
+- Full suite: `180 passed`, `6 failed` only because `test_files/*.edi` fixtures
+  are absent.
+- `import mtvis.app`, `py_compile`, `git diff --check`, and
+  `python tools/scan_text_encoding.py --root mtvis` passed.
+- Playwright/Edge smoke test at `http://127.0.0.1:8050`: default relief off,
+  air editor appears when enabled, path mode toggles correctly, decimation accepts
+  a new value; no callback or page errors.
+
+## Checkpoint 2026-06-19 - Padding significant-figure rounding
+
+Implemented:
+
+- Verified `TASK_padding_sigfig_rounding.md` against current code: horizontal
+  model-building padding still used fixed decimal rounding derived from core
+  cell size, while vertical `dz` used `decimals=0`.
+- Reworked `_round_positive_monotonic` so callers can request either fixed
+  decimal rounding or N significant figures.
+- Switched horizontal `pad_x` and `pad_y` rounding in
+  `build_modem_ws_model_from_stations` to `sig_figs=3`.
+- Kept vertical `dz` rounding unchanged with `decimals=0`.
+- Removed the old fixed-km rounding helper and confirmed repo-wide search no
+  longer finds its name.
+- Added a focused regression test for the 1000 m / factor 1.35 padding series.
+
+Changed files:
+
+- `mtvis/io_parsers.py`
+- `tests/test_io_parsers.py`
+- `docs/ai/ACTIVE_AREA.md`
+- `docs/ai/HANDOFF.md`
+
+Validation:
+
+- `python -m py_compile mtvis/io_parsers.py tests/test_io_parsers.py`
+- `python -m pytest -q tests/test_io_parsers.py::test_round_positive_monotonic_sig_figs_preserves_padding_growth`
+  (`1 passed`)
+- `python -m pytest -q tests/test_model_building_helpers.py tests/test_io_parsers.py -k "model"`
+  (`25 passed`, `2 failed` only because `test_files/125-116.edi` is missing)
+- `python tools/scan_text_encoding.py --root mtvis`
+
+## Checkpoint 2026-06-19 - Large ModEM/WS load memory and path import
+
+Implemented:
+
+- Confirmed the handoff issue was still current in code:
+  `_take_float_tokens` built a full Python float list, `_build_rectilinear_grid`
+  filled VTK cell data in a per-cell Python loop, and Visualization loading had
+  no server-side path option.
+- Changed `_take_float_tokens` to parse numeric tokens into a preallocated numpy
+  array in bounded chunks. This keeps existing parser semantics while avoiding
+  the large temporary Python float list for multi-million-cell WS models.
+- Changed `_build_rectilinear_grid` to create the resistivity VTK cell array
+  through `numpy_to_vtk` with `deep=True` and `VTK_FLOAT`, preserving float32 VTK
+  storage and cell ordering.
+- Added a Visualization load-method toggle:
+  the default remains browser `dcc.Upload`; path mode shows three server-side
+  path inputs for model grid, model/calculated data, and observed data.
+- Extended the existing visualization load callback so path and upload inputs
+  reuse the same ModEM/FEMTIC parser and runtime state paths. Only the triggered
+  branch loads, so stale upload contents are not reprocessed by path actions.
+- Added focused parser tests and a layout-id smoke test for the new controls.
+
+Changed files:
+
+- `mtvis/io_parsers.py`
+- `mtvis/layout/main_layout.py`
+- `mtvis/callbacks/visualization_callbacks.py`
+- `tests/test_io_parsers.py`
+- `tests/test_main_layout.py`
+- `docs/ai/ACTIVE_AREA.md`
+- `docs/ai/HANDOFF.md`
+
+Validation:
+
+- `python -m py_compile mtvis\io_parsers.py mtvis\layout\main_layout.py mtvis\callbacks\visualization_callbacks.py tests\test_io_parsers.py tests\test_main_layout.py tests\test_visualization_callbacks.py`
+- focused parser pytest for `_take_float_tokens` and existing WS load tests:
+  `4 passed`
+- `python -m pytest -q tests\test_main_layout.py tests\test_visualization_callbacks.py`:
+  `6 passed`
+- `python -c 'import mtvis.app; print(123)'`
+- `python tools/scan_text_encoding.py --root mtvis`
+
+Remaining:
+
+- Real large-file performance/memory still needs validation on the target
+  243 MB `.ws` file.
+- Browser smoke test should confirm the toggle reveals path fields and Enter or
+  the path button loads a real server-side file without browser upload.
+
+## Checkpoint 2026-06-16 - Visualization lighting/boundaries and ASC relief
+
+Implemented:
+
+- Added Esri ASCII grid `.asc` relief support by converting detected ASC
+  headers/data to regular `x y z` text before the existing topography parser.
+- Added `.asc,.ASC` to the topography upload accept filter.
+- Added a focused ASC regression test for north-to-south raster orientation.
+- Added closed Visualization-tab details blocks for:
+  `Границы элементов` with color, line width, and opacity controls;
+  `Освещение` with a master checkbox plus ambient/diffuse/specular/specular
+  power material controls.
+- Changed model boundary rendering from surface `edgeVisibility` to a separate
+  unlit wireframe overlay. This lets boundary opacity/line width/color be
+  controlled independently and avoids changing the colored surface material.
+- Kept lighting disabled by default. With lighting disabled, surface material
+  stays at the old color-faithful settings: ambient `1.0`, diffuse/specular
+  `0.0`, and `lighting=False`.
+
+Changed files:
+
+- `mtvis/io_parsers.py`
+- `mtvis/layout/main_layout.py`
+- `mtvis/callbacks/visualization_callbacks.py`
+- `mtvis/vtk_render.py`
+- `tests/test_io_parsers.py`
+- `tests/test_vtk_render.py`
+- `docs/ai/ACTIVE_AREA.md`
+- `docs/ai/HANDOFF.md`
+
+Validation:
+
+- `python -m py_compile mtvis\io_parsers.py mtvis\layout\main_layout.py mtvis\callbacks\visualization_callbacks.py mtvis\vtk_render.py tests\test_io_parsers.py tests\test_vtk_render.py`
+- `python -m pytest -q tests\test_io_parsers.py -k topography` (`8 passed`)
+- `python -m pytest -q tests\test_vtk_render.py` (`24 passed`)
+- `python -c 'import mtvis.app; print(123)'`
+- `python tools/scan_text_encoding.py --root mtvis`
+
+Notes:
+
+- A combined `tests\test_io_parsers.py tests\test_vtk_render.py` run was
+  attempted before correcting the two new tests and also hit the known missing
+  `test_files/*.edi` fixtures. After corrections, targeted topography and VTK
+  tests pass.
+- Browser visual verification is still needed for the lighting material controls
+  and the separate wireframe boundary overlay on real models.
+- The ASC implementation follows the requested minimal converter behavior:
+  `NODATA_value` cells are skipped. Existing XYZ validation still requires a
+  complete regular grid, so ASC rasters with interior NODATA holes remain a
+  separate follow-up if needed.
+
+Follow-up fix:
+
+- Fixed a Dash VTK camera instability reproduced while changing boundary
+  controls with high-resistivity cell hiding enabled.
+- The visualization callback no longer sends a new `vtk-viewer.triggerRender`
+  token for style-only boundary/lighting controls. Scene `children` still update,
+  but the extra forced render tick is suppressed to avoid destabilizing the
+  interactor/camera.
+- Geometry/data controls, including high-resistivity hiding and threshold
+  changes, still trigger normal rendering.
+- Validation:
+  `python -m py_compile mtvis\callbacks\visualization_callbacks.py tests\test_visualization_callbacks.py`;
+  `python -m pytest -q tests\test_visualization_callbacks.py` (`5 passed`);
+  `python -c 'import mtvis.app; print(123)'`;
+  `python tools/scan_text_encoding.py --root mtvis`.
+
+Follow-up fix:
+
+- Fixed black off-model patches introduced by the separate element-boundary
+  overlay.
+- The first attempted repair, converting overlay polygons to
+  `PolyData(lines=...)`, did not remove the artifacts.
+- Final repair removed the second boundary actor and restored the old working
+  surface-actor edge path: boundaries are rendered through `edgeVisibility` on
+  the model surface itself.
+- Boundary color is now set through `edgeColor`.
+- Boundary opacity and line width controls were removed. True independent edge
+  alpha requires a separate actor and can reintroduce the artifacts; line width
+  is not reliable/effective in the current vtk.js/WebGL rendering path.
+- Validation:
+  `python -m py_compile mtvis\layout\main_layout.py mtvis\callbacks\visualization_callbacks.py mtvis\vtk_render.py tests\test_vtk_render.py tests\test_visualization_callbacks.py`;
+  `python -m pytest -q tests\test_vtk_render.py tests\test_visualization_callbacks.py` (`29 passed`);
+  `python -c 'import mtvis.app; print(123)'`;
+  `python tools/scan_text_encoding.py --root mtvis`.
+
+Follow-up simplification:
+
+- Removed `Specular` and `Specular power` lighting controls after user
+  confirmation that they do not visibly affect the current Dash VTK surface
+  rendering.
+- Lighting controls now expose only master enable, `Ambient`, and `Diffuse`.
+- The renderer keeps `specular=0.0` when lighting is enabled.
+- Validation:
+  `python -m py_compile mtvis\layout\main_layout.py mtvis\callbacks\visualization_callbacks.py mtvis\vtk_render.py tests\test_vtk_render.py tests\test_visualization_callbacks.py`;
+  `python -m pytest -q tests\test_vtk_render.py tests\test_visualization_callbacks.py` (`29 passed`);
+  `python -c 'import mtvis.app; print(123)'`;
+  `python tools/scan_text_encoding.py --root mtvis`.
+
+## Checkpoint 2026-06-16 - ModEM 3D marker scale and cell colors
+
+Implemented:
+
+- Diagnosed `B:\Work\GEMRC\Projects\NE_India_modeling_ModEM_ver0`:
+  `model.ws` full XY bounds are about 11340 x 11184 km, while 1674 stations
+  occupy about 531 x 339 km and all stations are inside both full and core
+  bounds.
+- Fixed oversized 3D station markers on large padded ModEM grids by scaling
+  marker glyphs from the station XY footprint when stations are available,
+  falling back to model bounds only when station span is unavailable.
+- Kept the diagnostic output inside `logger.info`; no new UI text or controls
+  were added.
+- Fixed 3D cell color smoothing for cell-data models by reading surface
+  `CellData` directly and passing one scalar per surface face instead of doing
+  a cell-to-point-to-cell averaging round trip.
+- Added focused VTK tests for station-footprint marker span and flat cell-data
+  color values.
+
+Changed files:
+
+- `mtvis/vtk_render.py`
+- `tests/test_vtk_render.py`
+- `docs/ai/ACTIVE_AREA.md`
+- `docs/ai/HANDOFF.md`
+
+Validation:
+
+- `python -m py_compile mtvis\vtk_render.py`
+- `python -m pytest -q tests\test_vtk_render.py` (`23 passed`)
+- `python tools\scan_text_encoding.py --root mtvis`
+- `python tools\scan_text_encoding.py --root .` still reports only the known
+  pre-existing issues in `docs/ai/ENCODING_RULES.md` and
+  `docs/ai/ENVIRONMENT_LIMITS.md`
+
+Remaining:
+
+- Browser visual check on `NE_India_modeling_ModEM_ver0/model.ws` plus
+  `data.dat`: full-grid station markers should remain compact without
+  requiring core crop, and high-contrast cell boundaries should look flat and
+  crisp.
+
+Короткий checkpoint без подробной спецификации.
+
+## Done
+
+## Checkpoint 2026-06-03 - ModEM data error-floor semantics
+
+Implemented:
+
+- Changed ModEM `.dat` export so the `dat-use-error-floor` checkbox controls
+  floor mechanics for all exported components, not only impedance.
+- For Z, floor still means input component error can raise the geometric-mean
+  impedance error when enabled.
+- For T and magnetic components, floor now means default absolute error is a
+  minimum only when enabled; when disabled, a finite positive input component
+  error is used directly, with default used only as fallback.
+- Updated the generated ModEM `.dat` metadata header from
+  `impedance_error_floor` to `error_floor` to reflect the broader behavior.
+- `dat-use-error-ceil` remains impedance-only and is now unchecked by default in
+  the model-building UI.
+- Added a targeted regression test for `TX` and `MXX` floor on/off behavior.
+
+Files changed in this checkpoint:
+
+- `mtvis/io_parsers.py`
+- `tests/test_io_parsers.py`
+- `mtvis/layout/main_layout.py`
+- `docs/ai/HANDOFF.md`
+- `docs/ai/ACTIVE_AREA.md`
+
+Validation done:
+
+- `python -m py_compile mtvis\io_parsers.py`
+- `python -m py_compile mtvis\layout\main_layout.py`
+- `python -m pytest -q tests\test_io_parsers.py -k "build_modem_data_from_stations"`
+- `python -c "import mtvis.app; print('ok')"`
+- `python tools/scan_text_encoding.py --root mtvis`
+
+Validation note:
+
+- Full `python -m pytest -q tests\test_io_parsers.py` was attempted and failed
+  only on missing `test_files/*.edi` fixtures in the current working tree; the
+  targeted ModEM data export tests passed.
+
+Still open:
+
+- If users depend on the old metadata header key
+  `impedance_error_floor`, consider either preserving it as an alias/comment or
+  documenting the renamed `error_floor` field.
+- UI label text could be revisited so `Error-floor T, abs` and the shared
+  checkbox make the global floor behavior explicit.
+
+## Checkpoint 2026-06-03 - FEMTIC import integration
+
+Implemented:
+
+- Wired copied FEMTIC loaders into visualization imports:
+  `.vtk` model grid, `observe.dat`, and multi-file `result_*.csv`.
+- `vis-model-dat-upload` now accepts multiple ModEM/FEMTIC model-data files;
+  the ModEM single-file path is preserved by normalizing upload values to lists.
+- FEMTIC result CSV coordinates are merged from loaded observed data by station
+  name, both when CSV is loaded after obs and when obs is loaded after CSV.
+- 3D station markers/profile auto-direction can fall back to observed data when
+  model/calculated data has no coordinates.
+- Air resistivity detection now uses `>= 1e8` consistently for VTK rendering
+  cleanup/colorbar, covariance mask export, and topography covariance masks.
+- Core clipping now starts at the first non-negative Z node when an air column
+  exists above datum, and clip-to-core reframes the camera on cropped bounds.
+- Pseudo-section period matching now clusters near-identical periods in log10
+  space to avoid FEMTIC observe/result precision-twin rows.
+- `ACTIVE_AREA.md` was updated for the FEMTIC scope.
+- Follow-up UI polish:
+  the visualization upload buttons now keep the restored 300 px settings column
+  and show full labels through `dmc.Tooltip` on hover.
+
+Validation done:
+
+- `python -m py_compile mtvis\vtk_render.py mtvis\io_parsers.py mtvis\callbacks\model_building_callbacks.py mtvis\layout\main_layout.py mtvis\callbacks\visualization_callbacks.py mtvis\sections_plotting.py mtvis\femtic_vtk_loader.py mtvis\femtic_obs_loader.py mtvis\femtic_csv_loader.py`
+- `python -m pytest -q tests\test_femtic_vtk_loader.py tests\test_femtic_obs_loader.py tests\test_femtic_csv_loader.py tests\test_pseudo_periods.py`
+- `python -m pytest -q tests\test_vtk_render.py tests\test_io_parsers.py tests\test_visualization_callbacks.py tests\test_femtic_vtk_loader.py tests\test_femtic_obs_loader.py tests\test_femtic_csv_loader.py tests\test_pseudo_periods.py`
+- `python -c "import mtvis.app; print('ok')"`
+- `python tools/scan_text_encoding.py --root mtvis`
+- `git diff --check -- docs/ai/ACTIVE_AREA.md mtvis/vtk_render.py mtvis/io_parsers.py mtvis/callbacks/model_building_callbacks.py mtvis/layout/main_layout.py mtvis/callbacks/visualization_callbacks.py mtvis/sections_plotting.py tests/test_vtk_render.py`
+- Follow-up tooltip validation:
+  `python -m py_compile mtvis\layout\main_layout.py`;
+  `python -c "import mtvis.app; print('ok')"`;
+  `python tools/scan_text_encoding.py --root mtvis`.
+
+Still open:
+
+- Browser/UI verification with real FEMTIC `.vtk`, `observe.dat`, and all
+  `result_*.csv` selected together.
+- Browser-check FEMTIC marker/model alignment after import-side X/Y conversion.
+  Axis rule is fixed: FEMTIC file X = northing, file Y = easting; internal
+  app coordinates are x = easting, y = northing.
+- Tetrahedral FEMTIC `.vtk` remains unsupported by the copied loader.
+
+## Checkpoint 2026-05-29 - observed/modelled curve viewer UI revision
+
+Implemented:
+
+- Renamed `observed-curves` tab to `Набл./мод. данные`.
+- Reordered curve-viewer controls into data, visualization mode, station/page controls, visualization settings, scale settings, and component selection rows.
+- Changed mode labels to `Один пикет`, `Выбор пикетов`, `Все пикеты`; default is now `Все пикеты`.
+- Reworked the old comparison mode into selected-station grid mode with pagination.
+- Added observed-only confidence intervals as Plotly error bars.
+- Added figure width, log-axis exponent format, common period range, and common vertical range controls.
+- Labeled impedance magnitude scale controls in internal units `[mV/km]/[nT]`; importer confirms ModEM `[V/m]/[T]` is normalized to `[mV/km]/[nT]`.
+
+Files changed in this checkpoint:
+
+- `docs/ai/ACTIVE_AREA.md`
+- `docs/ai/HANDOFF.md`
+- `mtvis/layout/main_layout.py`
+- `mtvis/callbacks/analysis_callbacks.py`
+- `mtvis/sections_plotting.py`
+- `tests/test_sections_plotting.py`
+
+Validation done:
+
+- `python -m py_compile mtvis\layout\main_layout.py mtvis\callbacks\analysis_callbacks.py mtvis\sections_plotting.py`
+- `python -m pytest -q tests\test_sections_plotting.py`
+- `python -c "import mtvis.app; print('ok')"`
+- `python tools/scan_text_encoding.py --root mtvis`
+
+Still open:
+
+- Browser/UI visual verification with real observed/modelled data.
+- Visual tuning of dense error bars if real multi-station pages become noisy.
+- Final judgement of exponent label styles for log axes in Plotly.
+
+## Checkpoint 2026-06-02 - observed/modelled curve viewer polish
+
+Implemented:
+
+- `Выбор страницы` now receives a dynamic max page count and clamps current value when selected stations or stations-per-page change.
+- `Формат экспоненты` now has a label and displays raw Plotly values:
+  `none`, `E`, `power`, `SI`, `B`.
+- The `Масштаб` block is hidden completely in `Один пикет` mode.
+- Scale controls were re-laid out into stable period and vertical-scale blocks instead of one sparse grid.
+- Common period ranges now include small log-scale padding so traces do not touch the axis boundary.
+- Period-axis title is shown only on the bottom figure row.
+- Observed-curve title and legend were moved apart in the top margin to avoid overlap on multi-row figures.
+
+Validation done:
+
+- `python -m py_compile mtvis\layout\main_layout.py mtvis\callbacks\analysis_callbacks.py mtvis\sections_plotting.py`
+- `python -m pytest -q tests\test_sections_plotting.py`
+- `python -c "import mtvis.app; print('ok')"`
+- `python tools/scan_text_encoding.py --root mtvis`
+
+Still open:
+
+- Browser/UI verification with real data is still needed for exact spacing judgement.
+
+## Checkpoint 2026-05-15 - inversion result analysis first pass
+
+Implemented:
+
+- Reworked `observed-curves` from all-stations-only output into a controlled viewer:
+  single station, selected-station comparison, and paginated station grid.
+- Added observed/modelled overlays using the existing loaded `obs_data` and `model_data`.
+- Added component presets:
+  `Rhoxy+Rhoyx+PhaseZxy+PhaseZyx`,
+  `Rhoxy+PhaseZxy`,
+  `Rhoyx+PhaseZyx`,
+  `Tx+Ty(Re+Im)`,
+  `Tx(Re+Im)`,
+  `Ty(Re+Im)`,
+  `|Zxx|+PhaseZxx`,
+  `|Zyy|+PhaseZyy`.
+- Added minimal curve controls:
+  subplot height, columns, font size, line width, marker size, stations per page, page.
+- Added RMS residual block similar in purpose to `mtpy` `Residual.plot_rms`:
+  station RMS map/plan, RMS by period, RMS by station.
+- Added `Modular_NLCG.log` upload/parser and iteration plots for:
+  `rms`, `f`, `m2`, `alpha`, `lambda`, elapsed seconds.
+
+Files changed in this checkpoint:
+
+- `mtvis/layout/main_layout.py`
+- `mtvis/callbacks/analysis_callbacks.py`
+- `mtvis/sections_plotting.py`
+- `mtvis/mt_data_analysis.py`
+- `mtvis/app_runtime.py`
+- `mtvis/app.py`
+- `tests/test_mt_data_analysis.py`
+- `docs/ai/ACTIVE_AREA.md`
+- `docs/ai/HANDOFF.md`
+
+Validation done:
+
+- `python -m py_compile` for changed Python modules
+- `python -m pytest -q tests\test_mt_data_analysis.py`
+- `python -m pytest -q tests\test_app_runtime.py tests\test_mt_data_analysis.py`
+- `python -m pytest -q tests\test_callbacks_utils.py`
+- `python -c "import mtvis.app; print('ok')"`
+- synthetic Plotly figure smoke test for observed/modelled curves, RMS, and NLCG log
+- Dash startup/HTTP smoke test on `http://127.0.0.1:8053/`
+- `python tools/scan_text_encoding.py --root mtvis`
+- `git diff --check -- <changed files>`
+
+Still open:
+
+- Browser/UI verification with real SUNG `model.dat`, `obs.dat`, and `Modular_NLCG.log`.
+- Human visual judgement of whether comparison-mode legend is too verbose for multi-component presets.
+- The RMS map uses lon/lat when available, otherwise local `x/y`; it is intentionally a Plotly summary, not a basemap clone of `mtpy`.
+- During HTTP smoke test a duplicate `rms-min/rms-max` id conflict with pseudo-section controls was found and fixed by renaming the new inversion controls to `inversion-rms-*`.
+- Follow-up adjustment:
+  observed/modelled curves now render automatically after `model.dat` / `obs.dat`
+  upload status changes and after control changes. The previous manual refresh
+  button was removed.
+- Follow-up adjustment:
+  the curve viewer supports `obs_data` only, `model_data` only, and combined
+  observed/modelled overlay. If both are loaded, `obs_data` remains the primary
+  station list and matched model curves are overlaid.
+- MCP/UI check:
+  synthetic `model.dat` and `obs.dat` were uploaded through the browser,
+  observed/modelled curves rendered automatically, height control affected the
+  actual Plotly graph height, RMS rendered, and synthetic `Modular_NLCG.log`
+  rendered.
+- MCP/UI check found and fixed a grid pagination edge case:
+  when requested page exceeded max page, the viewer now clamps to the last
+  available page before selecting stations and composing the title.
+- Follow-up adjustment for curve readability:
+  tipper presets now split ReT and ImT into separate panes,
+  observed/modelled visibility checkboxes were added,
+  compare mode keeps component color families distinct and uses station-specific
+  shades inside those families,
+  and axes use plain numeric tick formatting instead of SI prefixes where
+  Plotly allows it.
+- Follow-up adjustment for analysis plots:
+  RMS-by-period is a grouped bar chart by period, the RMS legends are local
+  annotation legends near their own bar panels, and NLCG log plots now have
+  grid lines.
+- Follow-up adjustment after review:
+  compare mode no longer uses one color per station. Component families keep
+  distinct hues (`Zxy` blue, `Zyx` red, etc.) and stations use shades within
+  each family.
+- Follow-up adjustment after review:
+  RMS-by-period was changed from stacked line panes to a grouped bar chart by
+  period, closer to the `mtpy` presentation and less visually noisy than
+  overplotted lines.
+- Follow-up adjustment after review:
+  observed curve axes now use Plotly `~g` numeric formatting to trim trailing
+  zeroes, and the RMS block uses local annotation legends near the period and
+  station-summary bar panels instead of one shared legend.
+- Final state before handoff:
+  manual curve refresh is removed, curves auto-render from the existing
+  observed/modelled uploads, model-only and obs-only views are allowed,
+  Plotly height is controlled by subplot height with `responsive=False`, and
+  only the bottom subplot in each station block keeps the period axis title.
+
+Risks:
+
+- `observed-curves` now has more controls and more callback inputs; browser check is needed for the exact dmc component behavior.
+- Large projects should use the grid pagination controls instead of trying to render all stations on one page.
+- Real SUNG data should still be used for final visual tuning of RMS local
+  legends and subplot spacing.
+
+- topo-aware export path для ModEM выделен и документирован
+- созданы отдельные docs для:
+  scope,
+  feature spec,
+  mtpy reference,
+  validation
+- обычные stable maps (`REPO_MAP`, `DASH_CORE`) очищены от feature-specific detail
+- в UI убран термин `topo-aware` из пользовательских текстов
+- после импорта `XYZ` добавлены отдельные статусы:
+  покрытие станций,
+  покрытие текущей сетки,
+  предупреждение про крайние значения файла вне покрытия
+- генерация с учетом рельефа и глубин теперь блокируется,
+  если файл не покрывает станции
+- подтверждено, что различие положения ocean в raw `.ws` и raw `.cov`
+  объясняется north-axis flip, а не ошибкой маски
+- текущая карта `model-building` расширена без новой архитектуры:
+  добавлены границы покрытия файла рельефа,
+  всей сетки модели
+  и ядра сетки на той же географической карте
+- старт карты скорректирован:
+  временный внешний contour на первом draw убран,
+  начальный фокус снова на ядре сетки
+- в карту добавлен включаемый слой `Рельеф и глубины`
+  на основе regular `XYZ`,
+  выключенный по умолчанию
+- relief-layer уже донастроен по читаемости:
+  более контрастная палитра,
+  более плиточный вид,
+  менее агрессивный downsample
+- отдельный runtime-fact:
+  `square` symbol в текущем `Scattermap` оказался ненадёжным,
+  давал невидимые маркеры при живых hover,
+  поэтому от него отказались
+- visibility-regression relief-layer закрыт:
+  hover без видимых маркеров был связан с marker symbol,
+  а не с потерей topo data или поломкой callback chain
+
+## Not Closed
+
+- нет финальной проверки через реальный запуск полученных topo-aware файлов в ModEM
+- offshore station `z` ещё не подтверждён рабочим примером
+- topo coverage по краям mesh не идеален
+- не решено,
+  нужен ли отдельный contour-layer поверх текущего raster-like слоя
+
+## Main Risks
+
+- смешение local `x/y` и absolute projected `E/N`
+- ложное ощущение корректности без ModEM runtime check
+- silent damage при проблемах кодировки, если нарушить `ENCODING_RULES.md`
+- без карты в `model-building` пользователю трудно понять,
+  как topo coverage соотносится с текущей сеткой
+- при добавлении raster легко перегрузить карту,
+  если сделать его слишком контрастным или включённым по умолчанию
+- текущий relief-layer является raster-like представлением через цветную сетку,
+  а не полноценным геопривязанным image overlay
+
+## Checkpoint 2026-05-03
+
+Done:
+
+- Fixed topo air-cap generation: added topography layers now sum to the actual relief range instead of rounding sea-level depth up to a full first vertical cell.
+- Simplified 3D hide-air logic: visualization now treats only fixed `1.0e12` resistivity as air, while keeping top-connected filtering to avoid removing deep high-resistivity bodies.
+- Updated model-building cell summary: total cells now show total, base grid, and cells added by topography layers.
+- Kept final depth display as depth below zero only; topography-added layers are excluded from the depth value.
+- Fixed Dash dependency cycle by separating topography XYZ import from model-coverage metadata refresh.
+
+Files changed in this checkpoint:
+
+- `mtvis/io_parsers.py`
+- `mtvis/vtk_render.py`
+- `mtvis/model_building_helpers.py`
+- `mtvis/callbacks/model_building_callbacks.py`
+- `mtvis/layout/main_layout.py`
+- `tests/test_io_parsers.py`
+- `tests/test_vtk_render.py`
+- `tests/test_model_building_helpers.py`
+
+Still open:
+
+- Real ModEM runtime validation of generated topo-aware `.ws/.cov/.dat` remains not closed.
+- Browser/UI visual confirmation after the dependency-cycle fix was not performed in this checkpoint.
+- Offshore station `z` convention remains unresolved.
+
+Risks:
+
+- The topography preview now depends on uploaded topography when the topo checkbox is enabled; coverage metadata refresh is intentionally split from grid import to avoid cycles.
+- The first topography-added layer can be a thin residual layer; this is expected but may look unusual in layer-by-layer UI inspection.
+- Shell output for Russian docs may show mojibake; avoid full-file rewrites.
+
+Next minimal step:
+
+- Start the app and verify the model-building tab with a real XYZ upload: no dependency-cycle error, cell summary split is visible, final depth excludes topography-added layers, and map coverage stats still refresh.
+
+## Checkpoint 2026-05-12
+
+Done:
+
+- Fixed visualization color range calculation so fixed air resistivity `1.0e12` is excluded from auto min/max.
+- Changed visualization color-range fallback from `1..1000` to `1..10000`.
+- Kept VTK coloring in log10 space, but made the matplotlib colorbar show linear resistivity labels in `Ом·м`.
+- Made color range inputs and slider sync tolerate user-entered ranges outside the current model-derived range.
+- Added pretty rounding for color range values:
+  thousands to tens,
+  values above one to integers,
+  subunit values to compact decimals.
+- Replaced ugly colorbar tick labels like `777.174` with nice physical ticks:
+  decades for wide ranges,
+  and `1/2/5 × 10^n` ticks for narrower ranges.
+- Updated colorbar tick selection again so range endpoints are included by default,
+  while internal ticks are still chosen from nice log-scale values and thinned by log spacing.
+- Internal ticks too close to range endpoints are suppressed with `endpoint_gap = 0.12`
+  in `log10` space, roughly a `×1.32` multiplicative distance.
+
+Files changed in this checkpoint:
+
+- `mtvis/vtk_render.py`
+- `mtvis/app_runtime.py`
+- `mtvis/callbacks/visualization_callbacks.py`
+- `mtvis/callbacks/colorbar_callbacks.py`
+- `mtvis/callbacks_utils.py`
+- `mtvis/layout/main_layout.py`
+- `tests/test_vtk_render.py`
+- `tests/test_callbacks_utils.py`
+
+Validation done:
+
+- `python -m pytest -q tests\test_vtk_render.py`
+- `python -m pytest -q tests\test_callbacks_utils.py`
+- targeted `py_compile` checks for changed modules
+- `python -c "import mtvis.app; print('ok')"`
+- `python tools/scan_text_encoding.py --root mtvis`
+
+Still open:
+
+- Browser/UI confirmation of the visualization tab was not performed in this checkpoint.
+- Colorbar tick density may need a visual pass on very narrow or unusual resistivity ranges.
+- Very wide ranges can still require a visual judgement call on which decade ticks to skip.
+
+Risks:
+
+- The visible colorbar ticks are now intentionally "nice" ticks, not necessarily exact range endpoints.
+- Manual color range input is rounded outward after debounce; this improves readability but may surprise users expecting exact typed values.
+- The `endpoint_gap = 0.12` threshold is heuristic and may need tuning after browser review on real models.
+
+Next minimal step:
+
+- Run the Dash app, load a real `.rho/.ws` model with air cells, and verify:
+  color range ignores air,
+  manual min/max stays editable,
+  and the colorbar labels are visually clean.
+
+## Checkpoint 2026-05-13
+
+Done:
+
+- Fixed pseudo-section station pairing so `model.dat` and `obs.dat` are no longer matched only by exact station name.
+- Added coordinate-based station matching in local ModEM `x/y` with a small tolerance.
+- Preserved strict failure for unsafe cases:
+  unmatched model stations or ambiguous coordinate matches stop plotting with an error status.
+- Truncated/different station names are now accepted when local coordinates match.
+- Pseudo-section status now reports useful name mismatch diagnostics in the existing status area under the button.
+- Removed the user-facing warning about sparse period/component cells; missing periods are represented as gaps without noisy status text.
+- Fixed `Rho/Ph + RMS` mode for the same real files by computing RMS on the already matched station pairs.
+- Kept `InversionAnalysis` compatible with coordinate-based pairing so standalone RMS paths no longer depend on exact station names.
+
+Files changed in this checkpoint:
+
+- `mtvis/station_matching.py`
+- `mtvis/sections_plotting.py`
+- `mtvis/callbacks/analysis_callbacks.py`
+- `mtvis/mt_data_analysis.py`
+- `tests/test_sections_plotting.py`
+- `tests/test_mt_data_analysis.py`
+
+Validation done:
+
+- `python -m pytest -q tests\test_sections_plotting.py tests\test_mt_data_analysis.py tests\test_app_runtime.py`
+- targeted `py_compile` checks for changed modules
+- `python -c "import mtvis.app; print('ok')"`
+- `python tools/scan_text_encoding.py --root mtvis`
+- Manual non-browser reproduction on:
+  `Modular_NLCG_048.dat` + `data.dat`
+  for regular pseudo-sections and `Rho/Ph + RMS`.
+
+Still open:
+
+- Browser/UI confirmation after Dash restart was not performed in this checkpoint.
+- The coordinate match tolerance is currently fixed at `1e-3 km`.
+- The `.rho` grid was not needed for this isolated pseudo-section/RMS reproduction.
+
+Risks:
+
+- If two stations are closer than the coordinate tolerance, matching may become ambiguous and intentionally stop plotting.
+- If future datasets have coordinate rounding larger than `1e-3 km`, the tolerance may need to become configurable or adaptive.
+- RMS arrays can contain `NaN` for components with no overlapping periods; Plotly will show gaps.
+
+Next minimal step:
+
+- Restart Dash, load the same `.rho`, model `.dat`, and obs `.dat`, then verify in the browser:
+  regular pseudo-sections,
+  `Rho/Ph + RMS`,
+  and the status message under the pseudo-section button.
+
+## Checkpoint 2026-05-13 Visualization UI/Colormaps
+
+Done:
+
+- Applied sections 1-11 from external visualization task plan.
+- Removed the old visualization tab title.
+- Replaced `field-dropdown` UI with a single checklist option:
+  `Раскрасить по УЭС`.
+- Updated visualization upload defaults:
+  field coloring on,
+  edges off,
+  axes on,
+  colormap inversion on,
+  profile cut inversion off.
+- Removed the zombie callback that disabled `colormap-dropdown`.
+- Added `mtvis/vtk_color_maps.py` with RGBPoints for the 9 allowed vtk.js presets.
+- Updated VTK visualization coloring:
+  default colormap is now `jet`,
+  3D colormap inversion mirrors scalar values instead of swapping `colorDataRange`,
+  matplotlib colorbar uses the same vtk.js preset colors and `LogNorm`.
+- Preserved the local "nice" matplotlib colorbar ticks:
+  `_nice_resistivity_colorbar_ticks(...)` still chooses readable physical
+  values and `_format_resistivity_tick(...)` keeps labels like
+  `0.079, 1, 10, 100, 1000, 7740` instead of forcing mathtext `10^n`.
+- Minor ticks are kept as unlabeled log-scale marks via `NullFormatter()`;
+  matplotlib minor labels like `3 × 10^3` are intentionally suppressed so the
+  scale uses one label style.
+- Kept the existing color-range behavior for air:
+  `_coerce_resistivity_color_range(...)` already excludes fixed `1.0e12`
+  air values from auto min/max.
+- Did not keep the external plan's extra `rho >= 1e9` clipping,
+  because it is broader than the existing documented behavior and could hide
+  real high-resistivity values.
+
+Files changed in this checkpoint:
+
+- `mtvis/layout/main_layout.py`
+- `mtvis/callbacks/visualization_callbacks.py`
+- `mtvis/vtk_render.py`
+- `mtvis/vtk_color_maps.py`
+- `docs/ai/HANDOFF.md`
+
+Validation done:
+
+- `python -m py_compile mtvis\layout\main_layout.py`
+- `python -m py_compile mtvis\callbacks\visualization_callbacks.py`
+- `python -m py_compile mtvis\vtk_render.py`
+- `python -m py_compile mtvis\vtk_color_maps.py`
+- `python -m pytest -q tests\test_vtk_render.py`
+- `python -m pytest -q tests\test_app_runtime.py tests\test_vtk_render.py`
+- `python -m pytest -q tests\test_callbacks_utils.py`
+- `python -c "import mtvis.app; print('ok')"`
+- direct `make_matplotlib_cmap(...)` check for all 9 presets
+- `python tools/scan_text_encoding.py --root mtvis`
+- `git diff --check -- mtvis/layout/main_layout.py mtvis/callbacks/visualization_callbacks.py mtvis/vtk_render.py mtvis/vtk_color_maps.py`
+
+Still open:
+
+- Browser/UI confirmation was performed on the real SUNG file set via Dash on
+  `http://127.0.0.1:8051` with debug/hot reload disabled.
+- Tested files:
+  `Modular_NLCG_048.rho`,
+  `Modular_NLCG_048.dat`,
+  `data.dat`.
+- Confirmed after upload:
+  model dimensions `156×79×119`,
+  `1426620` source cells,
+  rendered colored cells `104182` with hidden air,
+  `18` stations,
+  color range `0.079 - 7740 Ом·м`.
+- Confirmed UI defaults after upload:
+  field coloring on,
+  edges off,
+  axes on,
+  hidden-air on,
+  colormap inversion on,
+  profile-cut inversion off.
+- Confirmed `Раскрасить по УЭС` toggles to neutral mode and back without
+  callback/JS errors.
+- Confirmed the dropdown exposes all 9 expected colormap names.
+- Confirmed `nic_Edge` can be selected through the UI, updates the legend,
+  renders a visible VTK canvas and a matplotlib side colorbar image.
+- Confirmed colormap inversion and hidden-air toggles update without
+  callback/JS errors.
+- Fixed visualization upload state handling after browser review:
+  loading `model.dat` or `obs.dat` no longer reprocesses the already uploaded
+  `.rho/.ws` content and no longer resets model controls such as clipping,
+  color range, field coloring, edges, axes, hidden-air, or colormap inversion.
+- Added `profile-stations-info.children` as a visualization render trigger so
+  station markers can appear after `.dat` upload without pretending that the
+  model grid changed.
+
+Still open:
+
+- Full visual judgement of "all 9 presets are never one-color" was not
+  performed manually one by one; only dropdown presence and representative
+  `nic_Edge`/`jet` UI switching were checked.
+- The external plan expected unchecking "Скрыть ячейки воздуха" to stretch the
+  displayed range to `1e11..1e12`. On this dataset/current implementation the
+  displayed slider/legend range remained `0.079 - 7740 Ом·м`; this matches the
+  existing documented fixed-air exclusion behavior but differs from that plan
+  checklist item.
+- Need final human visual judgement of cube/colorbar color agreement during a
+  live browser run.
+- Need browser re-check of the latest `.dat` upload fix:
+  load `.rho`, change a model control, then load `model.dat`/`obs.dat` and
+  confirm the control is preserved while stations appear.
+
+Risks:
+
+- Existing working tree had many unrelated dirty files before this checkpoint; only the files listed above belong to this task.
+- The global `git diff --check` still reports a pre-existing trailing whitespace warning in `mtvis/callbacks/model_building_callbacks.py`.
+
+Next minimal step:
+
+- Start Dash, load the real SUNG `.rho`, change one or two model controls,
+  then load `model.dat` and `obs.dat` and verify:
+  controls are preserved,
+  stations appear,
+  and the matplotlib colorbar shows only the intended major labels plus
+  unlabeled minor ticks.
+
+## Next Minimal Step
+
+Если понадобится следующий шаг по карте:
+
+1. решить, нужен ли отдельный contour-layer
+2. если нужен, сделать его отдельным toggle
+3. если contour-layer не нужен, донастроить текущий raster-style:
+   opacity,
+   colorscale,
+   плотность ячеек
+
+## Checkpoint 2026-06-02 nRMS
+
+Implemented:
+
+- Added a separate `nRMS` tab and moved the standalone inversion RMS/NLCG analysis UI out of `observed-curves`.
+- Added nRMS controls for figure width/height, map symbol size/spacing, color scale, panel selection, exponent format, station summary mode, map period mode, period aggregation, and subplot spacing.
+- Added map period controls: `Все периоды` by default, or one selected period from the loaded observed periods with a numeric period index for arrow stepping.
+- Removed the manual `Построить nRMS` button; nRMS now auto-builds when the `nRMS` tab is active and both `obs.dat` and `model.dat` are loaded, then updates on control changes.
+- Revised nRMS/NLCG graph sizing to match the working observed-curves pattern:
+  centered outer wrapper with percent width and non-responsive Plotly graph using figure height.
+- Added visible `Формат экспоненты` label for nRMS-by-period labels.
+- Removed temporary horizontal/vertical spacing controls from the nRMS UI.
+- Fixed NLCG long y-axis labels by wrapping label text and increasing plot margins/title standoff.
+- Switched nRMS and NLCG `dcc.Graph` back to responsive sizing with explicit CSS height to fix the first render in the hidden tab.
+- Replaced map station label text trace with angled annotations to reduce label collisions.
+- Corrected nRMS-by-period bars back to a categorical bar axis with manually formatted period labels.
+  Plotly numeric log axes make bar widths collapse by period coordinate, so `Формат экспоненты` is now applied to category labels instead.
+- Moved angled map station annotations back above the station centers instead of offsetting them far to the side.
+- Reworked nRMS legend composition:
+  map component legend is hidden because marker color encodes nRMS via the colorbar,
+  map colorbar is placed next to the map subplot,
+  and RMS bar panels use local annotation legends attached to their own subplot domains.
+- Updated nRMS component bar palette and changed TF summary colors to a teal/rose pair.
+- Reordered the top nRMS control block into stable rows:
+  panel selector,
+  nRMS/color scale,
+  figure/map symbol sizing,
+  exponent/period/station summary modes,
+  map mode plus station-label toggle,
+  and one-period controls on a conditional row.
+- Added RMS station summary mode switch:
+  transfer-function summary (`Z summary`, `Tipper summary`) or per-component bars.
+- Changed RMS-by-period default aggregation to decade averages, with an option for every period.
+- Updated `Modular_NLCG.log` plots:
+  panel titles removed,
+  y-axis labels renamed,
+  x-axis titles shown only on the bottom row,
+  x axes start at iteration 1,
+  nRMS y-axis starts at 0,
+  `f`, `m2`, and `lambda` use log y-scale,
+  axes are visibly framed,
+  figure width/height controls added,
+  and `показывать только nRMS` added.
+
+Files changed in this checkpoint:
+
+- `docs/ai/ACTIVE_AREA.md`
+- `docs/ai/HANDOFF.md`
+- `mtvis/layout/main_layout.py`
+- `mtvis/callbacks/analysis_callbacks.py`
+- `mtvis/sections_plotting.py`
+- `mtvis/app_runtime.py`
+
+Validation:
+
+- `python -m py_compile mtvis\layout\main_layout.py mtvis\callbacks\analysis_callbacks.py mtvis\sections_plotting.py mtvis\app_runtime.py`
+- `python -m pytest -q tests\test_mt_data_analysis.py tests\test_sections_plotting.py`
+- `python -c "import mtvis.app; print('ok')"`
+- synthetic Plotly smoke test for `create_inversion_rms_plotly` and `create_nlcg_log_figure`
+- `python tools/scan_text_encoding.py --root mtvis`
+
+Notes and remaining checks:
+
+- nRMS calculation formula was not changed. Current code uses the same formula in `sections_plotting.py` and `InversionAnalysis`: `sqrt(|obs-model|^2 / (2 * err^2))`, matching stations by XY and periods by close numeric equality.
+- Parser currently visualizes the final `with:` values after `Completed NLCG iteration`, not the earlier `STARTLS` values. This confirms which `rms` and `alpha` fields are plotted by the current app.
+- Browser/UI verification with real SUNG `obs.dat`, `model.dat`, and `Modular_NLCG.log` is still needed for final legend/layout tuning.
+- Exact parity with local `mtpy` figures still needs side-by-side comparison using the local notebook/environment.
+
+## Checkpoint 2026-06-02 nRMS Plotly State
+
+Implemented:
+
+- Fixed nRMS range/color-scale state drift after changing `nRMS min/max` and then clicking inside the Plotly figure.
+- `create_inversion_rms_plotly` now:
+  - sets map marker color scaling with `cauto=False` plus explicit `cmin/cmax`,
+  - sets nRMS bar-panel y-axes with explicit `range` and `autorange=False`,
+  - sets `layout.uirevision` from `rms_min`, `rms_max`, and color scale so Plotly discards stale client axis/color state when limits change.
+- The nRMS `dcc.Graph` is now a stable layout component:
+  the callback updates only its `figure` and `style`, plus a separate message block.
+  This avoids replacing the whole graph container on every `nRMS min/max` change,
+  which could reset scroll position and leave stale Plotly client state visible.
+- Plotly double-click reset was intentionally left enabled; it is not the failure mode.
+- Added a regression test that verifies changed nRMS limits produce a changed `uirevision`, fixed nRMS y-axis ranges, and non-auto map color scaling.
+
+Files changed in this checkpoint:
+
+- `mtvis/sections_plotting.py`
+- `mtvis/callbacks/analysis_callbacks.py`
+- `mtvis/layout/main_layout.py`
+- `tests/test_sections_plotting.py`
+- `docs/ai/HANDOFF.md`
+
+Validation:
+
+- `python -m py_compile mtvis\layout\main_layout.py mtvis\callbacks\analysis_callbacks.py mtvis\sections_plotting.py`
+- `python -m pytest -q tests\test_sections_plotting.py`
+- `python -c "import mtvis.app; print('ok')"`
+- `python tools/scan_text_encoding.py --root mtvis`
+
+## Checkpoint 2026-06-02 nRMS Period/Station Gap
+
+Implemented:
+
+- Added dynamic vertical spacing for nRMS layouts where `nRMS по периодам` is stacked above `nRMS summary по станциям`.
+- The larger gap applies only in `Каждый период` mode, where long period category labels need extra room.
+- The spacing is based on figure height and keeps a minimum visual gap between the two panels instead of using one fixed normalized value.
+- Added a regression test for the period/station subplot domain gap at small figure height.
+
+Files changed in this checkpoint:
+
+- `mtvis/sections_plotting.py`
+- `tests/test_sections_plotting.py`
+- `docs/ai/HANDOFF.md`
+
+Validation:
+
+- `python -m py_compile mtvis\sections_plotting.py`
+- `python -m pytest -q tests\test_sections_plotting.py`
+- `python -c "import mtvis.app; print('ok')"`
+- `python tools/scan_text_encoding.py --root mtvis`
+
+## Checkpoint 2026-06-03 nRMS Bubble Map Modes
+
+Implemented:
+
+- Kept the existing nRMS map mode with component-offset square markers.
+- Added `Тип карты nRMS` control with three modes:
+  `Компоненты рядом`,
+  `Компонента кругами`,
+  `Карты по компонентам`.
+- Added `Компонента карты` control for the single-component bubble map mode.
+- Added shared bubble controls on the bottom nRMS settings row:
+  `Радиус круга` and `Прозрачность`.
+- `Компонента кругами` draws one selected component as station-centered circles.
+- `Карты по компонентам` draws six small maps (`Zxx`, `Zxy`, `Zyx`, `Zyy`, `Tx`, `Ty`) with the same circle radius/opacity and a shared color scale.
+- In component small-multiple mode, station labels are shown only on the first mini-map to avoid recreating the overlap problem.
+- Bubble maps are discrete station-centered visualizations; no interpolation is introduced.
+
+Files changed in this checkpoint:
+
+- `docs/ai/ACTIVE_AREA.md`
+- `docs/ai/HANDOFF.md`
+- `mtvis/layout/main_layout.py`
+- `mtvis/callbacks/analysis_callbacks.py`
+- `mtvis/sections_plotting.py`
+- `tests/test_sections_plotting.py`
+
+Validation:
+
+- `python -m py_compile mtvis\layout\main_layout.py mtvis\callbacks\analysis_callbacks.py mtvis\sections_plotting.py`
+- `python -m pytest -q tests\test_sections_plotting.py`
+- `python -c "import mtvis.app; print('ok')"`
+- `python tools/scan_text_encoding.py --root mtvis`
+
+## Checkpoint 2026-06-03 nRMS Compact Bubble Mini-Maps
+
+Implemented:
+
+- Tightened `Карты по компонентам` mini-map layout so the six component maps behave like one compact map block.
+- Reduced horizontal spacing between component mini-maps.
+- Reduced vertical spacing between the two mini-map rows to leave mainly room for component titles.
+- In component mini-map mode, x tick labels/titles are shown only on the bottom row and y tick labels/titles only on the left column.
+- Shortened the shared colorbar for compact mini-map mode.
+
+Files changed in this checkpoint:
+
+- `mtvis/sections_plotting.py`
+- `tests/test_sections_plotting.py`
+- `docs/ai/HANDOFF.md`
+
+Validation:
+
+- `python -m py_compile mtvis\sections_plotting.py`
+- `python -m pytest -q tests\test_sections_plotting.py`
+- `python -c "import mtvis.app; print('ok')"`
+- `python tools/scan_text_encoding.py --root mtvis`
+
+Follow-up:
+
+- Component mini-map mode now uses weighted subplot columns when period/station panels are also shown:
+  the three mini-map columns together occupy roughly the same width as the former single map,
+  and the right period/station column keeps roughly the same width as in single-map mode.
+- Mini-map vertical spacing was reduced further so the two component rows sit closer together.
+- Later follow-up changed the app-level rendering for this case:
+  when `Карты по компонентам` and right-side period/station panels are both visible,
+  the callback now renders two independent stable `dcc.Graph` components.
+  The left graph contains only component mini-maps; the right graph contains only period/station panels.
+  This keeps the right-side charts' layout independent from map colorbar, map axes, and mini-map spacing.
+- Split rendering now uses a 60/40 width ratio: component mini-maps on the left, period/station panels on the right.
+- nRMS station labels are now disabled by default.
+- In map one-period mode, the map vertical axis title remains `Latitude`/`Y`; the selected period is no longer appended to the axis title.
+- Bubble map default radius is now 12, and bubble markers have no outer outline.
+
+Additional validation:
+
+- `python -m pytest -q tests\test_sections_plotting.py`
+- `python -m py_compile mtvis\layout\main_layout.py mtvis\callbacks\analysis_callbacks.py`
+- `python -c "import mtvis.app; print('ok')"`
+
+## Stop Checkpoint 2026-06-03 nRMS Map UI
+
+Implemented:
+
+- nRMS map now has three render modes:
+  component-offset symbols,
+  selected-component bubbles,
+  and component bubble mini-maps.
+- Bubble controls are available in the lower nRMS settings row:
+  selected component, circle radius, and opacity.
+- Component mini-maps can render independently from the right-side period/station charts.
+  This keeps the right charts' spacing and labels independent from map axes/colorbar layout.
+- Split mini-map rendering uses a 60/40 width ratio.
+- Station labels are disabled by default.
+- One-period map mode no longer appends the selected period to the vertical map axis title.
+- Bubble default radius is 12 and bubble markers have no outline.
+
+Code files changed in this stage:
+
+- `mtvis/layout/main_layout.py`
+- `mtvis/callbacks/analysis_callbacks.py`
+- `mtvis/sections_plotting.py`
+- `tests/test_sections_plotting.py`
+
+Docs updated:
+
+- `docs/ai/ACTIVE_AREA.md`
+- `docs/ai/HANDOFF.md`
+
+Remaining:
+
+- Browser/UI visual review with real data is still needed for final judgement of the 60/40 split, bubble radius/opacity defaults, and colorbar placement.
+- Exact parity with `mtpy` figures remains a separate comparison task.
+
+Risks:
+
+- Dense station clusters can still overlap in bubble modes if radius is too high; this is now user-controlled.
+- Split rendering means nRMS map and right-side panels are separate Plotly figures in one visual row, so export/screenshot behavior is per-figure rather than one combined image.
+
+Next minimal step:
+
+- Run the nRMS tab with real `obs.dat`/`model.dat`, compare the three map modes at default settings, and tune only radius/opacity/split ratio if visual review shows a clear issue.
+# Handoff 2026-06-12 - Visualization, 2D slices, convergence files
+
+Implemented:
+
+- Visualization tab:
+  - added render-time high-resistivity cell hiding with default threshold
+    `rho >= 300 Ohm*m`;
+  - kept existing top-connected air-cell hiding separate from the new threshold
+    filter;
+  - renamed custom VTK axis labels to `Y, km`, `X, km`, `Z, km`;
+  - moved custom axis edge config to explicit VTK edges
+    `x=back_bottom`, `y=left_bottom`, `z=back_left`;
+  - added manual axis overrides for label size, tick-label size, tick length,
+    label offset, and X/Y/Z tick steps;
+  - changed the resistivity colorbar title to `rho, Ohm*m` using Greek/symbol
+    glyphs in the rendered label.
+- 2D slices:
+  - added max-depth control; blank value uses the same core-depth logic as the
+    visualization core crop;
+  - added enabled-by-default `Hide air cells`, using the Visualization
+    top-connected air mask behavior rather than the `rho >= 300` threshold.
+- RMS/convergence:
+  - added FEMTIC `.cnv` parser for `Iter# Retrial# Alpha Damp Roughness Misfit
+    RMS ObjFunc`;
+  - the `.cnv` parser now maps values by header names, so variants with extra
+    columns such as `Beta`, `Beta1`, `Beta2`, `Distortion`, `Gain`, and
+    `Rotation` import through the same graph path;
+  - made convergence upload accept multiple same-type files (`.log` or `.cnv`);
+  - mixed `.log + .cnv` batches are rejected in the first pass;
+  - multi-file plots use file-based colors and legends;
+  - FEMTIC `.cnv` legend labels can optionally use alpha values.
+
+Changed files:
+
+- `mtvis/app.py`
+- `mtvis/app_runtime.py`
+- `mtvis/mt_data_analysis.py`
+- `mtvis/sections_plotting.py`
+- `mtvis/vtk_render.py`
+- `mtvis/callbacks/analysis_callbacks.py`
+- `mtvis/callbacks/visualization_callbacks.py`
+- `mtvis/layout/main_layout.py`
+- `mtvis/layout/slice_tab_layout.py`
+- `tests/test_mt_data_analysis.py`
+- `tests/test_vtk_render.py`
+- `docs/ai/ACTIVE_AREA.md`
+- `docs/ai/HANDOFF.md`
+
+Validation:
+
+- `python -m py_compile mtvis\mt_data_analysis.py mtvis\sections_plotting.py mtvis\app_runtime.py mtvis\callbacks\analysis_callbacks.py mtvis\callbacks\visualization_callbacks.py mtvis\vtk_render.py mtvis\layout\main_layout.py mtvis\layout\slice_tab_layout.py mtvis\app.py`
+- `python -m pytest -q tests\test_mt_data_analysis.py tests\test_vtk_render.py tests\test_sections_plotting.py`
+- `python -c "import mtvis.app; print('ok')"`
+- `python tools/scan_text_encoding.py --root .`
+
+Remaining checks for the user:
+
+- visual confirmation that the custom 3D axes are on the requested lower
+  south/west faces for the current default camera;
+- visual confirmation that Z-axis tick labels and title face the camera well
+  enough after the `back_left` rotation;
+- decide whether the high-resistivity filter should be enabled by default for
+  all models, because it can hide real resistive structures above 300 Ohm*m;
+- verify 2D slice max-depth auto value against the existing core-crop button on
+  real models;
+- verify FEMTIC `.cnv` alpha legend labels on real multi-alpha result folders.
+
+Follow-up fixes 2026-06-12:
+
+- `rho >= threshold` hiding is unchecked by default.
+- Custom axis controls are now under a closed `Axis settings` details block.
+- Axis controls are populated with the current auto values for the loaded model.
+- Display `X tick step` now maps to the internal northing/Y axis; display
+  `Y tick step` maps to the internal easting/X axis.
+- Fractional tick labels use compact float formatting instead of `int()`, so
+  `0.5` steps no longer collapse to duplicate integer labels.
+- Tick labels are shifted by estimated text width so their centers align better
+  with tick marks.
+- The display Y axis edge moved to the opposite bottom face; Z text orientation
+  was restored.
+- The colorbar title now uses matplotlib mathtext for `rho, Ohm*m` to avoid a
+  missing-glyph square for the multiplication dot.
+- `Axis label offset` now acts as a direct model-coordinate distance rather
+  than being scaled/clamped by the old adaptive helper.
+- Axis control defaults are recomputed from current clipped bounds when clip
+  fields or the core-crop trigger change.
+- Custom axis titles and tick labels are now centered by their generated VTK
+  text bounds against the real target coordinate, not by text-length heuristics.
+
+Follow-up fixes 2026-06-12, heatmap:
+
+- Profile heatmap no longer reserves a fixed 3 km band above the surface; the
+  station marker band is a small depth-relative padding.
+- `find_n_perpendicular_cells()` now returns complete `cell1/cell2` metadata
+  for `single_neighbor` and `single_fallback`; consumers no longer substitute
+  profile-point coordinates.
+- Profile heatmap uses Dash/Plotly responsive sizing: graph height is 70% of
+  the 2D-slice container and the figure layout is autosized.
+- Physical 1:1 X/Y scaling is preserved with `xaxis.scaleanchor = "y"` /
+  `scaleratio = 1`, with X constrained by domain so wide containers should
+  shrink plot domain instead of expanding X data range.
+- Manual profile samples are trimmed around the first/last projected stations
+  in the corridor with half-sample padding; distances are rebased after
+  trimming so the visible section starts from zero.
+- Profile heatmap traces use cell-center coordinates, and X range is derived
+  from Plotly-inferred heatmap boundaries to avoid edge/center mismatch on
+  uneven cell widths.
+- For manual profile heatmaps, final X range is clipped to first/last valid
+  heatmap column centers and intersected with first/last projected station
+  positions to suppress edge-padding tails.
+- Added focused tests for station-span trim and Plotly heatmap boundary math.
+- Validation: `python -m py_compile mtvis\sections_plotting.py tests\test_sections_plotting.py`;
+  `python -m pytest -q tests\test_sections_plotting.py`;
+  `python tools/scan_text_encoding.py --root mtvis`.
+- Remaining user-side check: visually confirm on the real
+  `Modular_NLCG_047.rho/.dat` profile that the right-side blank gap is gone;
+  if Plotly still expands the range, next minimal step is CSS/layout sizing of
+  the graph width from `x_range / y_range`.
+
+## Stop Checkpoint 2026-06-12 - FEMTIC/UI polish and 2D depth axis
+
+Implemented:
+
+- nRMS `Каждый период` now matches FEMTIC observed/result periods with small
+  precision differences by grouping period values with the existing log-space
+  tolerance instead of relying on exact float keys.
+- Added Russian/English label keys and wired them into the Visualization,
+  nRMS, and 2D-slice layout builders for:
+  high-resistivity hiding, axis settings, axis label/tick controls,
+  FEMTIC alpha legend naming, `Max depth`, and `Hide air cells`.
+- Removed the 2D-slice `Max depth` helper text
+  `Empty value uses the core-crop depth`.
+- Rounded the auto-filled 2D-slice `Max depth` value to one decimal place.
+- Fixed FEMTIC 2D profile depth normalization for real `.vtk` grids whose Z
+  edges contain an air/above-surface part before `0`:
+  e.g. `[-114.681, ..., 0.0, ..., 126.625]` now renders as depth
+  `0 .. 126.625 km` and uses only cells below the zero surface for the profile
+  heatmap. This addresses station markers and the top Z axis appearing near
+  `-118 km`.
+
+Code files changed in this stage:
+
+- `mtvis/app.py`
+- `mtvis/layout/main_layout.py`
+- `mtvis/layout/slice_tab_layout.py`
+- `mtvis/callbacks/analysis_callbacks.py`
+- `mtvis/sections_plotting.py`
+- `tests/test_sections_plotting.py`
+
+Validation:
+
+- `python -m py_compile mtvis\sections_plotting.py tests\test_sections_plotting.py`
+- `python -m pytest -q tests\test_sections_plotting.py` (`20 passed`)
+- `python tools/scan_text_encoding.py --root mtvis`
+- Real FEMTIC file spot-check:
+  `B:\Work\GEMRC\Projects\SUNG-AMT-3D-inputs_ver1\FEMTIC\ver1_Z-W_1000Ohmm\res\sung_iter7\result_0_iter7.vtk`
+  has source Z range `-114.681 .. 126.625 km`, nearest surface `0.0`,
+  and the updated helper returns depth `0 .. 126.625 km` with cell indices
+  starting at the zero-surface layer.
+- `python -c "import mtvis.app; print('ok')"`
+
+Remaining:
+
+- User-side app restart is required after code changes; Dash may otherwise keep
+  old callback/layout code.
+- Browser/UI visual confirmation is still needed on the real FEMTIC folder to
+  confirm 2D station markers and the profile top are now at depth `0`.
+- 3D Z-axis title still needs a final decision: the current issue is visual
+  offset of the rotated text bounding box, not only `z_label_offset`.
+
+Risk:
+
+- FEMTIC Z normalization intentionally drops above-surface/air cells for 2D
+  profile heatmaps when the surface node is inside the Z array. This is correct
+  for depth plots, but should be visually checked on any dataset where negative
+  Z values are not air/elevation.
+- Z-axis title offset in 3D should be fixed with bounding-box edge alignment if
+  a precise visual offset is required; manual `label_scale` constants are a
+  brittle tuning path.
+
+Next minimal step:
+
+- Restart the app, load the real `sung_iter7` FEMTIC files, and verify the 2D
+  slice top/station markers. If 3D Z title spacing still matters, implement a
+  small text bounding-box edge alignment helper for the Z title X edge.
+
+## Stop Checkpoint 2026-06-15 - FEMTIC sparse result data and data-only plots
+
+Implemented:
+
+- FEMTIC `observe.dat` station geometry is now preferred for profile station
+  order, 2D profile context, pseudo-sections, and nRMS station matching when
+  calculated FEMTIC result CSV files cover only a subset of stations.
+- nRMS maps no longer draw gray placeholder stations when a station has no
+  finite nRMS for the selected map mode/period/component.
+- nRMS bubble maps have black circle outlines again, with a new `Контур`
+  control next to opacity for outline width.
+- FEMTIC result CSV upload now separates real result CSV files from service
+  files in the same upload batch. Files such as `control.dat` are skipped or
+  reported as non-fatal warnings instead of raising a load exception and
+  breaking the existing runtime state.
+- Pseudo-sections no longer require a loaded VTK/grid model. They require only
+  observed and calculated response data (`obs_data` and `model_data`), so they
+  can be viewed in data-only workflows.
+
+Code files changed in this stage:
+
+- `mtvis/app_runtime.py`
+- `mtvis/callbacks/analysis_callbacks.py`
+- `mtvis/callbacks/visualization_callbacks.py`
+- `mtvis/layout/main_layout.py`
+- `mtvis/sections_plotting.py`
+- `tests/test_app_runtime.py`
+- `tests/test_sections_plotting.py`
+- `tests/test_visualization_callbacks.py`
+
+Validation:
+
+- `python -m pytest -q tests\test_sections_plotting.py` (`24 passed`)
+- `python -m py_compile mtvis\sections_plotting.py mtvis\layout\main_layout.py mtvis\callbacks\analysis_callbacks.py tests\test_sections_plotting.py`
+- `python -m pytest -q tests\test_app_runtime.py tests\test_visualization_callbacks.py` (`5 passed`)
+- `python -m py_compile mtvis\callbacks\visualization_callbacks.py mtvis\callbacks\analysis_callbacks.py`
+- `python -m pytest -q tests\test_visualization_callbacks.py tests\test_sections_plotting.py tests\test_app_runtime.py` (`29 passed`)
+- `python tools/scan_text_encoding.py --root mtvis`
+- `python -c "import mtvis.app; print('ok')"`
+- Real FEMTIC smoke checks:
+  `ver1_Z-W_1000Ohmm/new_test` with `observe.dat` and all
+  `result_0..25_iter7.csv` loads 18 observed/model stations for nRMS and builds
+  pseudo-sections with `cache_dataset=None`;
+  sparse single-file CSV mode shows only stations with finite calculated data
+  and no gray placeholders.
+- Reference FEMTIC smoke check:
+  `ver5_alpha10_dist2` with `observe.dat` and `result_0..20_iter12.csv` keeps
+  18 station nRMS coverage.
+
+Remaining:
+
+- Browser/UI visual confirmation is still needed after app restart for:
+  nRMS map modes, bubble outline width control, no-gray-station behavior, and
+  pseudo-sections without VTK loaded.
+- 2D model slices still correctly require a loaded grid/model; only data-derived
+  plots were made independent of VTK.
+
+Risks:
+
+- Split FEMTIC CSV batches may include unrelated files. Current behavior is
+  intentionally tolerant and non-fatal, but the UI status only lists the first
+  few skipped names.
+- Sparse calculated responses produce station-summary bars with missing values
+  where no model data exists; maps hide those points instead of drawing
+  placeholders.
+- Data-only pseudo-sections depend on both observed and calculated response
+  datasets being loaded and station-matched; observed-only pseudo-section
+  rendering was not added.
+
+Next minimal step:
+
+- Restart the Dash app and load the reported FEMTIC `new_test` folder using
+  `observe.dat` plus all result CSV files but no VTK. Verify nRMS and
+  pseudo-sections in the browser, then repeat with the VTK grid added to confirm
+  the data-only path and full-model path behave the same for response plots.
+
+## Stop Checkpoint 2026-08-05 - Explicit visualization dataset reset
+
+Implemented:
+
+- Added a `Новый набор / очистить всё` button to the Visualization import panel.
+- The reset clears the loaded grid, observed/calculated datasets,
+  `inversion_proc`, loaded file names, derived visualization metadata, active
+  profile, and clip-to-core state.
+- `AppRuntime.clear_loaded_state()` also clears the synchronized references in
+  `vtk_render` and `sections_plotting`, so old heavy datasets are no longer kept
+  alive by those module-level runtime bindings.
+- Normal uploads still replace only the selected input. Automatic clearing on
+  every upload was intentionally not added because it would break sequential
+  loading of a grid, observed data, and calculated responses.
+
+Code files changed in this stage:
+
+- `mtvis/app.py`
+- `mtvis/app_runtime.py`
+- `mtvis/callbacks/visualization_callbacks.py`
+- `mtvis/layout/main_layout.py`
+- `tests/test_app_runtime_clear.py`
+
+Validation:
+
+- `python -m py_compile mtvis\app_runtime.py mtvis\app.py mtvis\layout\main_layout.py mtvis\callbacks\visualization_callbacks.py tests\test_app_runtime_clear.py`
+- `python -m pytest -q tests\test_app_runtime_clear.py tests\test_app_runtime.py tests\test_visualization_callbacks.py tests\test_main_layout.py` (`19 passed`)
+- `python tools/scan_text_encoding.py --root mtvis` (`No encoding issues found`, 27 files)
+
+Remaining:
+
+- Restart the Dash app and verify the reset button in the browser with a real
+  loaded model/observed/calculated dataset set.
+
+Risks:
+
+- Reset is explicit. Replacing one input without first starting a new set still
+  intentionally preserves the other loaded inputs.
+- Runtime state remains process-global and is suitable for the current local
+  single-user application, not a multi-user hosted deployment.
+
+Next minimal step:
+
+- Load a complete real dataset, click `Новый набор / очистить всё`, confirm that
+  model/data/profile/clip information is cleared, then load only one input and
+  confirm no data from the previous set appears.
+
+## Stop Checkpoint 2026-08-05 - Full VTK context reset
+
+Implemented:
+
+- Kept the existing runtime reset, browser-field clearing, parser dimension
+  guard, and upload filename/content signature guard; they cover separate
+  failure layers and remain required.
+- Confirmed in the installed dash_vtk 0.0.9 bundle that geometry
+  representations own `vtkCubeAxesActor` instances whose deleted state can
+  remain subscribed to the camera and later fail in `getViewMatrix`.
+- Both attempted in-page workarounds were removed: deferred camera updates and
+  preserving a hidden VTK tree did not eliminate the library lifecycle error.
+- Reset is now atomic from the UI perspective: one server callback clears all
+  Python runtime state and then changes a `dcc.Location` query token with
+  `refresh=True`, forcing the browser to destroy the entire old VTK context.
+- Upload/path/profile/clip reset callbacks are no longer needed because the
+  refreshed page recreates all controls from their initial layout state.
+- Camera outputs were restored to the original render callback after both the
+  server-side store chain and clientside Promise experiments failed browser
+  acceptance. `cameraPosition` and `cameraViewUp` again follow the previously
+  working direct model-load path; reset tokens remain clip-to-core only.
+
+Code files changed in this stage:
+
+- `mtvis/callbacks/visualization_callbacks.py`
+- `mtvis/layout/main_layout.py`
+- `tests/test_visualization_callbacks.py`
+
+Validation:
+
+- `python -c "import mtvis.app; print('ok')"` (`ok`)
+- Focused runtime reset and upload signature tests (`2 passed`)
+- `python tools/scan_text_encoding.py --root mtvis`
+  (`No encoding issues found`, 27 files)
+- User browser acceptance confirmed that reset no longer produces the
+  dash_vtk `getViewMatrix` error and a new model loads successfully afterward.
+- Same-grid `.rho` replacement preserves the current camera, while a different
+  grid or `.rho`/`.vtk` transition applies the configured start view correctly.
+
+Remaining:
+
+- No required work remains for the reset failure.
+- Accepted limitation: the first `.rho` loaded after the full reset reload uses
+  the dash_vtk default camera rather than the configured start view.
+
+Risks:
+
+- Reset intentionally reloads the whole page, so other unsaved UI control state
+  is also returned to layout defaults.
+- dash_vtk 0.0.9 exposes no scene-ready event, so automatically reapplying the
+  custom camera after a full reload would require another timing workaround or
+  a maintained frontend patch.
+
+Next minimal step:
+
+- Stop here. Revisit only if the accepted post-reset camera limitation becomes
+  important enough to justify a dedicated frontend solution.
+
+## Stop Checkpoint 2026-08-29 - Canonical 2D profile slicing
+
+Production architecture:
+
+- `mesh -> canonical cell-driven geometry -> cached display raster -> Plotly`.
+- Tetra profiles use direct exact cell/plane intersection.
+- DHEXA profiles use VTK cutter-based canonical geometry with shared ownership.
+- Canonical geometry is independent of raster budget and sample distance; the
+  raster is only a rendering layer.
+- Zoom, depth, air visibility, style, and equal-axis changes reuse cached
+  canonical geometry without another mesh traversal.
+- The legacy point/ray sampler remains as an explicit fallback/reference;
+  normal tetra and DHEXA paths do not call it.
+- Viewport data is forwarded through the analysis callback, `AppRuntime`, and
+  sections plotting.
+
+Validation:
+
+- Focused fallback/cache/viewport invariants: `7 passed`.
+- Closing profile geometry, rasterizer, sections, runtime, callback, and layout
+  suite: `114 passed`.
+- Python compile, fresh `import mtvis.app`, encoding scan, and diff checks pass.
+
+Remaining:
+
+- The main performance cost is the cold canonical build for a new profile,
+  especially on tetra meshes above one million cells. Further optimization or
+  parallelization is not required without a separate task.
+- Prototype and benchmark artifacts under `tmp/diagnostics` are not production
+  files and must not be included in the production commit.
+
+Next minimal step:
+
+- Begin new functionality rather than continuing the 2D sampling redesign.

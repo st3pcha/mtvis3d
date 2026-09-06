@@ -1,0 +1,1856 @@
+from pathlib import Path
+import base64
+import re
+import time
+from typing import List
+
+import dash
+import numpy as np
+import plotly.graph_objects as go
+from dash import Input, Output, State, ctx, html, no_update
+
+from mtvis import callbacks_utils
+from mtvis.vtk_render import (
+    AIR_RESISTIVITY_MIN,
+    _axis_extent,
+    compute_auto_axes_style,
+    get_unstructured_air_visible_z_bounds,
+    get_unstructured_horizontal_clip_bounds,
+    get_unstructured_horizontal_edges,
+    get_unstructured_vertical_edges,
+)
+
+
+DEFAULT_PROFILE_CORRIDOR_KM = 5.0
+DEFAULT_RESISTIVITY_COLOR_RANGE = (1.0, 10000.0)
+
+
+def _default_active_profile(corridor_width_km: float | None = None) -> dict:
+    width_value = (
+        float(corridor_width_km)
+        if corridor_width_km is not None and np.isfinite(float(corridor_width_km))
+        else DEFAULT_PROFILE_CORRIDOR_KM
+    )
+    return {"points": [], "corridor_width_km": width_value}
+
+
+def _coerce_active_profile(active_profile: dict | None) -> dict:
+    if not isinstance(active_profile, dict):
+        return _default_active_profile()
+
+    normalized_points: list[dict] = []
+    for raw_point in active_profile.get("points") or []:
+        if isinstance(raw_point, dict):
+            raw_x = raw_point.get("x")
+            raw_y = raw_point.get("y")
+            raw_name = raw_point.get("name")
+        elif isinstance(raw_point, (list, tuple)) and len(raw_point) >= 2:
+            raw_x, raw_y = raw_point[0], raw_point[1]
+            raw_name = None
+        else:
+            continue
+
+        try:
+            x_value = float(raw_x)
+            y_value = float(raw_y)
+        except (TypeError, ValueError):
+            continue
+        if not (np.isfinite(x_value) and np.isfinite(y_value)):
+            continue
+        point_payload = {
+            "x": x_value,
+            "y": y_value,
+            "name": str(raw_name) if raw_name else "",
+        }
+        if normalized_points:
+            prev_point = normalized_points[-1]
+            if np.isclose(point_payload["x"], prev_point["x"], rtol=0.0, atol=1e-9) and np.isclose(
+                point_payload["y"],
+                prev_point["y"],
+                rtol=0.0,
+                atol=1e-9,
+            ):
+                continue
+        normalized_points.append(point_payload)
+
+    try:
+        corridor_width_km = float(active_profile.get("corridor_width_km"))
+    except (TypeError, ValueError):
+        corridor_width_km = DEFAULT_PROFILE_CORRIDOR_KM
+    if not np.isfinite(corridor_width_km) or corridor_width_km < 0.0:
+        corridor_width_km = DEFAULT_PROFILE_CORRIDOR_KM
+
+    return {"points": normalized_points, "corridor_width_km": corridor_width_km}
+
+
+def _pick_profile_dataset(model_data, obs_data):
+    if obs_data is not None and getattr(obs_data, "stations", None):
+        return obs_data
+    if (
+        model_data is not None
+        and getattr(model_data, "stations", None)
+        and model_data.metadata.get("source_format") != "FEMTIC_result_csv"
+    ):
+        return model_data
+    return None
+
+
+def _format_model_dims_info(cache_dataset, max_x, max_y, max_z):
+    if cache_dataset is None:
+        return "Размеры модели: не загружены"
+    if cache_dataset.IsA("vtkRectilinearGrid"):
+        return f"Размеры модели: {max_x+1}×{max_y+1}×{max_z+1}"
+    if max_x > 0 and max_y > 0:
+        return f"Логическая DHexa-сетка: {max_x}×{max_y}×{max_z} ячеек"
+    return f"Неструктурированная сетка: {cache_dataset.GetNumberOfPoints()} узлов"
+
+
+def _grid_upload_matches_filename(content: str, filename: str) -> bool:
+    extension = Path(filename or "").suffix.lower()
+    is_legacy_vtk = content.lstrip("\ufeff \t\r\n").lower().startswith("# vtk datafile")
+    if extension == ".vtk":
+        return is_legacy_vtk
+    if extension in {".rho", ".ws"}:
+        return not is_legacy_vtk
+    return True
+
+
+_VTK_STYLE_ONLY_TRIGGER_PROPS = {
+    "edges-checkbox.value",
+    "edge-color.value",
+    "lighting-enabled-checkbox.value",
+    "lighting-ambient.value",
+    "lighting-diffuse.value",
+}
+
+_VTK_CAMERA_REFIT_TRIGGER_PROPS = {
+    "model-file-info.children",
+    "clip-x-start.value",
+    "clip-x-end.value",
+    "clip-y-start.value",
+    "clip-y-end.value",
+    "clip-z-start.value",
+    "clip-z-end.value",
+    "clip-to-core-trigger.data",
+    "hide-air-cells-checkbox.value",
+    "hide-high-resistivity-cells-checkbox.value",
+    "high-resistivity-threshold.value",
+    "use-profile-cut.value",
+    "profile-direction.value",
+    "invert-profile-cut.value",
+    "active-profile-store.data",
+}
+
+
+def _should_suppress_vtk_trigger_render(triggered_prop_ids) -> bool:
+    triggered = set(triggered_prop_ids or [])
+    return bool(triggered) and triggered.issubset(_VTK_STYLE_ONLY_TRIGGER_PROPS)
+
+
+def _should_refit_vtk_camera(triggered_prop_ids) -> bool:
+    return bool(set(triggered_prop_ids or []) & _VTK_CAMERA_REFIT_TRIGGER_PROPS)
+
+
+def _build_empty_profile_selection_figure(message: str) -> go.Figure:
+    fig = go.Figure()
+    fig.add_annotation(
+        text=message,
+        x=0.5,
+        y=0.5,
+        xref="paper",
+        yref="paper",
+        showarrow=False,
+        font={"size": 14, "color": "#6b7280"},
+    )
+    fig.update_layout(
+        height=420,
+        margin=dict(l=40, r=20, t=20, b=40),
+        plot_bgcolor="white",
+        paper_bgcolor="white",
+    )
+    fig.update_xaxes(visible=False)
+    fig.update_yaxes(visible=False)
+    return fig
+
+
+def _active_profile_length_km(points: list[dict]) -> float:
+    if len(points) < 2:
+        return 0.0
+    total = 0.0
+    for start_point, end_point in zip(points[:-1], points[1:]):
+        total += float(
+            np.hypot(
+                float(end_point["x"]) - float(start_point["x"]),
+                float(end_point["y"]) - float(start_point["y"]),
+            )
+        )
+    return total
+
+
+def _polyline_vertex_normals(points_array: np.ndarray) -> np.ndarray:
+    points = np.asarray(points_array, dtype=float)
+    if points.ndim != 2 or points.shape[0] == 0:
+        return np.empty((0, 2), dtype=float)
+
+    normals = np.empty((points.shape[0], 2), dtype=float)
+    for index in range(points.shape[0]):
+        if points.shape[0] == 1:
+            tangent = np.array([1.0, 0.0], dtype=float)
+        elif index == 0:
+            tangent = points[1] - points[0]
+        elif index == points.shape[0] - 1:
+            tangent = points[-1] - points[-2]
+        else:
+            tangent = points[index + 1] - points[index - 1]
+
+        if not np.all(np.isfinite(tangent)) or np.linalg.norm(tangent) == 0.0:
+            tangent = np.array([1.0, 0.0], dtype=float)
+        else:
+            tangent = tangent / np.linalg.norm(tangent)
+
+        normals[index] = np.array([-tangent[1], tangent[0]], dtype=float)
+
+    return normals
+
+
+def _build_corridor_polygon_xy(points_array: np.ndarray, corridor_width_km: float) -> tuple[np.ndarray, np.ndarray]:
+    points = np.asarray(points_array, dtype=float)
+    if points.ndim != 2 or points.shape[0] < 2:
+        return np.array([], dtype=float), np.array([], dtype=float)
+
+    half_width = 0.5 * float(corridor_width_km)
+    if not np.isfinite(half_width) or half_width <= 0.0:
+        return np.array([], dtype=float), np.array([], dtype=float)
+
+    normals = _polyline_vertex_normals(points)
+    left_side = points + normals * half_width
+    right_side = points - normals * half_width
+    polygon = np.vstack([left_side, right_side[::-1], left_side[:1]])
+    return polygon[:, 0], polygon[:, 1]
+
+
+def _extract_shape_points(shape_payload: dict) -> list[dict]:
+    if not isinstance(shape_payload, dict):
+        return []
+
+    if "path" in shape_payload and shape_payload["path"]:
+        path_text = str(shape_payload["path"])
+        raw_numbers = re.findall(r"[-+]?(?:\d*\.\d+|\d+)(?:[eE][-+]?\d+)?", path_text)
+        if len(raw_numbers) < 4:
+            return []
+        values = [float(item) for item in raw_numbers]
+        points: list[dict] = []
+        for x_value, y_value in zip(values[0::2], values[1::2]):
+            points.append({"x": float(x_value), "y": float(y_value), "name": ""})
+        return points
+
+    if all(key in shape_payload for key in ("x0", "y0", "x1", "y1")):
+        try:
+            return [
+                {"x": float(shape_payload["x0"]), "y": float(shape_payload["y0"]), "name": ""},
+                {"x": float(shape_payload["x1"]), "y": float(shape_payload["y1"]), "name": ""},
+            ]
+        except (TypeError, ValueError):
+            return []
+
+    return []
+
+
+def _extract_profile_points_from_relayout(relayout_data: dict | None) -> list[dict] | None:
+    if not isinstance(relayout_data, dict) or not relayout_data:
+        return None
+
+    if "shapes" in relayout_data:
+        shapes = relayout_data.get("shapes") or []
+        if not shapes:
+            return []
+        return _extract_shape_points(shapes[-1])
+
+    indexed_shapes: dict[int, dict] = {}
+    for key, value in relayout_data.items():
+        match = re.match(r"shapes\[(\d+)\]\.(.+)", str(key))
+        if not match:
+            continue
+        shape_index = int(match.group(1))
+        shape_key = match.group(2)
+        indexed_shapes.setdefault(shape_index, {})[shape_key] = value
+
+    if not indexed_shapes:
+        return None
+
+    last_index = max(indexed_shapes)
+    return _extract_shape_points(indexed_shapes[last_index])
+
+
+def _build_profile_selection_figure(model_data, obs_data, active_profile: dict | None) -> go.Figure:
+    dataset = _pick_profile_dataset(model_data, obs_data)
+    if dataset is None or not getattr(dataset, "stations", None):
+        return _build_empty_profile_selection_figure("Загрузите model.dat или obs.dat")
+
+    coords = []
+    names = []
+    for station in dataset.stations:
+        try:
+            east_value = float(station.x)
+            north_value = float(station.y)
+        except (TypeError, ValueError):
+            continue
+        if not (np.isfinite(east_value) and np.isfinite(north_value)):
+            continue
+        coords.append((east_value, north_value))
+        names.append(str(station.name))
+
+    if not coords:
+        return _build_empty_profile_selection_figure("Нет валидных координат станций")
+
+    coords_array = np.asarray(coords, dtype=float)
+    coerced_profile = _coerce_active_profile(active_profile)
+    profile_points = coerced_profile["points"]
+
+    fig = go.Figure()
+    fig.add_trace(
+        go.Scatter(
+            x=coords_array[:, 0],
+            y=coords_array[:, 1],
+            customdata=[
+                [name, float(coord[0]), float(coord[1])]
+                for name, coord in zip(names, coords_array)
+            ],
+            mode="markers",
+            marker=dict(size=9, color="#1f2937", line=dict(width=1, color="white")),
+            name="Пикеты",
+            hovertemplate="<b>%{customdata[0]}</b><br>"
+            + "<b>Восток:</b> %{x:.2f} км<br>"
+            + "<b>Север:</b> %{y:.2f} км<extra></extra>",
+        )
+    )
+
+    if len(profile_points) >= 1:
+        profile_points_array = np.asarray(
+            [[float(point["x"]), float(point["y"])] for point in profile_points],
+            dtype=float,
+        )
+        corridor_x, corridor_y = _build_corridor_polygon_xy(
+            profile_points_array,
+            float(coerced_profile["corridor_width_km"]),
+        )
+        if corridor_x.size and corridor_y.size:
+            fig.add_trace(
+                go.Scatter(
+                    x=corridor_x,
+                    y=corridor_y,
+                    mode="lines",
+                    line=dict(color="rgba(234,88,12,0.45)", width=1, dash="dot"),
+                    fill="toself",
+                    fillcolor="rgba(234,88,12,0.10)",
+                    name="Коридор",
+                    hoverinfo="skip",
+                )
+            )
+
+        profile_x = [float(point["x"]) for point in profile_points]
+        profile_y = [float(point["y"]) for point in profile_points]
+        profile_text = [
+            str(index + 1)
+            if not point.get("name")
+            else f"{index + 1}: {point['name']}"
+            for index, point in enumerate(profile_points)
+        ]
+        fig.add_trace(
+            go.Scatter(
+                x=profile_x,
+                y=profile_y,
+                mode="lines+markers",
+                marker=dict(size=11, color="#ea580c", line=dict(width=1, color="white")),
+                line=dict(color="#ea580c", width=3),
+                text=profile_text,
+                textposition="top center",
+                name="Активный профиль",
+                hovertemplate="<b>%{text}</b><br>"
+                + "<b>Восток:</b> %{x:.2f} км<br>"
+                + "<b>Север:</b> %{y:.2f} км<extra></extra>",
+            )
+        )
+
+    fig.update_layout(
+        height=420,
+        margin=dict(l=40, r=20, t=20, b=40),
+        plot_bgcolor="white",
+        paper_bgcolor="white",
+        clickmode="event",
+        dragmode="pan",
+        newshape=dict(line=dict(color="#ea580c", width=3)),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0.0),
+    )
+    fig.update_xaxes(title="Восток, км", showgrid=True, gridcolor="rgba(229,231,235,1)")
+    fig.update_yaxes(
+        title="Север, км",
+        showgrid=True,
+        gridcolor="rgba(229,231,235,1)",
+        scaleanchor="x",
+        scaleratio=1,
+    )
+    return fig
+
+
+def _vtk_array_to_numpy(vtk_array) -> np.ndarray:
+    if vtk_array is None:
+        return np.array([], dtype=float)
+    return np.asarray(
+        [vtk_array.GetValue(index) for index in range(vtk_array.GetNumberOfTuples())],
+        dtype=float,
+    )
+
+
+def _detect_core_run_from_widths(widths: np.ndarray, rtol: float = 0.02) -> tuple[int, int] | None:
+    cell_widths = np.asarray(widths, dtype=float)
+    if cell_widths.ndim != 1 or cell_widths.size == 0:
+        return None
+
+    positive_widths = cell_widths[np.isfinite(cell_widths) & (cell_widths > 0.0)]
+    if positive_widths.size == 0:
+        return None
+
+    center = 0.5 * (cell_widths.size - 1)
+    center_index = int(round(center))
+    window_half_width = 1
+    ref_start = max(center_index - window_half_width, 0)
+    ref_end = min(center_index + window_half_width + 1, cell_widths.size)
+    center_window = cell_widths[ref_start:ref_end]
+    center_positive_widths = center_window[np.isfinite(center_window) & (center_window > 0.0)]
+    reference_width = (
+        float(np.median(center_positive_widths))
+        if center_positive_widths.size > 0
+        else float(np.median(positive_widths))
+    )
+    atol = max(reference_width * rtol, 1e-9)
+    core_threshold = reference_width * 1.35
+    core_mask = (
+        np.isfinite(cell_widths)
+        & (cell_widths > 0.0)
+        & (cell_widths <= (core_threshold + atol))
+    )
+    if not np.any(core_mask):
+        return None
+
+    runs: list[tuple[float, int, int]] = []
+    start = None
+    for index, is_core in enumerate(core_mask):
+        if is_core and start is None:
+            start = index
+        elif not is_core and start is not None:
+            end = index
+            midpoint = 0.5 * (start + end - 1)
+            score = abs(midpoint - center)
+            runs.append((score, start, end))
+            start = None
+    if start is not None:
+        end = cell_widths.size
+        midpoint = 0.5 * (start + end - 1)
+        score = abs(midpoint - center)
+        runs.append((score, start, end))
+
+    if not runs:
+        return None
+
+    runs.sort(key=lambda item: (item[0], -(item[2] - item[1])))
+    _, core_start, core_end = runs[0]
+    return int(core_start), int(core_end)
+
+
+def _suggest_bottom_clip_for_target_depth(z_coords: np.ndarray, target_depth: float) -> int:
+    coords = np.asarray(z_coords, dtype=float)
+    if coords.ndim != 1 or coords.size < 2 or not np.isfinite(target_depth) or target_depth <= 0.0:
+        return 0
+
+    z_widths = np.abs(np.diff(coords))
+    positive_widths = z_widths[np.isfinite(z_widths) & (z_widths > 0.0)]
+    if positive_widths.size == 0:
+        return 0
+
+    cumulative_depths = np.cumsum(z_widths)
+    total_depth = float(cumulative_depths[-1])
+    if target_depth >= total_depth:
+        return 0
+
+    keep_cells = int(np.argmin(np.abs(cumulative_depths - target_depth))) + 1
+    return max(int(z_widths.size - keep_cells), 0)
+
+
+def _compute_start_camera_from_bounds(
+    bounds: tuple[float, float, float, float, float, float]
+) -> tuple[list[float], list[float]]:
+    xmin, xmax, ymin, ymax, zmin, zmax = [float(value) for value in bounds]
+    x_span = max(xmax - xmin, 1.0)
+    y_span = max(ymax - ymin, 1.0)
+    z_span = max(zmax - zmin, 1.0)
+    horizontal_span = max(x_span, y_span)
+    center_x = 0.5 * (xmin + xmax)
+    center_y = 0.5 * (ymin + ymax)
+
+    camera_position = [
+        center_x + 0.4 * x_span,
+        center_y - 1.1 * y_span,
+        zmin - 0.35 * max(horizontal_span, z_span),
+    ]
+    return camera_position, [0.0, 0.0, -1.0]
+
+
+def _unstructured_vertical_clip_counts(
+    vertical_edges: np.ndarray,
+    z_min: float,
+    z_max: float,
+) -> tuple[int, int, float, float] | None:
+    edges = np.asarray(vertical_edges, dtype=float)
+    if edges.ndim != 1 or edges.size < 2 or not np.all(np.diff(edges) > 0.0):
+        return None
+
+    max_point = edges.size - 1
+    low = int(np.searchsorted(edges, float(z_min), side="right") - 1)
+    high = int(np.searchsorted(edges, float(z_max), side="left"))
+    low = max(0, min(low, max_point - 1))
+    high = max(low + 1, min(high, max_point))
+    return low, max_point - high, float(edges[low]), float(edges[high])
+
+
+def _detect_unstructured_core_bounds(dataset) -> tuple[float, ...] | None:
+    level_array = dataset.GetCellData().GetArray("Level")
+    from vtk.util.numpy_support import vtk_to_numpy
+
+    cell_count = int(dataset.GetNumberOfCells())
+    cells = vtk_to_numpy(dataset.GetCells().GetData())
+    if cells.size != cell_count * 9:
+        return None
+    cells = cells.reshape((cell_count, 9))
+    if not np.all(cells[:, 0] == 8):
+        return None
+
+    points = vtk_to_numpy(dataset.GetPoints().GetData())
+    cell_points = points[cells[:, 1:]]
+    full_bounds = dataset.GetBounds()
+
+    if level_array is not None:
+        levels = vtk_to_numpy(level_array)
+        base_level = np.nanmin(levels)
+        base_mask = levels == base_level
+        refined_mask = levels > base_level
+        if not np.any(base_mask) or not np.any(refined_mask):
+            return None
+        base_widths = np.ptp(cell_points[base_mask], axis=1)
+        margins = []
+        for axis in (0, 1):
+            positive = base_widths[:, axis][base_widths[:, axis] > 0.0]
+            if positive.size == 0:
+                return None
+            margins.append(float(np.min(positive)))
+    else:
+        cell_mins = cell_points.min(axis=1)
+        cell_maxs = cell_points.max(axis=1)
+        cell_widths = cell_maxs - cell_mins
+        xy_span = max(
+            float(full_bounds[1] - full_bounds[0]),
+            float(full_bounds[3] - full_bounds[2]),
+            1.0,
+        )
+        tolerance = xy_span * 1e-9
+        outer_y = np.isclose(cell_mins[:, 1], full_bounds[2], rtol=0.0, atol=tolerance)
+        outer_y |= np.isclose(cell_maxs[:, 1], full_bounds[3], rtol=0.0, atol=tolerance)
+        outer_x = np.isclose(cell_mins[:, 0], full_bounds[0], rtol=0.0, atol=tolerance)
+        outer_x |= np.isclose(cell_maxs[:, 0], full_bounds[1], rtol=0.0, atol=tolerance)
+        boundary_x_widths = cell_widths[outer_y & (cell_widths[:, 0] > 0.0), 0]
+        boundary_y_widths = cell_widths[outer_x & (cell_widths[:, 1] > 0.0), 1]
+        if boundary_x_widths.size == 0 or boundary_y_widths.size == 0:
+            return None
+        margins = [
+            float(np.min(boundary_x_widths)),
+            float(np.min(boundary_y_widths)),
+        ]
+        refined_mask = (cell_widths[:, 0] < margins[0] - tolerance) | (
+            cell_widths[:, 1] < margins[1] - tolerance
+        )
+        if not np.any(refined_mask) or np.any(refined_mask & (outer_x | outer_y)):
+            return None
+
+    refined_points = cell_points[refined_mask]
+    x_min = max(float(refined_points[:, :, 0].min()) - margins[0], full_bounds[0])
+    x_max = min(float(refined_points[:, :, 0].max()) + margins[0], full_bounds[1])
+    y_min = max(float(refined_points[:, :, 1].min()) - margins[1], full_bounds[2])
+    y_max = min(float(refined_points[:, :, 1].max()) + margins[1], full_bounds[3])
+    if (
+        x_min <= full_bounds[0]
+        or x_max >= full_bounds[1]
+        or y_min <= full_bounds[2]
+        or y_max >= full_bounds[3]
+    ):
+        return None
+
+    centers = cell_points.mean(axis=1)
+    core_cells = (
+        (centers[:, 0] >= x_min)
+        & (centers[:, 0] <= x_max)
+        & (centers[:, 1] >= y_min)
+        & (centers[:, 1] <= y_max)
+    )
+    resistivity = dataset.GetCellData().GetArray("resistivity")
+    if resistivity is not None and resistivity.GetNumberOfTuples() == cell_count:
+        values = vtk_to_numpy(resistivity)
+        core_cells &= (
+            np.isfinite(values)
+            & (values > 0.0)
+            & (values < AIR_RESISTIVITY_MIN)
+        )
+    if not np.any(core_cells):
+        return None
+
+    z_min = float(cell_points[core_cells, :, 2].min())
+    target_depth = 0.5 * ((x_max - x_min) + (y_max - y_min))
+    z_max = min(z_min + target_depth, float(full_bounds[5]))
+    if z_max <= z_min:
+        return None
+    return x_min, x_max, y_min, y_max, z_min, z_max
+
+
+def _detect_visualization_core_clip(dataset) -> dict[str, object] | None:
+    if dataset is None:
+        return None
+    if dataset.IsA("vtkUnstructuredGrid"):
+        x_coords, y_coords = get_unstructured_horizontal_edges(dataset)
+        logical_clip = _detect_logical_core_clip(
+            x_coords,
+            y_coords,
+            get_unstructured_vertical_edges(dataset),
+            preserve_top=True,
+        )
+        if logical_clip is not None:
+            return logical_clip
+        bounds = _detect_unstructured_core_bounds(dataset)
+        return {"clip_bounds": bounds} if bounds is not None else None
+    if not dataset.IsA("vtkRectilinearGrid"):
+        return None
+
+    x_coords = _vtk_array_to_numpy(dataset.GetXCoordinates())
+    y_coords = _vtk_array_to_numpy(dataset.GetYCoordinates())
+    z_coords = _vtk_array_to_numpy(dataset.GetZCoordinates())
+    return _detect_logical_core_clip(x_coords, y_coords, z_coords)
+
+
+def _detect_logical_core_clip(
+    x_coords: np.ndarray,
+    y_coords: np.ndarray,
+    z_coords: np.ndarray,
+    *,
+    preserve_top: bool = False,
+) -> dict[str, int] | None:
+    x_coords = np.asarray(x_coords, dtype=float)
+    y_coords = np.asarray(y_coords, dtype=float)
+    z_coords = np.asarray(z_coords, dtype=float)
+    if x_coords.size < 2 or y_coords.size < 2:
+        return None
+
+    x_widths = np.diff(x_coords)
+    y_widths = np.diff(y_coords)
+    x_core = _detect_core_run_from_widths(x_widths)
+    y_core = _detect_core_run_from_widths(y_widths)
+    if x_core is None or y_core is None:
+        return None
+
+    x_start, x_end = x_core
+    y_start, y_end = y_core
+    x_left_padding = int(x_start)
+    x_right_padding = int(x_widths.size - x_end)
+    y_left_padding = int(y_start)
+    y_right_padding = int(y_widths.size - y_end)
+    clip_x_start = max(x_left_padding - 1, 0)
+    clip_x_end = max(x_right_padding - 1, 0)
+    clip_y_start = max(y_left_padding - 1, 0)
+    clip_y_end = max(y_right_padding - 1, 0)
+    kept_x_span = abs(
+        float(x_coords[x_coords.size - 1 - clip_x_end] - x_coords[clip_x_start])
+    )
+    kept_y_span = abs(
+        float(y_coords[y_coords.size - 1 - clip_y_end] - y_coords[clip_y_start])
+    )
+    target_depth = 0.5 * (kept_x_span + kept_y_span)
+    surface_index = 0
+    if np.any(z_coords >= -1e-6):
+        surface_index = int(np.argmax(z_coords >= -1e-6))
+    clip_z_end = _suggest_bottom_clip_for_target_depth(
+        z_coords[surface_index:],
+        target_depth,
+    )
+    return {
+        "clip_x_start": clip_x_start,
+        "clip_x_end": clip_x_end,
+        "clip_y_start": clip_y_start,
+        "clip_y_end": clip_y_end,
+        "clip_z_start": 0 if preserve_top else surface_index,
+        "clip_z_end": clip_z_end,
+        "core_nx": int(x_end - x_start),
+        "core_ny": int(y_end - y_start),
+    }
+
+
+def _bounds_for_cell_clip(
+    dataset,
+    clip_x_start=0,
+    clip_x_end=0,
+    clip_y_start=0,
+    clip_y_end=0,
+    clip_z_start=0,
+    clip_z_end=0,
+):
+    if dataset is None:
+        return None
+    try:
+        if dataset.IsA("vtkUnstructuredGrid"):
+            horizontal_bounds = get_unstructured_horizontal_clip_bounds(
+                dataset,
+                clip_cells_x=(clip_x_start, clip_x_end),
+                clip_cells_y=(clip_y_start, clip_y_end),
+            )
+            if horizontal_bounds is None:
+                return dataset.GetBounds()
+            bounds = list(dataset.GetBounds())
+            bounds[:4] = horizontal_bounds
+            vertical_edges = get_unstructured_vertical_edges(dataset)
+            if vertical_edges.size >= 2:
+                z_low, z_high = _axis_extent(
+                    vertical_edges.size,
+                    (clip_z_start, clip_z_end),
+                )
+                if (clip_z_start or 0) > 0:
+                    bounds[4] = max(bounds[4], float(vertical_edges[z_low]))
+                if (clip_z_end or 0) > 0:
+                    bounds[5] = min(bounds[5], float(vertical_edges[z_high]))
+            return tuple(bounds)
+        if not dataset.IsA("vtkRectilinearGrid"):
+            return dataset.GetBounds()
+        x_coords = _vtk_array_to_numpy(dataset.GetXCoordinates())
+        y_coords = _vtk_array_to_numpy(dataset.GetYCoordinates())
+        z_coords = _vtk_array_to_numpy(dataset.GetZCoordinates())
+        if x_coords.size < 2 or y_coords.size < 2 or z_coords.size < 2:
+            return dataset.GetBounds()
+
+        def _axis_bounds(coords, clip_start, clip_end):
+            cell_count = coords.size - 1
+            start = min(max(int(clip_start or 0), 0), cell_count)
+            end_clip = min(max(int(clip_end or 0), 0), cell_count - start)
+            end = cell_count - end_clip
+            if end <= start:
+                return float(coords[0]), float(coords[-1])
+            return float(coords[start]), float(coords[end])
+
+        x_min, x_max = _axis_bounds(x_coords, clip_x_start, clip_x_end)
+        y_min, y_max = _axis_bounds(y_coords, clip_y_start, clip_y_end)
+        z_min, z_max = _axis_bounds(z_coords, clip_z_start, clip_z_end)
+        return (x_min, x_max, y_min, y_max, z_min, z_max)
+    except Exception:
+        logger.exception("Failed to compute clipped visualization bounds")
+        return dataset.GetBounds() if dataset is not None else None
+
+
+def _vtk_binary_download_payload(dataset, filename: str) -> dict:
+    """Serialize a VTK dataset as a compact binary legacy VTK download."""
+    import vtk
+
+    writer = vtk.vtkDataSetWriter()
+    writer.SetInputData(dataset)
+    writer.SetFileTypeToBinary()
+    writer.WriteToOutputStringOn()
+    writer.Write()
+    raw = writer.GetOutputStdString()
+    if isinstance(raw, str):
+        raw = raw.encode("latin1")
+    return {
+        "content": base64.b64encode(raw).decode("ascii"),
+        "filename": filename,
+        "type": "application/octet-stream",
+        "base64": True,
+    }
+
+
+def _sites_vtk_download_payload(coords, filename: str) -> dict:
+    import vtk
+    from vtk.util.numpy_support import numpy_to_vtk
+
+    points_array = np.asarray(coords, dtype=float)
+    if points_array.ndim != 2 or points_array.shape[0] == 0:
+        raise ValueError("No station coordinates available")
+    if points_array.shape[1] < 3:
+        padded = np.zeros((points_array.shape[0], 3), dtype=float)
+        padded[:, : points_array.shape[1]] = points_array
+        points_array = padded
+
+    points = vtk.vtkPoints()
+    points.SetData(
+        numpy_to_vtk(np.ascontiguousarray(points_array[:, :3]), deep=True)
+    )
+    polydata = vtk.vtkPolyData()
+    polydata.SetPoints(points)
+    vertices = vtk.vtkCellArray()
+    for index in range(points_array.shape[0]):
+        vertices.InsertNextCell(1)
+        vertices.InsertCellPoint(index)
+    polydata.SetVerts(vertices)
+    return _vtk_binary_download_payload(polydata, filename)
+
+
+def register_visualization_callbacks(
+    app,
+    logger,
+    coord_units,
+    get_runtime_state,
+    clear_loaded_state,
+    set_runtime_state,
+    refresh_visualization_cache_state,
+    get_visualization_meta,
+    get_profile_station_info_text,
+    decode_uploaded_text,
+    load_ws_content,
+    load_rho_content,
+    read_modem_content,
+    inversion_analysis_cls,
+    create_vtk_visualization,
+):
+    @app.callback(
+        Output("vis-upload-block", "style"),
+        Output("vis-path-block", "style"),
+        Input("vis-load-method", "value"),
+        prevent_initial_call=True,
+    )
+    def toggle_load_method_callback(use_path):
+        if use_path:
+            return {"display": "none"}, {"display": "block"}
+        return {"display": "block"}, {"display": "none"}
+
+    @app.callback(
+        Output("vis-reset-location", "search"),
+        Input("vis-clear-loaded-data", "n_clicks"),
+        prevent_initial_call=True,
+    )
+    def clear_visualization_and_reload(_n_clicks):
+        clear_loaded_state()
+        return f"?reset={time.time_ns()}"
+
+    @app.callback(
+        Output("download-model-vtk-button", "disabled"),
+        Output("download-sites-vtk-button", "disabled"),
+        Input("vis-load-status", "children"),
+        Input("model-file-info", "children"),
+    )
+    def toggle_vtk_download_buttons(_status, _info):
+        state = get_runtime_state()
+        model_loaded = state.get("cache_dataset") is not None
+        station_dataset = _pick_profile_dataset(
+            state.get("model_data"),
+            state.get("obs_data"),
+        )
+        coords = (
+            getattr(station_dataset, "coordinates", None)
+            if station_dataset is not None
+            else None
+        )
+        coords_array = np.asarray(coords, dtype=float) if coords is not None else None
+        sites_loaded = (
+            coords_array is not None
+            and coords_array.ndim == 2
+            and coords_array.shape[0] > 0
+        )
+        return not model_loaded, not sites_loaded
+
+    @app.callback(
+        Output("download-model-vtk", "data"),
+        Input("download-model-vtk-button", "n_clicks"),
+        prevent_initial_call=True,
+    )
+    def download_model_vtk(_n_clicks):
+        state = get_runtime_state()
+        dataset = state.get("cache_dataset")
+        if dataset is None:
+            raise dash.exceptions.PreventUpdate
+        base_name = Path(state.get("loaded_grid_name") or "model").stem or "model"
+        return _vtk_binary_download_payload(dataset, f"{base_name}.vtk")
+
+    @app.callback(
+        Output("download-sites-vtk", "data"),
+        Input("download-sites-vtk-button", "n_clicks"),
+        prevent_initial_call=True,
+    )
+    def download_sites_vtk(_n_clicks):
+        state = get_runtime_state()
+        station_dataset = _pick_profile_dataset(
+            state.get("model_data"),
+            state.get("obs_data"),
+        )
+        coords = (
+            getattr(station_dataset, "coordinates", None)
+            if station_dataset is not None
+            else None
+        )
+        if coords is None:
+            raise dash.exceptions.PreventUpdate
+        base_name = Path(state.get("loaded_obs_dat_name") or "sites").stem or "sites"
+        try:
+            return _sites_vtk_download_payload(coords, f"{base_name}_sites.vtk")
+        except ValueError:
+            raise dash.exceptions.PreventUpdate
+
+    @app.callback(
+        [
+            Output("vis-load-status", "children"),
+            Output("field-dropdown", "options"),
+            Output("field-dropdown", "value"),
+            Output("clip-x-start", "max"),
+            Output("clip-x-end", "max"),
+            Output("clip-y-start", "max"),
+            Output("clip-y-end", "max"),
+            Output("clip-z-start", "max"),
+            Output("clip-z-end", "max"),
+            Output("clip-x-start", "value"),
+            Output("clip-x-end", "value"),
+            Output("clip-y-start", "value"),
+            Output("clip-y-end", "value"),
+            Output("clip-z-start", "value"),
+            Output("clip-z-end", "value"),
+            Output("model-file-info", "children"),
+            Output("model-cells-info", "children"),
+            Output("model-error-info", "children"),
+            Output("model-dims-info", "children"),
+            Output("profile-stations-info", "children"),
+            Output("edges-checkbox", "value"),
+            Output("show-cube-axes-checkbox", "value"),
+            Output("invert-colormap-checkbox", "value"),
+            Output("use-profile-cut", "value"),
+            Output("invert-profile-cut", "value"),
+            Output("profile-direction", "value"),
+            Output("show-stations", "value"),
+            Output("color-range-slider", "min"),
+            Output("color-range-slider", "max"),
+            Output("color-range-slider", "value", allow_duplicate=True),
+            Output("value-min", "min"),
+            Output("value-min", "max"),
+            Output("value-max", "min"),
+            Output("value-max", "max"),
+        ],
+        [
+            Input("vis-grid-upload", "contents"),
+            Input("vis-model-dat-upload", "contents"),
+            Input("vis-obs-dat-upload", "contents"),
+            Input("vis-grid-path", "n_submit"),
+            Input("vis-grid-path-btn", "n_clicks"),
+            Input("vis-model-dat-path", "n_submit"),
+            Input("vis-model-dat-path-btn", "n_clicks"),
+            Input("vis-obs-dat-path", "n_submit"),
+            Input("vis-obs-dat-path-btn", "n_clicks"),
+        ],
+        [
+            State("vis-grid-upload", "filename"),
+            State("vis-model-dat-upload", "filename"),
+            State("vis-obs-dat-upload", "filename"),
+            State("vis-grid-path", "value"),
+            State("vis-model-dat-path", "value"),
+            State("vis-obs-dat-path", "value"),
+            State("vis-file-axis-order", "value"),
+        ],
+        prevent_initial_call=True,
+    )
+    def load_visualization_inputs_callback(
+        grid_contents,
+        model_dat_contents,
+        obs_dat_contents,
+        grid_path_submit,
+        grid_path_clicks,
+        model_dat_path_submit,
+        model_dat_path_clicks,
+        obs_dat_path_submit,
+        obs_dat_path_clicks,
+        grid_filename,
+        model_dat_filename,
+        obs_dat_filename,
+        grid_path,
+        model_dat_path,
+        obs_dat_path,
+        file_axis_order,
+    ):
+        _ = (
+            grid_path_submit,
+            grid_path_clicks,
+            model_dat_path_submit,
+            model_dat_path_clicks,
+            obs_dat_path_submit,
+            obs_dat_path_clicks,
+        )
+        state = get_runtime_state()
+        cache_dataset = state["cache_dataset"]
+        model_data = state["model_data"]
+        obs_data = state["obs_data"]
+        loaded_grid_name = state["loaded_grid_name"]
+        loaded_model_dat_name = state["loaded_model_dat_name"]
+        loaded_obs_dat_name = state["loaded_obs_dat_name"]
+        swap_xy_to_internal = file_axis_order != "east_north"
+
+        triggered_prop_ids = set((getattr(ctx, "triggered_prop_ids", {}) or {}).keys())
+        triggered_id = ctx.triggered_id
+        grid_upload_triggered = (
+            "vis-grid-upload.contents" in triggered_prop_ids
+            or triggered_id == "vis-grid-upload"
+        )
+        model_dat_upload_triggered = (
+            "vis-model-dat-upload.contents" in triggered_prop_ids
+            or triggered_id == "vis-model-dat-upload"
+        )
+        obs_dat_upload_triggered = (
+            "vis-obs-dat-upload.contents" in triggered_prop_ids
+            or triggered_id == "vis-obs-dat-upload"
+        )
+        grid_path_triggered = triggered_id in ("vis-grid-path", "vis-grid-path-btn")
+        model_dat_path_triggered = triggered_id in (
+            "vis-model-dat-path",
+            "vis-model-dat-path-btn",
+        )
+        obs_dat_path_triggered = triggered_id in (
+            "vis-obs-dat-path",
+            "vis-obs-dat-path-btn",
+        )
+        def _read_path_text(raw_path: str, what: str) -> tuple[str, str]:
+            cleaned = (raw_path or "").strip().strip('"').strip("'").strip()
+            if not cleaned:
+                raise ValueError(f"Не указан путь к файлу: {what}")
+            file_path = Path(cleaned)
+            if not file_path.is_file():
+                raise ValueError(f"Файл не найден: {cleaned}")
+            return file_path.read_text(encoding="utf-8"), file_path.name
+
+        if not any(
+            [
+                grid_upload_triggered and grid_contents,
+                model_dat_upload_triggered and model_dat_contents,
+                obs_dat_upload_triggered and obs_dat_contents,
+                grid_path_triggered and grid_path,
+                model_dat_path_triggered and model_dat_path,
+                obs_dat_path_triggered and obs_dat_path,
+            ]
+        ):
+            raise dash.exceptions.PreventUpdate
+
+        try:
+            status_messages: List[str] = []
+
+            grid_text = None
+            file_name = None
+            if grid_upload_triggered and grid_contents:
+                grid_text = decode_uploaded_text(grid_contents)
+                file_name = grid_filename or "uploaded_model"
+                if not _grid_upload_matches_filename(grid_text, file_name):
+                    logger.info(
+                        "Ignoring transient grid upload filename/content mismatch: %s",
+                        file_name,
+                    )
+                    raise dash.exceptions.PreventUpdate
+            elif grid_path_triggered and grid_path:
+                grid_text, file_name = _read_path_text(grid_path, "модель")
+
+            if grid_text is not None:
+                ext = Path(file_name).suffix.lower()
+                if ext == ".ws":
+                    new_grid = load_ws_content(
+                        grid_text,
+                        source_name=file_name,
+                        units=coord_units,
+                        swap_xy_to_internal=swap_xy_to_internal,
+                    )
+                elif ext == ".vtk":
+                    from mtvis.femtic_vtk_loader import load_femtic_vtk_content
+
+                    new_grid = load_femtic_vtk_content(
+                        grid_text,
+                        source_name=file_name,
+                        units=coord_units,
+                        swap_xy_to_internal=swap_xy_to_internal,
+                    )
+                elif ext == ".rho" or not ext:
+                    new_grid = load_rho_content(
+                        grid_text,
+                        source_name=file_name,
+                        swap_xy_to_internal=swap_xy_to_internal,
+                    )
+                else:
+                    raise ValueError("Поддерживаются только .rho, .ws и .vtk для модели")
+
+                if new_grid is None:
+                    raise ValueError(f"Не удалось прочитать файл модели: {file_name}")
+
+                cache_dataset = new_grid
+                loaded_grid_name = file_name
+                status_messages.append(f"Модель: {file_name}")
+
+            model_texts = None
+            names_list = None
+            if model_dat_upload_triggered and model_dat_contents:
+                contents_list = (
+                    model_dat_contents
+                    if isinstance(model_dat_contents, list)
+                    else [model_dat_contents]
+                )
+                names_list = (
+                    model_dat_filename
+                    if isinstance(model_dat_filename, list)
+                    else [model_dat_filename]
+                )
+                model_texts = [decode_uploaded_text(content) for content in contents_list]
+                if len(names_list) < len(model_texts):
+                    names_list = names_list + [None] * (len(model_texts) - len(names_list))
+            elif model_dat_path_triggered and model_dat_path:
+                path_text, path_name = _read_path_text(model_dat_path, "мод. данные")
+                model_texts = [path_text]
+                names_list = [path_name]
+
+            if model_texts is not None:
+                from mtvis.femtic_csv_loader import (
+                    is_femtic_result_csv,
+                    load_femtic_result_csvs,
+                    merge_coordinates_by_name,
+                )
+
+                model_items = list(zip(model_texts, names_list))
+                femtic_flags = [is_femtic_result_csv(text) for text, _name in model_items]
+                femtic_items = [
+                    item for item, is_femtic in zip(model_items, femtic_flags) if is_femtic
+                ]
+
+                if femtic_items:
+                    femtic_texts = [text for text, _name in femtic_items]
+                    ignored_names = [
+                        str(name or "без имени")
+                        for (_text, name), is_femtic in zip(model_items, femtic_flags)
+                        if not is_femtic
+                    ]
+                    new_model_data = load_femtic_result_csvs(
+                        femtic_texts,
+                        which="cal",
+                        source_name="FEMTIC result CSV",
+                    )
+                    if new_model_data is None or not new_model_data.stations:
+                        raise ValueError("Не удалось прочитать FEMTIC result .csv")
+                    if obs_data is not None:
+                        merge_coordinates_by_name(new_model_data, obs_data)
+                    model_data = new_model_data
+                    loaded_model_dat_name = f"FEMTIC result CSV ({len(femtic_texts)} файл.)"
+                    status_messages.append(loaded_model_dat_name)
+                    if ignored_names:
+                        status_messages.append(
+                            "пропущены не result CSV: " + ", ".join(ignored_names[:5])
+                        )
+                else:
+                    skipped_names = []
+                    for model_text, raw_name in model_items:
+                        file_name = raw_name or "model.dat"
+                        new_model_data = read_modem_content(
+                            model_text,
+                            source_name=file_name,
+                            units=coord_units,
+                            swap_xy_to_internal=swap_xy_to_internal,
+                        )
+                        if new_model_data is not None and new_model_data.stations:
+                            model_data = new_model_data
+                            loaded_model_dat_name = file_name
+                            status_messages.append(f"Model .dat: {file_name}")
+                            break
+                        skipped_names.append(str(file_name))
+                    else:
+                        status_messages.append(
+                            "файл модельных данных не распознан: "
+                            + ", ".join(skipped_names[:5])
+                        )
+
+            obs_dat_text = None
+            if obs_dat_upload_triggered and obs_dat_contents:
+                obs_dat_text = decode_uploaded_text(obs_dat_contents)
+                file_name = obs_dat_filename or "obs.dat"
+            elif obs_dat_path_triggered and obs_dat_path:
+                obs_dat_text, file_name = _read_path_text(obs_dat_path, "набл. данные")
+
+            if obs_dat_text is not None:
+                from mtvis.femtic_obs_loader import (
+                    is_femtic_obs_content,
+                    load_femtic_obs_content,
+                )
+
+                if is_femtic_obs_content(obs_dat_text):
+                    new_obs_data = load_femtic_obs_content(
+                        obs_dat_text,
+                        source_name=file_name,
+                        units=coord_units,
+                        swap_xy_to_internal=swap_xy_to_internal,
+                    )
+                else:
+                    new_obs_data = read_modem_content(
+                        obs_dat_text,
+                        source_name=file_name,
+                        units=coord_units,
+                        swap_xy_to_internal=swap_xy_to_internal,
+                    )
+                if new_obs_data is None or not new_obs_data.stations:
+                    raise ValueError(f"Не удалось прочитать obs .dat: {file_name}")
+                obs_data = new_obs_data
+                loaded_obs_dat_name = file_name
+                status_messages.append(f"Obs .dat: {file_name}")
+
+            if model_data is not None and obs_data is not None:
+                if model_data.metadata.get("source_format") == "FEMTIC_result_csv":
+                    from mtvis.femtic_csv_loader import merge_coordinates_by_name
+
+                    merge_coordinates_by_name(model_data, obs_data)
+                inversion_proc = inversion_analysis_cls(obs_data, model_data)
+            else:
+                inversion_proc = None
+
+            set_runtime_state(
+                cache_dataset=cache_dataset,
+                model_data=model_data,
+                obs_data=obs_data,
+                inversion_proc=inversion_proc,
+                file_loaded=(cache_dataset is not None),
+                error_message=None,
+                loaded_grid_name=loaded_grid_name,
+                loaded_model_dat_name=loaded_model_dat_name,
+                loaded_obs_dat_name=loaded_obs_dat_name,
+            )
+            refresh_visualization_cache_state()
+
+            field_options, max_x, max_y, max_z, clean_values = get_visualization_meta()
+            field_options = [{"label": "Раскрасить по УЭС", "value": "Cell:resistivity"}]
+            clip_x_max = max(0, max_x)
+            clip_y_max = max(0, max_y)
+            clip_z_max = max(0, max_z)
+            clean_values_array = np.asarray(clean_values, dtype=float)
+            clean_values_array = clean_values_array[
+                np.isfinite(clean_values_array) & (clean_values_array > 0.0)
+            ]
+            if clean_values_array.size > 0:
+                color_min = float(np.nanmin(clean_values_array))
+                color_max = float(np.nanmax(clean_values_array))
+            else:
+                color_min, color_max = DEFAULT_RESISTIVITY_COLOR_RANGE
+            if color_max <= color_min:
+                color_max = color_min * 10.0
+            color_min, color_max = callbacks_utils.pretty_resistivity_range(
+                color_min,
+                color_max,
+            )
+
+            model_file_info = (
+                f"Файл модели: {loaded_grid_name}"
+                if loaded_grid_name
+                else "Файл модели: не загружен"
+            )
+            model_cells_info = (
+                f"Ячеек: {cache_dataset.GetNumberOfCells()}"
+                if cache_dataset
+                else "Ячеек: 0"
+            )
+            model_dims_info = _format_model_dims_info(
+                cache_dataset, max_x, max_y, max_z
+            )
+
+            if status_messages:
+                axis_order_text = (
+                    "X=Northing, Y=Easting"
+                    if swap_xy_to_internal
+                    else "X=Easting, Y=Northing"
+                )
+                status_messages.append(f"оси файла: {axis_order_text}")
+            status_text = (
+                "Обновлено: " + ", ".join(status_messages) if status_messages else ""
+            )
+            status_block = html.Div(
+                status_text, style={"color": "#065f46", "fontWeight": 500}
+            )
+
+            reset_on_new_grid = bool(
+                (grid_upload_triggered and grid_contents)
+                or (grid_path_triggered and grid_path)
+            )
+            clip_x_max_output = clip_x_max if reset_on_new_grid else no_update
+            clip_y_max_output = clip_y_max if reset_on_new_grid else no_update
+            clip_z_max_output = clip_z_max if reset_on_new_grid else no_update
+            clip_zero_value = 0 if reset_on_new_grid else no_update
+            edges_value = [] if reset_on_new_grid else no_update
+            axes_value = ["show"] if reset_on_new_grid else no_update
+            invert_colormap_value = ["show"] if reset_on_new_grid else no_update
+            use_profile_value = [] if reset_on_new_grid else no_update
+            invert_profile_value = [] if reset_on_new_grid else no_update
+            profile_direction_value = "y" if reset_on_new_grid else no_update
+            show_stations_value = ["show"] if reset_on_new_grid else no_update
+            field_value = ["Cell:resistivity"] if reset_on_new_grid else no_update
+            field_options_output = field_options if reset_on_new_grid else no_update
+            color_min_output = color_min if reset_on_new_grid else no_update
+            color_max_output = color_max if reset_on_new_grid else no_update
+            color_range_value = [color_min, color_max] if reset_on_new_grid else no_update
+
+            return (
+                status_block,
+                field_options_output,
+                field_value,
+                clip_x_max_output,
+                clip_x_max_output,
+                clip_y_max_output,
+                clip_y_max_output,
+                clip_z_max_output,
+                clip_z_max_output,
+                clip_zero_value,
+                clip_zero_value,
+                clip_zero_value,
+                clip_zero_value,
+                clip_zero_value,
+                clip_zero_value,
+                model_file_info,
+                model_cells_info,
+                "",
+                model_dims_info,
+                get_profile_station_info_text(),
+                edges_value,
+                axes_value,
+                invert_colormap_value,
+                use_profile_value,
+                invert_profile_value,
+                profile_direction_value,
+                show_stations_value,
+                color_min_output,
+                color_max_output,
+                color_range_value,
+                no_update,
+                no_update,
+                no_update,
+                no_update,
+            )
+
+        except dash.exceptions.PreventUpdate:
+            raise
+        except Exception as error:
+            logger.exception("Ошибка загрузки файлов визуализации: %s", error)
+            status_block = html.Div(
+                f"Ошибка загрузки: {error}",
+                style={"color": "#b91c1c", "fontWeight": 500},
+            )
+            no_change = [no_update] * 33
+            return tuple([status_block] + no_change)
+
+    @app.callback(
+        Output("active-profile-store", "data"),
+        [
+            Input("profile-selection-graph", "clickData"),
+            Input("profile-selection-graph", "relayoutData"),
+            Input("profile-selection-undo-button", "n_clicks"),
+            Input("profile-selection-clear-button", "n_clicks"),
+            Input("profile-corridor-width", "value"),
+            Input("vis-model-dat-upload", "contents"),
+            Input("vis-obs-dat-upload", "contents"),
+        ],
+        State("active-profile-store", "data"),
+        prevent_initial_call=True,
+    )
+    def update_active_profile_store(
+        click_data,
+        relayout_data,
+        undo_clicks,
+        clear_clicks,
+        corridor_width,
+        model_dat_contents,
+        obs_dat_contents,
+        active_profile,
+    ):
+        del (
+            undo_clicks,
+            clear_clicks,
+            model_dat_contents,
+            obs_dat_contents,
+        )
+
+        profile_state = _coerce_active_profile(active_profile)
+        trigger_prop = ctx.triggered[0]["prop_id"] if ctx.triggered else ""
+        trigger_id = ctx.triggered_id
+
+        try:
+            width_value = float(corridor_width) if corridor_width is not None else profile_state["corridor_width_km"]
+        except (TypeError, ValueError):
+            width_value = profile_state["corridor_width_km"]
+        if not np.isfinite(width_value) or width_value < 0.0:
+            width_value = profile_state["corridor_width_km"]
+
+        if trigger_id in {
+            "vis-model-dat-upload",
+            "vis-obs-dat-upload",
+        }:
+            return _default_active_profile(width_value)
+
+        if trigger_id == "profile-selection-clear-button":
+            return _default_active_profile(width_value)
+
+        if trigger_id == "profile-selection-undo-button":
+            updated_points = profile_state["points"][:-1]
+            return {"points": updated_points, "corridor_width_km": width_value}
+
+        if trigger_id == "profile-corridor-width":
+            return {"points": profile_state["points"], "corridor_width_km": width_value}
+
+        if trigger_prop == "profile-selection-graph.relayoutData":
+            drawn_points = _extract_profile_points_from_relayout(relayout_data)
+            if drawn_points is None:
+                return {"points": profile_state["points"], "corridor_width_km": width_value}
+            return {"points": drawn_points, "corridor_width_km": width_value}
+
+        if trigger_prop == "profile-selection-graph.clickData":
+            if not click_data or not click_data.get("points"):
+                return {"points": profile_state["points"], "corridor_width_km": width_value}
+            point_payload = click_data["points"][0]
+            custom_data = point_payload.get("customdata")
+            if not isinstance(custom_data, (list, tuple)) or len(custom_data) < 3:
+                return {"points": profile_state["points"], "corridor_width_km": width_value}
+            try:
+                clicked_point = {
+                    "name": str(custom_data[0]),
+                    "x": float(custom_data[1]),
+                    "y": float(custom_data[2]),
+                }
+            except (TypeError, ValueError):
+                return {"points": profile_state["points"], "corridor_width_km": width_value}
+
+            updated_points = list(profile_state["points"])
+            if updated_points:
+                last_point = updated_points[-1]
+                if np.isclose(clicked_point["x"], float(last_point["x"]), rtol=0.0, atol=1e-9) and np.isclose(
+                    clicked_point["y"],
+                    float(last_point["y"]),
+                    rtol=0.0,
+                    atol=1e-9,
+                ):
+                    return {"points": updated_points, "corridor_width_km": width_value}
+            updated_points.append(clicked_point)
+            return {"points": updated_points, "corridor_width_km": width_value}
+
+        raise dash.exceptions.PreventUpdate
+
+    @app.callback(
+        [Output("profile-selection-graph", "figure"), Output("profile-selection-status", "children")],
+        [Input("vis-load-status", "children"), Input("active-profile-store", "data")],
+    )
+    def update_profile_selection_view(_status, active_profile):
+        del _status
+        state = get_runtime_state()
+        model_data = state["model_data"]
+        obs_data = state["obs_data"]
+        profile_state = _coerce_active_profile(active_profile)
+        figure = _build_profile_selection_figure(model_data, obs_data, profile_state)
+
+        dataset = _pick_profile_dataset(model_data, obs_data)
+        if dataset is None or not getattr(dataset, "stations", None):
+            status_text = "Загрузите model.dat или obs.dat, чтобы выбрать рабочий профиль."
+        elif len(profile_state["points"]) < 2:
+            status_text = (
+                f"Пикетов на плане: {len(dataset.stations)}. "
+                f"Выбрано вершин профиля: {len(profile_state['points'])}. "
+                f"Ширина коридора: {profile_state['corridor_width_km']:.1f} км."
+            )
+        else:
+            profile_length = _active_profile_length_km(profile_state["points"])
+            status_text = (
+                f"Активный профиль: {len(profile_state['points'])} вершин, "
+                f"длина {profile_length:.2f} км, "
+                f"ширина коридора {profile_state['corridor_width_km']:.1f} км."
+            )
+
+        return figure, status_text
+
+    @app.callback(
+        [
+            Output("clip-x-start", "value", allow_duplicate=True),
+            Output("clip-x-end", "value", allow_duplicate=True),
+            Output("clip-y-start", "value", allow_duplicate=True),
+            Output("clip-y-end", "value", allow_duplicate=True),
+            Output("clip-z-start", "value", allow_duplicate=True),
+            Output("clip-z-end", "value", allow_duplicate=True),
+            Output("clip-to-core-status", "children"),
+            Output("clip-to-core-trigger", "data"),
+        ],
+        Input("clip-to-core-button", "n_clicks"),
+        prevent_initial_call=True,
+    )
+    def clip_visualization_to_core(_n_clicks):
+        del _n_clicks
+        cache_dataset = get_runtime_state()["cache_dataset"]
+        core_clip = _detect_visualization_core_clip(cache_dataset)
+        if core_clip is None:
+            return (
+                no_update,
+                no_update,
+                no_update,
+                no_update,
+                no_update,
+                no_update,
+                "Не удалось детерминировать ядро по сетке модели.",
+                no_update,
+            )
+
+        if "clip_bounds" in core_clip:
+            bounds = list(core_clip["clip_bounds"])
+            vertical_clip = _unstructured_vertical_clip_counts(
+                get_unstructured_vertical_edges(cache_dataset),
+                bounds[4],
+                bounds[5],
+            )
+            render_bounds = list(bounds)
+            if vertical_clip is None:
+                clip_z_start = 0
+                clip_z_end = 0
+            else:
+                clip_z_start, clip_z_end, bounds[4], bounds[5] = vertical_clip
+                full_bounds = cache_dataset.GetBounds()
+                render_bounds[4] = float(full_bounds[4])
+                render_bounds[5] = float(full_bounds[5])
+            status_text = (
+                "Обрезка DHexa до ядра: "
+                f"X {bounds[0]:.1f}…{bounds[1]:.1f} км, "
+                f"Y {bounds[2]:.1f}…{bounds[3]:.1f} км, "
+                f"Z {bounds[4]:.1f}…{bounds[5]:.1f} км."
+            )
+            return (
+                0,
+                0,
+                0,
+                0,
+                clip_z_start,
+                clip_z_end,
+                status_text,
+                {
+                    "token": time.time_ns(),
+                    "dataset_id": id(cache_dataset),
+                    "bounds": render_bounds,
+                },
+            )
+
+        status_text = (
+            f"Обрезка до ядра: X {core_clip['clip_x_start']}/{core_clip['clip_x_end']} яч, "
+            f"Y {core_clip['clip_y_start']}/{core_clip['clip_y_end']} яч, "
+            f"Z {core_clip['clip_z_start']}/{core_clip['clip_z_end']} яч, "
+            f"ядро {core_clip['core_nx']}×{core_clip['core_ny']}."
+        )
+        return (
+            core_clip["clip_x_start"],
+            core_clip["clip_x_end"],
+            core_clip["clip_y_start"],
+            core_clip["clip_y_end"],
+            core_clip["clip_z_start"],
+            core_clip["clip_z_end"],
+            status_text,
+            time.time_ns(),
+        )
+
+    @app.callback(
+        [
+            Output("vtk-axis-label-scale", "value"),
+            Output("vtk-axis-number-scale", "value"),
+            Output("vtk-axis-tick-length", "value"),
+            Output("vtk-axis-label-offset", "value"),
+            Output("vtk-axis-x-tick-step", "value"),
+            Output("vtk-axis-y-tick-step", "value"),
+            Output("vtk-axis-z-tick-step", "value"),
+        ],
+        [
+            Input("model-file-info", "children"),
+            Input("clip-x-start", "value"),
+            Input("clip-x-end", "value"),
+            Input("clip-y-start", "value"),
+            Input("clip-y-end", "value"),
+            Input("clip-z-start", "value"),
+            Input("clip-z-end", "value"),
+            Input("clip-to-core-trigger", "data"),
+            Input("hide-air-cells-checkbox", "value"),
+        ],
+    )
+    def populate_axis_style_controls(
+        _model_file_info,
+        clip_x_start,
+        clip_x_end,
+        clip_y_start,
+        clip_y_end,
+        clip_z_start,
+        clip_z_end,
+        _clip_to_core_trigger,
+        hide_air_cells,
+    ):
+        del _model_file_info
+        cache_dataset = get_runtime_state()["cache_dataset"]
+        if cache_dataset is None:
+            return (no_update, no_update, no_update, no_update, no_update, no_update, no_update)
+        try:
+            bounds = (
+                _clip_to_core_trigger.get("bounds")
+                if (
+                    isinstance(_clip_to_core_trigger, dict)
+                    and _clip_to_core_trigger.get("dataset_id") == id(cache_dataset)
+                )
+                else None
+            )
+            if bounds is not None and cache_dataset.IsA("vtkUnstructuredGrid"):
+                bounds = list(bounds)
+                vertical_edges = get_unstructured_vertical_edges(cache_dataset)
+                if vertical_edges.size >= 2:
+                    z_low, z_high = _axis_extent(
+                        vertical_edges.size,
+                        (clip_z_start, clip_z_end),
+                    )
+                    if (clip_z_start or 0) > 0:
+                        bounds[4] = max(bounds[4], float(vertical_edges[z_low]))
+                    if (clip_z_end or 0) > 0:
+                        bounds[5] = min(bounds[5], float(vertical_edges[z_high]))
+            if bounds is None:
+                bounds = _bounds_for_cell_clip(
+                    cache_dataset,
+                    clip_x_start=clip_x_start,
+                    clip_x_end=clip_x_end,
+                    clip_y_start=clip_y_start,
+                    clip_y_end=clip_y_end,
+                    clip_z_start=clip_z_start,
+                    clip_z_end=clip_z_end,
+                )
+            if (
+                bounds is not None
+                and cache_dataset.IsA("vtkUnstructuredGrid")
+                and "hide" in (hide_air_cells or [])
+            ):
+                visible_z_bounds = get_unstructured_air_visible_z_bounds(cache_dataset)
+                if visible_z_bounds is not None:
+                    bounds = list(bounds)
+                    bounds[4] = max(bounds[4], visible_z_bounds[0])
+                    bounds[5] = min(bounds[5], visible_z_bounds[1])
+            if bounds is None:
+                return (no_update, no_update, no_update, no_update, no_update, no_update, no_update)
+            axes_style = compute_auto_axes_style(bounds)
+        except Exception:
+            logger.exception("Failed to compute default custom-axis controls")
+            return (no_update, no_update, no_update, no_update, no_update, no_update, no_update)
+
+        return (
+            float(axes_style["label_scale"]),
+            float(axes_style["number_scale"]),
+            float(axes_style["tick_length"]),
+            float(axes_style["label_offset"]),
+            float(axes_style["major_tick_spacing_y"]),
+            float(axes_style["major_tick_spacing_x"]),
+            float(axes_style["major_tick_spacing_z"]),
+        )
+
+    @app.callback(
+        [
+            Output("vtk-viewer", "children"),
+            Output("vtk-viewer", "triggerRender"),
+            Output("vtk-viewer", "triggerResetCamera"),
+            Output("vtk-viewer", "cameraPosition"),
+            Output("vtk-viewer", "cameraViewUp"),
+            Output("vtk-colorbar-container", "children"),
+            Output("vtk-status-message", "children"),
+            Output("vtk-legend-info", "children"),
+        ],
+        [
+            Input("model-file-info", "children"),
+            Input("field-dropdown", "value"),
+            Input("edges-checkbox", "value"),
+            Input("edge-color", "value"),
+            Input("lighting-enabled-checkbox", "value"),
+            Input("lighting-ambient", "value"),
+            Input("lighting-diffuse", "value"),
+            Input("show-cube-axes-checkbox", "value"),
+            Input("hide-air-cells-checkbox", "value"),
+            Input("hide-high-resistivity-cells-checkbox", "value"),
+            Input("high-resistivity-threshold", "value"),
+            Input("colormap-dropdown", "value"),
+            Input("invert-colormap-checkbox", "value"),
+            Input("clip-x-start", "value"),
+            Input("clip-x-end", "value"),
+            Input("clip-y-start", "value"),
+            Input("clip-y-end", "value"),
+            Input("clip-z-start", "value"),
+            Input("clip-z-end", "value"),
+            Input("use-profile-cut", "value"),
+            Input("profile-direction", "value"),
+            Input("invert-profile-cut", "value"),
+            Input("show-stations", "value"),
+            Input("station-marker-shape", "value"),
+            Input("station-marker-size-percent", "value"),
+            Input("station-marker-color", "value"),
+            Input("vtk-axis-label-scale", "value"),
+            Input("vtk-axis-number-scale", "value"),
+            Input("vtk-axis-tick-length", "value"),
+            Input("vtk-axis-label-offset", "value"),
+            Input("vtk-axis-x-tick-step", "value"),
+            Input("vtk-axis-y-tick-step", "value"),
+            Input("vtk-axis-z-tick-step", "value"),
+            Input("color-range-slider", "value"),
+            Input("active-profile-store", "data"),
+            Input("profile-stations-info", "children"),
+            Input("clip-to-core-trigger", "data"),
+        ],
+    )
+    def update_visualization(
+        _model_file_info,
+        selected_field,
+        show_edges,
+        edge_color,
+        lighting_enabled,
+        lighting_ambient,
+        lighting_diffuse,
+        show_axes,
+        hide_air_cells,
+        hide_high_resistivity_cells,
+        high_resistivity_threshold,
+        colormap,
+        invert_colormap,
+        clip_x_start,
+        clip_x_end,
+        clip_y_start,
+        clip_y_end,
+        clip_z_start,
+        clip_z_end,
+        use_profile,
+        profile_direction,
+        invert_profile,
+        show_stations,
+        station_marker_shape,
+        station_marker_size_percent,
+        station_marker_color,
+        axis_label_scale,
+        axis_number_scale,
+        axis_tick_length,
+        axis_label_offset,
+        axis_x_tick_step,
+        axis_y_tick_step,
+        axis_z_tick_step,
+        selected_color_range,
+        active_profile,
+        _profile_stations_info,
+        _clip_to_core_trigger,
+    ):
+        del _model_file_info, _profile_stations_info
+        field_name = None
+        data_type = "Point"
+
+        if isinstance(selected_field, list):
+            selected_field = selected_field[0] if selected_field else ""
+        if selected_field and ":" in selected_field:
+            data_type, field_name = selected_field.split(":", 1)
+
+        show_edges_bool = "show" in (show_edges or [])
+        lighting_enabled_bool = "enabled" in (lighting_enabled or [])
+        show_axes_bool = "show" in (show_axes or [])
+        hide_air_cells_bool = "hide" in (hide_air_cells or [])
+        hide_high_resistivity_cells_bool = "hide" in (hide_high_resistivity_cells or [])
+        invert_colormap_bool = "show" in (invert_colormap or [])
+
+        state = get_runtime_state()
+        cache_dataset = state["cache_dataset"]
+        model_data = state["model_data"]
+        obs_data = state["obs_data"]
+        station_dataset = _pick_profile_dataset(model_data, obs_data)
+        profile_state = _coerce_active_profile(active_profile)
+        manual_profile_points = None
+        resolved_profile_direction = profile_direction
+        if len(profile_state["points"]) >= 2:
+            manual_profile_points = np.asarray(
+                [
+                    [float(point["x"]), float(point["y"])]
+                    for point in profile_state["points"]
+                ],
+                dtype=float,
+            )
+        elif station_dataset is not None and getattr(station_dataset, "coordinates", None) is not None:
+            station_coords_array = np.asarray(station_dataset.coordinates, dtype=float)
+            if station_coords_array.ndim == 2 and station_coords_array.shape[0] >= 2:
+                x_span = float(
+                    np.nanmax(station_coords_array[:, 0]) - np.nanmin(station_coords_array[:, 0])
+                )
+                y_span = float(
+                    np.nanmax(station_coords_array[:, 1]) - np.nanmin(station_coords_array[:, 1])
+                )
+                resolved_profile_direction = "x" if x_span >= y_span else "y"
+
+        clip_bounds = (
+            _clip_to_core_trigger.get("bounds")
+            if (
+                isinstance(_clip_to_core_trigger, dict)
+                and _clip_to_core_trigger.get("dataset_id") == id(cache_dataset)
+            )
+            else None
+        )
+        payload = create_vtk_visualization(
+            cache_dataset,
+            field_name=field_name,
+            data_type=data_type,
+            show_edges=show_edges_bool,
+            edge_color=edge_color,
+            lighting_enabled=lighting_enabled_bool,
+            lighting_ambient=lighting_ambient,
+            lighting_diffuse=lighting_diffuse,
+            show_axes=show_axes_bool,
+            hide_air_cells=hide_air_cells_bool,
+            colormap=colormap,
+            invert_colors=invert_colormap_bool,
+            clip_x_start=clip_x_start or 0,
+            clip_x_end=clip_x_end or 0,
+            clip_y_start=clip_y_start or 0,
+            clip_y_end=clip_y_end or 0,
+            clip_z_start=clip_z_start or 0,
+            clip_z_end=clip_z_end or 0,
+            clip_bounds=clip_bounds,
+            use_profile=("enabled" in use_profile),
+            extend_direction=resolved_profile_direction,
+            invert_cut=("invert" in invert_profile),
+            show_stations=("show" in show_stations),
+            station_coords=(
+                station_dataset.coordinates
+                if station_dataset is not None and station_dataset.stations
+                else None
+            ),
+            profile_points=manual_profile_points,
+            color_range=selected_color_range,
+            station_marker_shape=station_marker_shape if station_marker_shape is not None else "pyramid",
+            station_marker_size_percent=(
+                station_marker_size_percent if station_marker_size_percent is not None else 0.35
+            ),
+            station_marker_color=station_marker_color if station_marker_color is not None else "#4b5563",
+            hide_high_resistivity_cells=hide_high_resistivity_cells_bool,
+            max_visible_resistivity=high_resistivity_threshold,
+            axis_label_scale=axis_label_scale,
+            axis_number_scale=axis_number_scale,
+            axis_tick_length=axis_tick_length,
+            axis_label_offset=axis_label_offset,
+            axis_x_tick_spacing=axis_x_tick_step,
+            axis_y_tick_spacing=axis_y_tick_step,
+            axis_z_tick_spacing=axis_z_tick_step,
+        )
+        triggered_prop_ids = set((getattr(ctx, "triggered_prop_ids", {}) or {}).keys())
+        render_token = (
+            no_update
+            if _should_suppress_vtk_trigger_render(triggered_prop_ids)
+            else time.time_ns()
+        )
+        camera_refit = _should_refit_vtk_camera(triggered_prop_ids)
+        reset_token = render_token if camera_refit else no_update
+        scene_bounds = payload.get("bounds")
+        if camera_refit and scene_bounds is not None:
+            camera_position, camera_view_up = _compute_start_camera_from_bounds(
+                tuple(scene_bounds)
+            )
+        else:
+            camera_position = no_update
+            camera_view_up = no_update
+        return (
+            payload.get("scene_children", []),
+            render_token,
+            reset_token,
+            camera_position,
+            camera_view_up,
+            payload.get("colorbar_children", []),
+            payload.get("status_children", []),
+            payload.get("legend_children", []),
+        )
