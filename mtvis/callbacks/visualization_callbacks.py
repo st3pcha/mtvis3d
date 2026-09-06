@@ -1641,14 +1641,22 @@ def register_visualization_callbacks(
             float(axes_style["major_tick_spacing_z"]),
         )
 
-    @app.callback(
+    app.clientside_callback(
+        """
+        function(requestToken) {
+            return new Promise((resolve) => {
+                window.requestAnimationFrame(() => {
+                    window.requestAnimationFrame(() => {
+                        window.setTimeout(() => resolve(Date.now()), 750);
+                    });
+                });
+            });
+        }
+        """,
         Output("vtk-viewer", "triggerResetCamera", allow_duplicate=True),
         Input("vtk-camera-refit-request", "data"),
         prevent_initial_call=True,
     )
-    def refit_vtk_camera_after_scene_update(_request_token):
-        time.sleep(0.25)
-        return time.time_ns()
 
     @app.callback(
         [

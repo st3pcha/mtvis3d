@@ -2276,9 +2276,9 @@ Implemented:
   data and the redundant optional requirements file were removed.
 - Browser inspection confirmed the blank first VTK frame was caused by the
   camera retaining the default clipping range `[0.01, 1000.01]` after actors
-  were mounted. A second camera reset is requested 250 ms after geometry
-  changes; browser acceptance confirmed that the model now appears without
-  user interaction.
+  were mounted. A second camera reset is requested in the browser after two
+  paint frames and a 750 ms delay so both regular and heavier unstructured
+  scenes can finish mounting before the reset.
 
 Validation:
 
