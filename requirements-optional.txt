@@ -1,0 +1,6 @@
+-r requirements.txt
+
+# Optional runtime extras:
+# - psutil: used only in FEMTIC export to detect physical CPU core count.
+#   If unavailable, the code already falls back to os.cpu_count()/PowerShell.
+psutil==7.0.0

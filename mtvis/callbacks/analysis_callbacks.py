@@ -1,0 +1,1296 @@
+import math
+
+import dash_mantine_components as dmc
+from dash import Input, Output, State, ctx, dcc, html, no_update
+
+
+def register_analysis_callbacks(
+    app,
+    logger,
+    get_runtime_state,
+    get_custom_color_map,
+    create_profile_heatmap_plotly,
+    estimate_profile_heatmap_max_depth,
+    create_multiple_pseudo_sections_plotly,
+    create_obs_curves_sections_plotly,
+    create_inversion_rms_plotly,
+    parse_modular_nlcg_log,
+    parse_femtic_cnv,
+    create_nlcg_log_figure,
+    decode_uploaded_text,
+    export_vertical_profile_at_station,
+):
+    def _visible_style(is_visible):
+        return {} if is_visible else {"display": "none"}
+
+    def _scale_section_style(is_visible):
+        return {"marginBottom": "10px"} if is_visible else {"display": "none"}
+
+    def _scale_block_style(is_visible):
+        if not is_visible:
+            return {"display": "none"}
+        return {
+            "display": "flex",
+            "flexDirection": "column",
+            "gap": "8px",
+            "minWidth": "220px",
+        }
+
+    def _scale_input_style(is_visible):
+        return {"display": "block", "width": "305px"} if is_visible else {"display": "none"}
+
+    def _scale_checkbox_style(is_visible):
+        return {"display": "block"} if is_visible else {"display": "none"}
+
+    def _percent_width(value, default=100):
+        try:
+            width = int(value)
+        except (TypeError, ValueError):
+            width = default
+        width = max(20, min(100, width))
+        return f"{width}%"
+
+    def _period_values_from_runtime_state():
+        state = get_runtime_state()
+        obs_data = state.get("obs_data")
+        if obs_data is None or not getattr(obs_data, "stations", None):
+            return []
+
+        periods = set()
+        for station in obs_data.stations:
+            for frequency in getattr(station, "frequencies", []) or []:
+                period = getattr(frequency, "period", None)
+                if period is None:
+                    continue
+                try:
+                    period_value = float(period)
+                except (TypeError, ValueError):
+                    continue
+                if math.isfinite(period_value) and period_value > 0.0:
+                    periods.add(period_value)
+
+        return sorted(periods)
+
+    def _period_label(period):
+        return f"{period:.12g}"
+
+    def _period_options_from_runtime_state():
+        return [
+            {"value": _period_label(period), "label": _period_label(period)}
+            for period in _period_values_from_runtime_state()
+        ]
+
+    def _decade_options_from_runtime_state():
+        decades = {}
+        for period in _period_values_from_runtime_state():
+            exponent = int(math.floor(math.log10(period)))
+            decades.setdefault(exponent, []).append(period)
+
+        options = []
+        for exponent in sorted(decades):
+            start = 10.0 ** exponent
+            end = 10.0 ** (exponent + 1)
+            options.append(
+                {
+                    "value": _period_label(start),
+                    "label": f"{_period_label(start)} - {_period_label(end)}",
+                }
+            )
+        return options
+
+    def _percent_value(value, default=100, minimum=30, maximum=100):
+        try:
+            number = int(value)
+        except (TypeError, ValueError):
+            number = default
+        return max(minimum, min(maximum, number))
+
+    def _figure_height_px(value, default=780, minimum=280, maximum=4000):
+        try:
+            number = int(value)
+        except (TypeError, ValueError):
+            number = default
+        return max(minimum, min(maximum, number))
+
+    def _subplot_height_value(value, default=260, minimum=120, maximum=700):
+        try:
+            number = int(value)
+        except (TypeError, ValueError):
+            number = default
+        return max(minimum, min(maximum, number))
+
+    def _default_observed_layout_settings():
+        return {
+            "single": {"figure_width": 100, "subplot_height": 320},
+            "compare": {"figure_width": 100, "subplot_height": 260},
+            "grid": {"figure_width": 100, "subplot_height": 260},
+        }
+
+    def _normalized_observed_layout_settings(settings):
+        defaults = _default_observed_layout_settings()
+        if not isinstance(settings, dict):
+            settings = {}
+        normalized = {}
+        for mode, mode_defaults in defaults.items():
+            mode_settings = settings.get(mode, {})
+            if not isinstance(mode_settings, dict):
+                mode_settings = {}
+            normalized[mode] = {
+                "figure_width": _percent_value(
+                    mode_settings.get("figure_width"),
+                    default=mode_defaults["figure_width"],
+                ),
+                "subplot_height": _subplot_height_value(
+                    mode_settings.get("subplot_height"),
+                    default=mode_defaults["subplot_height"],
+                ),
+            }
+        return normalized
+
+    def _observed_curve_header(fig):
+        meta = getattr(getattr(fig, "layout", None), "meta", None) or {}
+        title = meta.get("observed_curves_title", "")
+        legend_items = []
+        seen_names = set()
+        for trace in getattr(fig, "data", []) or []:
+            if not getattr(trace, "showlegend", False):
+                continue
+            name = str(getattr(trace, "name", "") or "").strip()
+            if not name or name in seen_names:
+                continue
+            seen_names.add(name)
+            line = getattr(trace, "line", None)
+            color = getattr(line, "color", "#1f77b4") if line is not None else "#1f77b4"
+            dash = getattr(line, "dash", "solid") if line is not None else "solid"
+            border_style = "dashed" if dash in {"dash", "dot", "dashdot", "longdash"} else "solid"
+            legend_items.append(
+                html.Div(
+                    [
+                        html.Span(
+                            style={
+                                "display": "inline-block",
+                                "width": "26px",
+                                "borderTop": f"2px {border_style} {color}",
+                                "marginRight": "6px",
+                                "transform": "translateY(-3px)",
+                            }
+                        ),
+                        html.Span(name),
+                    ],
+                    style={
+                        "display": "inline-flex",
+                        "alignItems": "center",
+                        "whiteSpace": "nowrap",
+                        "fontSize": "13px",
+                        "lineHeight": "18px",
+                    },
+                )
+            )
+        return html.Div(
+            [
+                html.Div(
+                    title,
+                    style={
+                        "fontSize": "17px",
+                        "lineHeight": "22px",
+                        "fontWeight": 500,
+                        "color": "#0f2f66",
+                        "marginBottom": "4px",
+                    },
+                )
+                if title
+                else None,
+                html.Div(
+                    legend_items,
+                    style={
+                        "display": "flex",
+                        "flexWrap": "wrap",
+                        "gap": "4px 14px",
+                        "alignItems": "center",
+                        "marginBottom": "6px",
+                    },
+                )
+                if legend_items
+                else None,
+            ],
+            style={"padding": "0 0 2px 0"},
+        )
+
+    def _page_count_for_observed_curves(view_mode, selected_values, stations_per_page):
+        state = get_runtime_state()
+        obs_data = state["obs_data"]
+        model_data = state["model_data"]
+        primary_data = (
+            obs_data
+            if obs_data is not None and getattr(obs_data, "stations", None)
+            else model_data
+        )
+        stations = getattr(primary_data, "stations", None) if primary_data is not None else None
+        if not stations or view_mode == "single":
+            return 1
+        try:
+            per_page = int(stations_per_page)
+        except (TypeError, ValueError):
+            per_page = 12
+        per_page = max(1, per_page)
+        if view_mode == "compare":
+            count = len(selected_values or [])
+            if count == 0:
+                count = min(3, len(stations))
+        else:
+            count = len(stations)
+        return max(1, (count + per_page - 1) // per_page)
+
+    @app.callback(
+        Output("slice-max-depth", "value"),
+        [
+            Input("model-file-info", "children"),
+            Input("vis-load-status", "children"),
+        ],
+    )
+    def populate_slice_max_depth(_model_file_info, _vis_load_status):
+        del _model_file_info, _vis_load_status
+        try:
+            max_depth = estimate_profile_heatmap_max_depth()
+        except Exception:
+            logger.exception("Failed to estimate profile heatmap max depth")
+            return no_update
+        if max_depth is None:
+            return no_update
+        return round(float(max_depth), 1)
+
+    @app.callback(
+        Output("profile-heatmap-container", "children"),
+        [
+            Input("create-profile-heatmap-button", "n_clicks"),
+            Input("slice-value-min", "value"),
+            Input("slice-value-max", "value"),
+            Input("slice-max-depth", "value"),
+            Input("slice-hide-air-cells", "checked"),
+            Input("slice-equal-axis-scale", "checked"),
+            Input("colorscale-stops", "data"),
+            Input("colorscale-name", "value"),
+            Input("invert-colors", "checked"),
+            Input("active-profile-store", "data"),
+            Input("profile-heatmap-graph", "relayoutData", allow_optional=True),
+        ],
+    )
+    def create_heatmap_callback(
+        n_clicks,
+        val_min,
+        val_max,
+        max_depth,
+        hide_air_cells,
+        equal_axis_scale,
+        stops,
+        cmap_name,
+        invert,
+        active_profile,
+        relayout_data,
+    ):
+        if n_clicks is None or n_clicks == 0:
+            return ""
+
+        state = get_runtime_state()
+        if state["cache_dataset"] is None:
+            return dmc.Alert("❌ Загрузите модель", color="red")
+
+        try:
+            logger.info(f"[Heatmap update] Min={val_min:.3f}, Max={val_max:.3f}")
+            logger.info(f"[Heatmap update] Color nodes: {stops}")
+
+            cmap = get_custom_color_map(
+                cmap_name if cmap_name else "rainbow_new",
+                nodes=stops,
+                invert=bool(invert),
+            )
+
+            reset_viewport = ctx.triggered_id in {
+                "create-profile-heatmap-button",
+                "slice-max-depth",
+                "active-profile-store",
+            }
+
+            fig, status_msg = create_profile_heatmap_plotly(
+                max_depth_auto=max_depth in (None, ""),
+                max_depth=max_depth,
+                color_range=[val_min, val_max],
+                colorscale=cmap,
+                active_profile=active_profile,
+                hide_air_cells=bool(hide_air_cells),
+                equal_axis_scale=bool(equal_axis_scale),
+                viewport=None if reset_viewport else relayout_data,
+            )
+
+            if fig is not None:
+                return html.Div(
+                    [
+                        dcc.Graph(
+                            id="profile-heatmap-graph",
+                            figure=fig,
+                            responsive=True,
+                            config={
+                                "toImageButtonOptions": {
+                                    "format": "png",
+                                    "filename": "profile_heatmap",
+                                    "height": None,
+                                    "width": None,
+                                    "scale": 6,
+                                }
+                            },
+                            style={"width": "100%", "height": "70%"},
+                        )
+                    ],
+                    key=f"profile-{fig.layout.uirevision}",
+                    style={"width": "100%", "height": "100%"},
+                )
+            return dmc.Alert(status_msg, color="red")
+
+        except Exception as error:
+            return dmc.Alert(f"❌ Ошибка: {str(error)}", color="red")
+
+    @app.callback(
+        Output("pseudo-section-container", "children"),
+        [
+            Input("create-pseudo-section-button", "n_clicks"),
+            Input("rms-checkbox", "checked"),
+            Input("rho-pseudo-min", "value"),
+            Input("rho-pseudo-max", "value"),
+            Input("phase-pseudo-min", "value"),
+            Input("phase-pseudo-max", "value"),
+            Input("rho-diff-pseudo-min", "value"),
+            Input("rho-diff-pseudo-max", "value"),
+            Input("phase-diff-pseudo-min", "value"),
+            Input("phase-diff-pseudo-max", "value"),
+            Input("type-rms-checkbox", "checked"),
+            Input("rms-min", "value"),
+            Input("rms-max", "value"),
+            Input("active-profile-store", "data"),
+        ],
+    )
+    def create_pseudo_section_callback(
+        n_clicks,
+        is_show_rms,
+        rho_min,
+        rho_max,
+        phase_min,
+        phase_max,
+        rho_diff_min,
+        rho_diff_max,
+        phase_diff_min,
+        phase_diff_max,
+        is_mean,
+        rms_min,
+        rms_max,
+        active_profile,
+    ):
+        color_ranges = {}
+
+        if n_clicks is None or n_clicks == 0:
+            return ""
+
+        state = get_runtime_state()
+        model_data = state["model_data"]
+        obs_data = state["obs_data"]
+
+        if model_data is None or obs_data is None:
+            return dmc.Alert("❌ Загрузите model/obs данные", color="red")
+
+        if rho_min is not None and rho_max is not None and rho_min != "" and rho_max != "":
+            color_ranges["rho"] = [rho_min, rho_max]
+        if (
+            phase_min is not None
+            and phase_max is not None
+            and phase_min != ""
+            and phase_max != ""
+        ):
+            color_ranges["phase"] = [phase_min, phase_max]
+        if (
+            rho_diff_min is not None
+            and rho_diff_max is not None
+            and rho_diff_min != ""
+            and rho_diff_max != ""
+        ):
+            color_ranges["rho_diff"] = [rho_diff_min, rho_diff_max]
+        if (
+            phase_diff_min is not None
+            and phase_diff_max is not None
+            and phase_diff_min != ""
+            and phase_diff_max != ""
+        ):
+            color_ranges["phase_diff"] = [phase_diff_min, phase_diff_max]
+
+        try:
+            height = 90
+            rms_params_to_plot = None
+            params_to_plot = [
+                "rhoxy_o",
+                "rhoxy_m",
+                "rhoxy_diff",
+                "rhoyx_o",
+                "rhoyx_m",
+                "rhoyx_diff",
+                "phxy_o",
+                "phxy_m",
+                "phxy_diff",
+                "phyx_o",
+                "phyx_m",
+                "phyx_diff",
+            ]
+            if is_show_rms:
+                height = 115
+                params_to_plot = [
+                    "rhoxy_o",
+                    "rhoxy_m",
+                    "rhoyx_o",
+                    "rhoyx_m",
+                    "phxy_o",
+                    "phxy_m",
+                    "phyx_o",
+                    "phyx_m",
+                    "rms_main",
+                    "rms_add",
+                ]
+                rms_params_to_plot = {
+                    "is_mean": is_mean,
+                    "rms_range": [rms_min, rms_max],
+                }
+            fig_pseudo_section, status_msg = create_multiple_pseudo_sections_plotly(
+                model_data,
+                obs_data,
+                params_to_plot,
+                color_ranges,
+                rms_params_to_plot,
+                active_profile=active_profile,
+            )
+
+            if fig_pseudo_section is not None:
+                status_color = "yellow" if "⚠" in str(status_msg) else "green"
+                return html.Div(
+                    [
+                        dmc.Alert(
+                            status_msg,
+                            color=status_color,
+                            style={"marginBottom": "12px", "whiteSpace": "pre-line"},
+                        ),
+                        dcc.Graph(
+                            figure=fig_pseudo_section,
+                            responsive=True,
+                            style={"width": "100%", "height": f"{height}vh"},
+                            config={
+                                "toImageButtonOptions": {
+                                    "format": "png",
+                                    "filename": "mt_pseudo_sections_combined",
+                                    "width": None,
+                                    "height": None,
+                                    "scale": 6,
+                                },
+                            },
+                        )
+                    ]
+                )
+            return dmc.Alert(status_msg, color="red")
+
+        except Exception as error:
+            return dmc.Alert(f"❌ Ошибка: {str(error)}", color="red")
+
+    @app.callback(
+        [
+            Output("rho-diff-pseudo-min", "disabled"),
+            Output("rho-diff-pseudo-max", "disabled"),
+            Output("phase-diff-pseudo-min", "disabled"),
+            Output("phase-diff-pseudo-max", "disabled"),
+            Output("type-rms-checkbox", "disabled"),
+        ],
+        Input("rms-checkbox", "checked"),
+    )
+    def pseudo_section_inputs_visibility(is_not_visible):
+        return [
+            is_not_visible,
+            is_not_visible,
+            is_not_visible,
+            is_not_visible,
+            not is_not_visible,
+        ]
+
+    @app.callback(
+        [
+            Output("observed-curves-scale-section", "style"),
+            Output("observed-curves-station-select-col", "style"),
+            Output("observed-curves-station-multiselect-col", "style"),
+            Output("observed-curves-columns-col", "style"),
+            Output("observed-curves-stations-per-page-col", "style"),
+            Output("observed-curves-page-col", "style"),
+            Output("observed-curves-common-period-range-col", "style"),
+            Output("observed-curves-period-min-col", "style"),
+            Output("observed-curves-period-max-col", "style"),
+            Output("observed-curves-common-y-range-col", "style"),
+            Output("observed-curves-y-range-include-ci-col", "style"),
+            Output("observed-curves-rho-min-col", "style"),
+            Output("observed-curves-rho-max-col", "style"),
+            Output("observed-curves-zmag-min-col", "style"),
+            Output("observed-curves-zmag-max-col", "style"),
+            Output("observed-curves-phase-min-col", "style"),
+            Output("observed-curves-phase-max-col", "style"),
+            Output("observed-curves-reim-min-col", "style"),
+            Output("observed-curves-reim-max-col", "style"),
+        ],
+        [
+            Input("observed-curves-view-mode", "value"),
+            Input("observed-curves-common-period-range", "checked"),
+            Input("observed-curves-common-y-range", "checked"),
+            Input("observed-curves-component-preset", "value"),
+        ],
+    )
+    def observed_curve_control_visibility(
+        view_mode,
+        common_period_range,
+        common_y_range,
+        component_preset,
+    ):
+        is_single = view_mode == "single"
+        is_selected = view_mode == "compare"
+        is_grid_like = view_mode in {"compare", "grid"}
+        show_common_period_fields = is_grid_like and bool(common_period_range)
+        show_common_y_fields = is_grid_like and bool(common_y_range)
+
+        component_preset = component_preset or ""
+        show_rho = component_preset.startswith("rho_")
+        show_zmag = component_preset in {"zxx_abs_phase", "zyy_abs_phase"}
+        show_phase = show_rho or show_zmag
+        show_reim = component_preset in {"tx_ty_real_imag", "tx_real_imag", "ty_real_imag"}
+
+        return [
+            _scale_section_style(is_grid_like),
+            _visible_style(is_single),
+            _visible_style(is_selected),
+            _visible_style(is_grid_like),
+            _visible_style(is_grid_like),
+            _visible_style(is_grid_like),
+            _scale_block_style(is_grid_like),
+            _scale_input_style(show_common_period_fields),
+            _scale_input_style(show_common_period_fields),
+            _scale_block_style(is_grid_like),
+            _scale_checkbox_style(show_common_y_fields),
+            _scale_input_style(show_common_y_fields and show_rho),
+            _scale_input_style(show_common_y_fields and show_rho),
+            _scale_input_style(show_common_y_fields and show_zmag),
+            _scale_input_style(show_common_y_fields and show_zmag),
+            _scale_input_style(show_common_y_fields and show_phase),
+            _scale_input_style(show_common_y_fields and show_phase),
+            _scale_input_style(show_common_y_fields and show_reim),
+            _scale_input_style(show_common_y_fields and show_reim),
+        ]
+
+    @app.callback(
+        Output("observed-curves-layout-settings-store", "data"),
+        [
+            Input("observed-curves-figure-width", "value"),
+            Input("observed-curves-subplot-height", "value"),
+        ],
+        [
+            State("observed-curves-view-mode", "value"),
+            State("observed-curves-layout-settings-store", "data"),
+        ],
+    )
+    def save_observed_curve_layout_settings(figure_width, subplot_height, view_mode, settings):
+        settings = _normalized_observed_layout_settings(settings)
+        view_mode = view_mode if view_mode in settings else "grid"
+        settings[view_mode] = {
+            "figure_width": _percent_value(figure_width, default=settings[view_mode]["figure_width"]),
+            "subplot_height": _subplot_height_value(subplot_height, default=settings[view_mode]["subplot_height"]),
+        }
+        return settings
+
+    @app.callback(
+        [
+            Output("observed-curves-figure-width", "value"),
+            Output("observed-curves-subplot-height", "value"),
+        ],
+        Input("observed-curves-view-mode", "value"),
+        State("observed-curves-layout-settings-store", "data"),
+    )
+    def load_observed_curve_layout_settings(view_mode, settings):
+        settings = _normalized_observed_layout_settings(settings)
+        view_mode = view_mode if view_mode in settings else "grid"
+        mode_settings = settings[view_mode]
+        return mode_settings["figure_width"], mode_settings["subplot_height"]
+
+    @app.callback(
+        [
+            Output("observed-curves-page", "max"),
+            Output("observed-curves-page", "value"),
+        ],
+        [
+            Input("observed-curves-view-mode", "value"),
+            Input("observed-curves-station-multiselect", "value"),
+            Input("observed-curves-stations-per-page", "value"),
+            Input("vis-load-status", "children"),
+            Input("model-file-info", "children"),
+            Input("profile-stations-info", "children"),
+        ],
+        State("observed-curves-page", "value"),
+    )
+    def update_observed_curve_page_max(
+        view_mode,
+        selected_values,
+        stations_per_page,
+        vis_load_status,
+        model_file_info,
+        profile_stations_info,
+        page_value,
+    ):
+        del vis_load_status, model_file_info, profile_stations_info
+        page_count = _page_count_for_observed_curves(view_mode, selected_values, stations_per_page)
+        try:
+            page_value = int(page_value)
+        except (TypeError, ValueError):
+            page_value = 1
+        return page_count, max(1, min(page_value, page_count))
+
+    @app.callback(
+        Output("observed-curves-section", "children"),
+        [
+            Input("observed-curves-view-mode", "value"),
+            Input("observed-curves-component-preset", "value"),
+            Input("observed-curves-show-observed", "checked"),
+            Input("observed-curves-show-modelled", "checked"),
+            Input("observed-curves-station-select", "value"),
+            Input("observed-curves-station-multiselect", "value"),
+            Input("observed-curves-subplot-height", "value"),
+            Input("observed-curves-columns", "value"),
+            Input("observed-curves-font-size", "value"),
+            Input("observed-curves-line-width", "value"),
+            Input("observed-curves-marker-size", "value"),
+            Input("observed-curves-stations-per-page", "value"),
+            Input("observed-curves-page", "value"),
+            Input("observed-curves-show-ci", "checked"),
+            Input("observed-curves-figure-width", "value"),
+            Input("observed-curves-exponent-format", "value"),
+            Input("observed-curves-common-period-range", "checked"),
+            Input("observed-curves-period-min", "value"),
+            Input("observed-curves-period-max", "value"),
+            Input("observed-curves-common-y-range", "checked"),
+            Input("observed-curves-y-range-include-ci", "checked"),
+            Input("observed-curves-rho-min", "value"),
+            Input("observed-curves-rho-max", "value"),
+            Input("observed-curves-zmag-min", "value"),
+            Input("observed-curves-zmag-max", "value"),
+            Input("observed-curves-phase-min", "value"),
+            Input("observed-curves-phase-max", "value"),
+            Input("observed-curves-reim-min", "value"),
+            Input("observed-curves-reim-max", "value"),
+            Input("vis-load-status", "children"),
+            Input("model-file-info", "children"),
+            Input("profile-stations-info", "children"),
+        ],
+    )
+    def create_obs_curves_section_callback(
+        view_mode,
+        component_preset,
+        show_observed,
+        show_modelled,
+        station_value,
+        station_values,
+        subplot_height,
+        n_columns,
+        font_size,
+        line_width,
+        marker_size,
+        stations_per_page,
+        page,
+        show_ci,
+        figure_width,
+        exponent_format,
+        common_period_range,
+        period_min,
+        period_max,
+        common_y_range,
+        y_range_include_ci,
+        rho_min,
+        rho_max,
+        zmag_min,
+        zmag_max,
+        phase_min,
+        phase_max,
+        reim_min,
+        reim_max,
+        vis_load_status,
+        model_file_info,
+        profile_stations_info,
+    ):
+        del vis_load_status, model_file_info, profile_stations_info
+
+        state = get_runtime_state()
+        obs_data = state["obs_data"]
+        model_data = state["model_data"]
+        has_obs = obs_data is not None and bool(getattr(obs_data, "stations", None))
+        has_model = model_data is not None and bool(getattr(model_data, "stations", None))
+        if not has_obs and not has_model:
+            return ""
+
+        try:
+            fig_pseudo_section = create_obs_curves_sections_plotly(
+                obs_data,
+                n_columns=n_columns,
+                model_data=model_data,
+                view_mode=view_mode,
+                component_preset=component_preset,
+                show_observed=show_observed,
+                show_modelled=show_modelled,
+                selected_station=station_value,
+                selected_stations=station_values,
+                subplot_height=subplot_height,
+                font_size=font_size,
+                line_width=line_width,
+                marker_size=marker_size,
+                stations_per_page=stations_per_page,
+                page=page,
+                show_confidence_intervals=show_ci,
+                exponent_format=exponent_format,
+                common_period_range=common_period_range,
+                period_min=period_min,
+                period_max=period_max,
+                common_y_range=common_y_range,
+                y_range_include_ci=y_range_include_ci,
+                y_manual_ranges={
+                    "rho": (rho_min, rho_max),
+                    "magnitude": (zmag_min, zmag_max),
+                    "phase": (phase_min, phase_max),
+                    "reim": (reim_min, reim_max),
+                },
+            )
+
+            if fig_pseudo_section is not None:
+                graph_width = _percent_value(figure_width)
+                return html.Div(
+                    [
+                        _observed_curve_header(fig_pseudo_section),
+                        dcc.Graph(
+                            figure=fig_pseudo_section,
+                            responsive=True,
+                            style={
+                                "width": f"{graph_width}%",
+                                "height": f"{fig_pseudo_section.layout.height}px",
+                                "marginLeft": "auto",
+                                "marginRight": "auto",
+                            },
+                            config={
+                                "toImageButtonOptions": {
+                                    "format": "png",
+                                    "filename": "mt_observed_section",
+                                    "width": None,
+                                    "height": None,
+                                    "scale": 6,
+                                },
+                            },
+                        )
+                    ]
+                )
+            return dmc.Alert(
+                "❌ Не удалось построить графики данных", color="red"
+            )
+
+        except Exception as error:
+            return dmc.Alert(f"❌ Ошибка: {str(error)}", color="red")
+
+    @app.callback(
+        [
+            Output("observed-curves-station-select", "data"),
+            Output("observed-curves-station-select", "value"),
+            Output("observed-curves-station-multiselect", "data"),
+            Output("observed-curves-station-multiselect", "value"),
+        ],
+        [
+            Input("vis-load-status", "children"),
+            Input("model-file-info", "children"),
+            Input("profile-stations-info", "children"),
+        ],
+    )
+    def refresh_observed_station_options(
+        vis_load_status,
+        model_file_info,
+        profile_stations_info,
+    ):
+        del vis_load_status, model_file_info, profile_stations_info
+
+        state = get_runtime_state()
+        obs_data = state["obs_data"]
+        model_data = state["model_data"]
+        primary_data = (
+            obs_data
+            if obs_data is not None and getattr(obs_data, "stations", None)
+            else model_data
+        )
+        if primary_data is None or not getattr(primary_data, "stations", None):
+            return [], None, [], []
+
+        options = []
+        for index, station in enumerate(primary_data.stations):
+            station_name = str(getattr(station, "name", "")).strip()
+            label = station_name if station_name else f"Пикет {index + 1}"
+            options.append({"value": str(index), "label": label})
+        default_value = options[0]["value"] if options else None
+        default_values = [option["value"] for option in options[: min(3, len(options))]]
+        return options, default_value, options, default_values
+
+    @app.callback(
+        [
+            Output("inversion-rms-map-period-col", "style"),
+            Output("inversion-rms-map-period-index-col", "style"),
+            Output("inversion-rms-map-period", "label"),
+            Output("inversion-rms-map-period-index", "label"),
+        ],
+        Input("inversion-rms-map-period-mode", "value"),
+    )
+    def update_rms_map_period_controls_visibility(period_mode):
+        is_period = period_mode == "period"
+        is_decade = period_mode == "decade"
+        show_selector = is_period or is_decade
+        if is_decade:
+            return _visible_style(True), _visible_style(True), "Декада, с", "Номер декады"
+        return _visible_style(show_selector), _visible_style(show_selector), "Период, с", "Номер периода"
+
+    @app.callback(
+        [
+            Output("inversion-rms-map-period", "data"),
+            Output("inversion-rms-map-period", "value"),
+            Output("inversion-rms-map-period-index", "max"),
+        ],
+        [
+            Input("main-tabs", "value"),
+            Input("vis-load-status", "children"),
+            Input("inversion-rms-map-period-mode", "value"),
+            Input("inversion-rms-map-period-index", "value"),
+        ],
+        [
+            State("inversion-rms-map-period", "value"),
+            State("inversion-rms-map-period", "data"),
+        ],
+    )
+    def update_rms_map_period_options(
+        active_tab,
+        _load_status,
+        period_mode,
+        period_index,
+        current_value,
+        current_data,
+    ):
+        if active_tab != "nrms":
+            if ctx.triggered_id == "vis-load-status":
+                return [], None, 1
+            return no_update, no_update, no_update
+        if ctx.triggered_id == "main-tabs" and (period_mode == "all" or current_data):
+            return no_update, no_update, no_update
+
+        if period_mode == "all":
+            return [], None, 1
+        if period_mode == "decade":
+            options = _decade_options_from_runtime_state()
+        else:
+            options = _period_options_from_runtime_state()
+        if not options:
+            return [], None, 1
+
+        values = [option["value"] for option in options]
+        selected = current_value if current_value in values else values[0]
+        try:
+            index = int(period_index or 1) - 1
+        except (TypeError, ValueError):
+            index = 0
+        if 0 <= index < len(values):
+            selected = values[index]
+        return options, selected, len(values)
+
+    @app.callback(
+        Output("rms-analysis-message", "children"),
+        Output("inversion-rms-graph", "figure"),
+        Output("inversion-rms-graph", "style"),
+        Output("inversion-rms-split-graphs", "style"),
+        Output("inversion-rms-map-graph", "figure"),
+        Output("inversion-rms-map-graph", "style"),
+        Output("inversion-rms-side-graph", "figure"),
+        Output("inversion-rms-side-graph", "style"),
+        [
+            Input("main-tabs", "value"),
+            Input("vis-load-status", "children"),
+            Input("inversion-rms-min", "value"),
+            Input("inversion-rms-max", "value"),
+            Input("inversion-rms-show-station-labels", "checked"),
+            Input("inversion-rms-figure-width", "value"),
+            Input("inversion-rms-figure-height", "value"),
+            Input("inversion-rms-map-symbol-size", "value"),
+            Input("inversion-rms-map-symbol-spacing", "value"),
+            Input("inversion-rms-colorscale", "value"),
+            Input("inversion-rms-panels", "value"),
+            Input("inversion-rms-exponent-format", "value"),
+            Input("inversion-rms-summary-mode", "value"),
+            Input("inversion-rms-map-period-mode", "value"),
+            Input("inversion-rms-map-period", "value"),
+            Input("inversion-rms-map-period-index", "value"),
+            Input("inversion-rms-period-aggregation", "value"),
+            Input("inversion-rms-map-render-mode", "value"),
+            Input("inversion-rms-map-component", "value"),
+            Input("inversion-rms-map-bubble-radius", "value"),
+            Input("inversion-rms-map-bubble-opacity", "value"),
+            Input("inversion-rms-map-bubble-line-width", "value"),
+        ],
+        [
+            State("inversion-rms-graph", "figure"),
+            State("inversion-rms-map-graph", "figure"),
+            State("inversion-rms-side-graph", "figure"),
+        ],
+    )
+    def create_rms_section_callback(
+        active_tab,
+        _load_status,
+        rms_min,
+        rms_max,
+        show_station_labels,
+        figure_width,
+        figure_height,
+        map_symbol_size,
+        map_symbol_spacing,
+        colorscale,
+        panels,
+        exponent_format,
+        summary_mode,
+        map_period_mode,
+        map_period,
+        map_period_index,
+        period_aggregation,
+        map_render_mode,
+        map_component,
+        map_bubble_radius,
+        map_bubble_opacity,
+        map_bubble_line_width,
+        current_fig,
+        current_map_fig,
+        current_side_fig,
+    ):
+        hidden_graph_style = {"display": "none"}
+        hidden_split_style = {"display": "none"}
+        has_existing_figure = any(
+            isinstance(figure, dict) and bool(figure.get("data"))
+            for figure in (current_fig, current_map_fig, current_side_fig)
+        )
+        if active_tab != "nrms":
+            if ctx.triggered_id == "vis-load-status":
+                return "", {}, hidden_graph_style, hidden_split_style, {}, hidden_graph_style, {}, hidden_graph_style
+            return no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update
+        if ctx.triggered_id == "main-tabs" and has_existing_figure:
+            return no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update
+
+        state = get_runtime_state()
+        obs_data = state["obs_data"]
+        model_data = state["model_data"]
+        if obs_data is None or not getattr(obs_data, "stations", None):
+            return dmc.Alert("Загрузите obs.dat для построения nRMS", color="gray"), {}, hidden_graph_style, hidden_split_style, {}, hidden_graph_style, {}, hidden_graph_style
+        if model_data is None or not getattr(model_data, "stations", None):
+            return dmc.Alert("Загрузите model.dat для построения nRMS", color="gray"), {}, hidden_graph_style, hidden_split_style, {}, hidden_graph_style, {}, hidden_graph_style
+
+        try:
+            selected_panels = panels or ["map", "period", "station"]
+            split_side_panels = [panel for panel in selected_panels if panel in {"period", "station"}]
+            use_split_graphs = (
+                map_render_mode == "component_bubble_maps"
+                and "map" in selected_panels
+                and bool(split_side_panels)
+            )
+            graph_width = _percent_value(figure_width)
+            graph_height = _figure_height_px(figure_height, default=860)
+            if use_split_graphs:
+                map_fig = create_inversion_rms_plotly(
+                    obs_data,
+                    model_data,
+                    rms_min=rms_min,
+                    rms_max=rms_max,
+                    show_station_labels=show_station_labels,
+                    figure_height=figure_height,
+                    map_symbol_size=map_symbol_size,
+                    map_symbol_spacing=map_symbol_spacing,
+                    colorscale=colorscale,
+                    selected_panels=["map"],
+                    exponent_format=exponent_format,
+                    station_summary_mode=summary_mode,
+                    map_period_mode=map_period_mode,
+                    map_period=map_period,
+                    map_period_index=map_period_index,
+                    period_aggregation=period_aggregation,
+                    map_render_mode=map_render_mode,
+                    map_component=map_component,
+                    map_bubble_radius=map_bubble_radius,
+                    map_bubble_opacity=map_bubble_opacity,
+                    map_bubble_line_width=map_bubble_line_width,
+                )
+                side_fig = create_inversion_rms_plotly(
+                    obs_data,
+                    model_data,
+                    rms_min=rms_min,
+                    rms_max=rms_max,
+                    show_station_labels=show_station_labels,
+                    figure_height=figure_height,
+                    map_symbol_size=map_symbol_size,
+                    map_symbol_spacing=map_symbol_spacing,
+                    colorscale=colorscale,
+                    selected_panels=split_side_panels,
+                    exponent_format=exponent_format,
+                    station_summary_mode=summary_mode,
+                    map_period_mode=map_period_mode,
+                    map_period=map_period,
+                    map_period_index=map_period_index,
+                    period_aggregation=period_aggregation,
+                    map_render_mode="offset_symbols",
+                    map_component=map_component,
+                    map_bubble_radius=map_bubble_radius,
+                    map_bubble_opacity=map_bubble_opacity,
+                    map_bubble_line_width=map_bubble_line_width,
+                )
+                if map_fig is None or side_fig is None:
+                    return dmc.Alert("❌ Не удалось рассчитать RMS для совпадающих станций", color="red"), {}, hidden_graph_style, hidden_split_style, {}, hidden_graph_style, {}, hidden_graph_style
+                split_style = {
+                    "width": f"{graph_width}%",
+                    "display": "flex",
+                    "gap": "18px",
+                    "alignItems": "stretch",
+                    "marginLeft": "auto",
+                    "marginRight": "auto",
+                }
+                map_graph_style = {
+                    "width": "60%",
+                    "height": f"{graph_height}px",
+                }
+                side_graph_style = {
+                    "width": "40%",
+                    "height": f"{graph_height}px",
+                }
+                return (
+                    "",
+                    {},
+                    hidden_graph_style,
+                    split_style,
+                    map_fig,
+                    map_graph_style,
+                    side_fig,
+                    side_graph_style,
+                )
+
+            fig = create_inversion_rms_plotly(
+                obs_data,
+                model_data,
+                rms_min=rms_min,
+                rms_max=rms_max,
+                show_station_labels=show_station_labels,
+                figure_height=figure_height,
+                map_symbol_size=map_symbol_size,
+                map_symbol_spacing=map_symbol_spacing,
+                colorscale=colorscale,
+                selected_panels=panels,
+                exponent_format=exponent_format,
+                station_summary_mode=summary_mode,
+                map_period_mode=map_period_mode,
+                map_period=map_period,
+                map_period_index=map_period_index,
+                period_aggregation=period_aggregation,
+                map_render_mode=map_render_mode,
+                map_component=map_component,
+                map_bubble_radius=map_bubble_radius,
+                map_bubble_opacity=map_bubble_opacity,
+                map_bubble_line_width=map_bubble_line_width,
+            )
+            if fig is None:
+                return dmc.Alert("❌ Не удалось рассчитать RMS для совпадающих станций", color="red"), {}, hidden_graph_style, hidden_split_style, {}, hidden_graph_style, {}, hidden_graph_style
+            return (
+                "",
+                fig,
+                {
+                    "width": f"{graph_width}%",
+                    "height": f"{graph_height}px",
+                    "marginLeft": "auto",
+                    "marginRight": "auto",
+                },
+                hidden_split_style,
+                {},
+                hidden_graph_style,
+                {},
+                hidden_graph_style,
+            )
+        except Exception as error:
+            return dmc.Alert(f"❌ Ошибка RMS: {str(error)}", color="red"), {}, hidden_graph_style, hidden_split_style, {}, hidden_graph_style, {}, hidden_graph_style
+
+    @app.callback(
+        Output("nlcg-log-section", "children"),
+        [
+            Input("nlcg-log-upload", "contents"),
+            Input("nlcg-log-upload", "filename"),
+            Input("nlcg-log-figure-width", "value"),
+            Input("nlcg-log-figure-height", "value"),
+            Input("nlcg-log-show-only-nrms", "checked"),
+            Input("nlcg-log-label-by-alpha", "checked"),
+        ],
+    )
+    def create_nlcg_log_section_callback(
+        contents,
+        filename,
+        figure_width,
+        figure_height,
+        show_only_nrms,
+        label_by_alpha,
+    ):
+        if not contents:
+            return ""
+
+        try:
+            content_items = contents if isinstance(contents, list) else [contents]
+            filename_items = filename if isinstance(filename, list) else [filename]
+            if len(filename_items) < len(content_items):
+                filename_items.extend([None] * (len(content_items) - len(filename_items)))
+
+            file_types = []
+            for item_name in filename_items[: len(content_items)]:
+                lower_name = (item_name or "").lower()
+                file_types.append("cnv" if lower_name.endswith(".cnv") else "log")
+            if len(set(file_types)) > 1:
+                return dmc.Alert(
+                    "Upload either only ModEM .log files or only FEMTIC .cnv files.",
+                    color="red",
+                )
+
+            convergence_files = []
+            source_type = file_types[0] if file_types else "log"
+            for content_item, item_name in zip(content_items, filename_items):
+                text_item = decode_uploaded_text(content_item)
+                iterations_item = (
+                    parse_femtic_cnv(text_item)
+                    if source_type == "cnv"
+                    else parse_modular_nlcg_log(text_item)
+                )
+                if not iterations_item:
+                    return dmc.Alert(
+                        f"No convergence iterations found in {item_name or 'uploaded file'}",
+                        color="red",
+                    )
+                alpha_values = [
+                    row.get("alpha")
+                    for row in iterations_item
+                    if row.get("alpha") is not None
+                ]
+                alpha_label = None
+                if alpha_values:
+                    alpha_label = f"\u03b1 = {float(alpha_values[0]):.6g}"
+                convergence_files.append(
+                    {
+                        "filename": item_name or "uploaded file",
+                        "label": item_name or "uploaded file",
+                        "alpha_label": alpha_label,
+                        "source_type": source_type,
+                        "iterations": iterations_item,
+                    }
+                )
+
+            if source_type == "cnv" and label_by_alpha:
+                used_labels = {}
+                for file_info in convergence_files:
+                    base_label = file_info.get("alpha_label") or file_info["filename"]
+                    count = used_labels.get(base_label, 0) + 1
+                    used_labels[base_label] = count
+                    file_info["label"] = (
+                        f"{base_label} ({count})" if count > 1 else base_label
+                    )
+
+            fig = create_nlcg_log_figure(
+                convergence_files,
+                figure_height=figure_height,
+                show_only_nrms=show_only_nrms,
+            )
+            if fig is None:
+                return dmc.Alert("Failed to build convergence plots.", color="red")
+
+            total_iterations = sum(len(item["iterations"]) for item in convergence_files)
+            last = convergence_files[-1]["iterations"][-1]
+            last_rms = last.get("rms")
+            last_rms_text = f"{float(last_rms):.4g}" if last_rms is not None else "n/a"
+            summary = dmc.Alert(
+                f"{len(convergence_files)} file(s), iterations {total_iterations}, last nRMS {last_rms_text}",
+                color="blue",
+                style={"marginBottom": "10px"},
+            )
+            return html.Div(
+                [
+                    summary,
+                    dcc.Graph(
+                        figure=fig,
+                        responsive=True,
+                        style={
+                            "width": _percent_width(figure_width),
+                            "height": f"{_figure_height_px(figure_height)}px",
+                            "marginLeft": "auto",
+                            "marginRight": "auto",
+                        },
+                        config={
+                            "toImageButtonOptions": {
+                                "format": "png",
+                                "filename": "convergence_history",
+                                "width": None,
+                                "height": None,
+                                "scale": 4,
+                            },
+                        },
+                    ),
+                ]
+            )
+
+            text = decode_uploaded_text(contents)
+            iterations = parse_modular_nlcg_log(text)
+            if not iterations:
+                return dmc.Alert("❌ Не удалось найти завершённые итерации в Modular_NLCG.log", color="red")
+            fig = create_nlcg_log_figure(
+                iterations,
+                figure_height=figure_height,
+                show_only_nrms=show_only_nrms,
+            )
+            if fig is None:
+                return dmc.Alert("❌ Не удалось построить графики Modular_NLCG.log", color="red")
+
+            last = iterations[-1]
+            summary = dmc.Alert(
+                f"{filename or 'Modular_NLCG.log'}: итераций {len(iterations)}, последняя nRMS {last['rms']:.4g}",
+                color="blue",
+                style={"marginBottom": "10px"},
+            )
+            return html.Div(
+                [
+                    summary,
+                    dcc.Graph(
+                        figure=fig,
+                        responsive=True,
+                        style={
+                            "width": _percent_width(figure_width),
+                            "height": f"{_figure_height_px(figure_height)}px",
+                            "marginLeft": "auto",
+                            "marginRight": "auto",
+                        },
+                        config={
+                            "toImageButtonOptions": {
+                                "format": "png",
+                                "filename": "modular_nlcg_log",
+                                "width": None,
+                                "height": None,
+                                "scale": 4,
+                            },
+                        },
+                    ),
+                ]
+            )
+        except Exception as error:
+            return dmc.Alert(f"❌ Ошибка чтения Modular_NLCG.log: {str(error)}", color="red")
+
+    @app.callback(Input("export-depth-res", "n_clicks"))
+    def export_depth_profile_callback(n_clicks):
+        if n_clicks is None or n_clicks == 0:
+            return
+        state = get_runtime_state()
+        model_data = state["model_data"]
+        if model_data is None or not model_data.stations:
+            return
+        export_vertical_profile_at_station(model_data.stations[0], "20_DEK_Rho(Z).txt")

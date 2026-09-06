@@ -1,0 +1,6048 @@
+import logging
+import threading
+import traceback
+from typing import Any
+
+import numpy as np
+import plotly.graph_objects as go
+import pyvista as pv
+import vtk
+from plotly.subplots import make_subplots
+from vtk.util.numpy_support import vtk_to_numpy
+
+from mtvis.mt_data_structures import (
+    Component,
+    ComponentData,
+    MTDataset,
+    StationData,
+    apparent_resistivity_from_component,
+)
+from mtvis.profile_slice_geometry import (
+    build_unstructured_canonical_profile_slice as _build_unstructured_canonical_profile_slice,
+    clear_unstructured_canonical_profile_cache,
+    clip_canonical_profile_slice_to_depth as _clip_unstructured_canonical_profile_slice_to_depth,
+    get_unstructured_canonical_profile_slice as _get_unstructured_canonical_profile_slice,
+    rasterize_canonical_profile_slice as _rasterize_canonical_profile_slice,
+)
+from mtvis.station_matching import (
+    DEFAULT_XY_TOLERANCE_KM,
+    StationMatchResult,
+    match_station_pairs_by_xy,
+)
+from mtvis.vtk_render import (
+    AIR_RESISTIVITY_MIN,
+    _build_top_connected_air_mask_from_model,
+    get_unstructured_vertical_edges,
+)
+
+cache_dataset = None
+model_data = None
+obs_data = None
+LABELS = {}
+JET_COLORMAP = None
+RDBL_COLORMAP = None
+logger = logging.getLogger(__name__)
+ceil_to_one_significant_digit = lambda x: x
+generate_controlled_minor_ticks = lambda periods: []
+_PERIOD_LOG_TOL = 1.0e-3
+_UNSTRUCTURED_HEATMAP_MAX_PIXELS = 100_000
+_PROFILE_HEATMAP_RENDER_WIDTH_PX = 800
+_PROFILE_HEATMAP_RENDER_HEIGHT_PX = 500
+_USE_LEGACY_UNSTRUCTURED_PROFILE_FALLBACK = False
+_unstructured_cache_lock = threading.RLock()
+_unstructured_locator_cache = None
+_unstructured_raster_cache = None
+_canonical_display_raster_cache = None
+
+
+def _periods_match(left: float, right: float) -> bool:
+    try:
+        left_value = float(left)
+        right_value = float(right)
+    except (TypeError, ValueError):
+        return False
+    if (
+        not np.isfinite(left_value)
+        or not np.isfinite(right_value)
+        or left_value <= 0.0
+        or right_value <= 0.0
+    ):
+        return False
+    return abs(np.log10(left_value) - np.log10(right_value)) <= _PERIOD_LOG_TOL
+
+
+def _detect_core_run_from_widths(widths: np.ndarray, rtol: float = 0.02) -> tuple[int, int] | None:
+    cell_widths = np.asarray(widths, dtype=float)
+    if cell_widths.ndim != 1 or cell_widths.size == 0:
+        return None
+    positive_widths = cell_widths[np.isfinite(cell_widths) & (cell_widths > 0.0)]
+    if positive_widths.size == 0:
+        return None
+
+    center = 0.5 * (cell_widths.size - 1)
+    center_index = int(round(center))
+    ref_start = max(center_index - 1, 0)
+    ref_end = min(center_index + 2, cell_widths.size)
+    center_window = cell_widths[ref_start:ref_end]
+    center_positive_widths = center_window[np.isfinite(center_window) & (center_window > 0.0)]
+    reference_width = (
+        float(np.median(center_positive_widths))
+        if center_positive_widths.size > 0
+        else float(np.median(positive_widths))
+    )
+    atol = max(reference_width * rtol, 1e-9)
+    core_mask = (
+        np.isfinite(cell_widths)
+        & (cell_widths > 0.0)
+        & (cell_widths <= (reference_width * 1.35 + atol))
+    )
+    if not np.any(core_mask):
+        return None
+
+    runs: list[tuple[float, int, int]] = []
+    start = None
+    for index, is_core in enumerate(core_mask):
+        if is_core and start is None:
+            start = index
+        elif not is_core and start is not None:
+            end = index
+            midpoint = 0.5 * (start + end - 1)
+            runs.append((abs(midpoint - center), start, end))
+            start = None
+    if start is not None:
+        end = cell_widths.size
+        midpoint = 0.5 * (start + end - 1)
+        runs.append((abs(midpoint - center), start, end))
+    if not runs:
+        return None
+    runs.sort(key=lambda item: (item[0], -(item[2] - item[1])))
+    _, core_start, core_end = runs[0]
+    return int(core_start), int(core_end)
+
+
+def _suggest_bottom_clip_for_target_depth(z_coords: np.ndarray, target_depth: float) -> int:
+    coords = np.asarray(z_coords, dtype=float)
+    if coords.ndim != 1 or coords.size < 2 or not np.isfinite(target_depth) or target_depth <= 0.0:
+        return 0
+    z_widths = np.abs(np.diff(coords))
+    if not np.any(np.isfinite(z_widths) & (z_widths > 0.0)):
+        return 0
+    cumulative_depths = np.cumsum(z_widths)
+    total_depth = float(cumulative_depths[-1])
+    if target_depth >= total_depth:
+        return 0
+    keep_cells = int(np.argmin(np.abs(cumulative_depths - target_depth))) + 1
+    return max(int(z_widths.size - keep_cells), 0)
+
+
+def _profile_depth_axis_from_z_coords(z_coords: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    coords = np.asarray(z_coords, dtype=float)
+    if coords.ndim != 1 or coords.size < 2 or not np.all(np.isfinite(coords)):
+        return coords.copy(), np.arange(max(coords.size - 1, 0), dtype=int)
+
+    surface_index = int(np.argmin(np.abs(coords)))
+    if surface_index == 0:
+        ordered_edges = coords
+        z_cell_indices = np.arange(coords.size - 1, dtype=int)
+    elif surface_index == coords.size - 1:
+        ordered_edges = coords[::-1]
+        z_cell_indices = np.arange(coords.size - 2, -1, -1, dtype=int)
+    else:
+        ordered_edges = coords[surface_index:]
+        z_cell_indices = np.arange(surface_index, coords.size - 1, dtype=int)
+
+    depth_edges = np.concatenate(([0.0], np.cumsum(np.abs(np.diff(ordered_edges)))))
+    return depth_edges, z_cell_indices
+
+
+def _default_core_max_depth(x_coords: np.ndarray, y_coords: np.ndarray, z_coords: np.ndarray) -> float | None:
+    x_core = _detect_core_run_from_widths(np.diff(x_coords))
+    y_core = _detect_core_run_from_widths(np.diff(y_coords))
+    if x_core is None or y_core is None or z_coords.size < 2:
+        return None
+    x_start, x_end = x_core
+    y_start, y_end = y_core
+    x_widths = np.diff(x_coords)
+    y_widths = np.diff(y_coords)
+    clip_x_start = max(int(x_start) - 1, 0)
+    clip_x_end = max(int(x_widths.size - x_end) - 1, 0)
+    clip_y_start = max(int(y_start) - 1, 0)
+    clip_y_end = max(int(y_widths.size - y_end) - 1, 0)
+    kept_x_span = abs(float(x_coords[x_coords.size - 1 - clip_x_end] - x_coords[clip_x_start]))
+    kept_y_span = abs(float(y_coords[y_coords.size - 1 - clip_y_end] - y_coords[clip_y_start]))
+    target_depth = 0.5 * (kept_x_span + kept_y_span)
+    surface_index = 0
+    if np.any(z_coords >= -1e-6):
+        surface_index = int(np.argmax(z_coords >= -1e-6))
+    z_subset = z_coords[surface_index:]
+    bottom_clip = _suggest_bottom_clip_for_target_depth(z_subset, target_depth)
+    kept_cell_count = max((z_subset.size - 1) - bottom_clip, 1)
+    depth_index = min(surface_index + kept_cell_count, z_coords.size - 1)
+    return float(z_coords[depth_index])
+
+
+def estimate_profile_heatmap_max_depth() -> float | None:
+    """Return the profile heatmap max-depth default from the loaded grid core."""
+    if cache_dataset is None:
+        return None
+    if cache_dataset.IsA("vtkUnstructuredGrid"):
+        if _is_homogeneous_tetrahedral_grid(cache_dataset):
+            station_dataset = (
+                obs_data if obs_data is not None and obs_data.stations else model_data
+            )
+            if station_dataset is None or not station_dataset.stations:
+                return None
+            station_coords = np.asarray(station_dataset.coordinates, dtype=float)
+            target_depth = 0.5 * (
+                float(np.ptp(station_coords[:, 0]))
+                + float(np.ptp(station_coords[:, 1]))
+            )
+            available_depth = max(float(cache_dataset.GetBounds()[5]), 0.0)
+            if target_depth <= 0.0:
+                return available_depth or None
+            return min(target_depth, available_depth) if available_depth else target_depth
+        vertical_edges = get_unstructured_vertical_edges(cache_dataset)
+        depth_edges, _ = _profile_depth_axis_from_z_coords(vertical_edges)
+        station_dataset = (
+            obs_data if obs_data is not None and obs_data.stations else model_data
+        )
+        if depth_edges.size < 2 or station_dataset is None or not station_dataset.stations:
+            return None
+        station_coords = np.asarray(station_dataset.coordinates, dtype=float)
+        target_depth = 0.5 * (
+            float(np.ptp(station_coords[:, 0]))
+            + float(np.ptp(station_coords[:, 1]))
+        )
+        depth_index = int(np.searchsorted(depth_edges, target_depth, side="left"))
+        depth_index = max(1, min(depth_index, depth_edges.size - 1))
+        return float(depth_edges[depth_index])
+    if not cache_dataset.IsA("vtkRectilinearGrid"):
+        return None
+    dims = cache_dataset.GetDimensions()
+    if len(dims) < 3 or dims[0] < 2 or dims[1] < 2 or dims[2] < 2:
+        return None
+    x_coords = np.array(
+        [cache_dataset.GetXCoordinates().GetValue(i) for i in range(dims[0])],
+        dtype=float,
+    )
+    y_coords = np.array(
+        [cache_dataset.GetYCoordinates().GetValue(i) for i in range(dims[1])],
+        dtype=float,
+    )
+    z_coords = np.array(
+        [cache_dataset.GetZCoordinates().GetValue(i) for i in range(dims[2])],
+        dtype=float,
+    )
+    z_coords, _ = _profile_depth_axis_from_z_coords(z_coords)
+    return _default_core_max_depth(x_coords, y_coords, z_coords)
+
+
+def _profile_order_indices(coords_2d: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    coords = np.asarray(coords_2d, dtype=float)
+    if coords.ndim != 2 or coords.shape[0] == 0:
+        return np.array([], dtype=int), np.array([1.0, 0.0], dtype=float)
+    if coords.shape[0] == 1:
+        return np.array([0], dtype=int), np.array([1.0, 0.0], dtype=float)
+
+    centered = coords - np.nanmean(coords, axis=0)
+    try:
+        _, _, vh = np.linalg.svd(centered, full_matrices=False)
+        axis = np.asarray(vh[0], dtype=float)
+    except np.linalg.LinAlgError:
+        axis = np.array([1.0, 0.0], dtype=float)
+
+    if not np.all(np.isfinite(axis)) or np.linalg.norm(axis) == 0.0:
+        axis = np.array([1.0, 0.0], dtype=float)
+    else:
+        axis = axis / np.linalg.norm(axis)
+
+    # Keep a stable geographic orientation for labels and sorting direction.
+    if abs(axis[1]) >= abs(axis[0]):
+        if axis[1] < 0:
+            axis = -axis
+    else:
+        if axis[0] < 0:
+            axis = -axis
+
+    projections = centered @ axis
+    order = np.argsort(projections, kind="stable")
+    return order.astype(int), axis
+
+
+def _cumulative_profile_distances(coords_2d: np.ndarray) -> np.ndarray:
+    coords = np.asarray(coords_2d, dtype=float)
+    if coords.ndim != 2 or coords.shape[0] == 0:
+        return np.array([], dtype=float)
+    if coords.shape[0] == 1:
+        return np.array([0.0], dtype=float)
+    deltas = coords[1:] - coords[:-1]
+    segment_lengths = np.linalg.norm(deltas, axis=1)
+    return np.insert(np.cumsum(segment_lengths), 0, 0.0).astype(float)
+
+
+def _profile_edge_labels(axis: np.ndarray) -> tuple[str, str]:
+    if abs(float(axis[1])) >= abs(float(axis[0])):
+        return LABELS.get("south", "South"), LABELS.get("north", "North")
+    return LABELS.get("west", "West"), LABELS.get("east", "East")
+
+
+def _ordered_profile_stations(dataset: MTDataset) -> tuple[list, np.ndarray, np.ndarray, np.ndarray]:
+    coords = np.asarray(dataset.coordinates, dtype=float)
+    coords_2d = coords[:, :2] if coords.ndim == 2 and coords.shape[1] >= 2 else np.empty((0, 2))
+    order, axis = _profile_order_indices(coords_2d)
+    ordered_stations = [dataset.stations[i] for i in order]
+    ordered_coords = coords_2d[order] if order.size else np.empty((0, 2))
+    ordered_distances = _cumulative_profile_distances(ordered_coords)
+    return ordered_stations, ordered_coords, ordered_distances, axis
+
+
+def _aligned_profile_station_lists(
+    model_dataset: MTDataset,
+    obs_dataset: MTDataset | None = None,
+) -> tuple[list, list | None, np.ndarray, np.ndarray, StationMatchResult | None]:
+    if obs_dataset is None:
+        ordered_model_stations, ordered_coords, _, axis = _ordered_profile_stations(
+            model_dataset
+        )
+        return ordered_model_stations, None, ordered_coords, axis, None
+
+    ordered_obs_stations, ordered_coords, _, axis = _ordered_profile_stations(
+        obs_dataset
+    )
+    match_result = match_station_pairs_by_xy(
+        model_dataset.stations,
+        ordered_obs_stations,
+        xy_tolerance_km=DEFAULT_XY_TOLERANCE_KM,
+    )
+    model_by_obs_id = {id(pair.obs_station): pair.model_station for pair in match_result.pairs}
+    model_common = [model_by_obs_id.get(id(station)) for station in ordered_obs_stations]
+
+    return (
+        model_common,
+        ordered_obs_stations,
+        ordered_coords,
+        axis,
+        match_result,
+    )
+
+
+def _profile_distance_edges(distance_centers: np.ndarray, fallback_step: float) -> np.ndarray:
+    centers = np.asarray(distance_centers, dtype=float)
+    if centers.size == 0:
+        return np.array([], dtype=float)
+    if centers.size == 1:
+        half_step = max(float(fallback_step) * 0.5, 1e-6)
+        return np.array([max(0.0, centers[0] - half_step), centers[0] + half_step], dtype=float)
+
+    edges = np.empty(centers.size + 1, dtype=float)
+    edges[1:-1] = 0.5 * (centers[:-1] + centers[1:])
+    first_half = max(edges[1] - centers[0], float(fallback_step) * 0.5, 1e-6)
+    last_half = max(centers[-1] - edges[-2], float(fallback_step) * 0.5, 1e-6)
+    edges[0] = max(0.0, centers[0] - first_half)
+    edges[-1] = centers[-1] + last_half
+    return edges
+
+
+def _profile_axis_range(distance_values: np.ndarray, fallback_step: float = 1.0) -> list[float]:
+    values = np.asarray(distance_values, dtype=float)
+    if values.size == 0:
+        half_step = max(float(fallback_step) * 0.5, 1e-6)
+        return [0.0, half_step * 2.0]
+    if values.size == 1:
+        half_step = max(float(fallback_step) * 0.5, 1e-6)
+        return [max(0.0, float(values[0]) - half_step), float(values[0]) + half_step]
+
+    left_half = max(
+        (float(values[1]) - float(values[0])) * 0.5,
+        float(fallback_step) * 0.5,
+        1e-6,
+    )
+    right_half = max(
+        (float(values[-1]) - float(values[-2])) * 0.5,
+        float(fallback_step) * 0.5,
+        1e-6,
+    )
+    return [
+        max(0.0, float(values[0]) - left_half),
+        float(values[-1]) + right_half,
+    ]
+
+
+def _period_axis_lower_bound(periods: np.ndarray) -> float:
+    values = np.asarray(periods, dtype=float)
+    values = np.sort(values[np.isfinite(values) & (values > 0.0)])
+    if values.size == 0:
+        return 1.0
+    if values.size == 1:
+        return float(values[0] / 10.0)
+
+    linear_lower = float(values[0] - (values[1] - values[0]))
+    if linear_lower > 0.0:
+        return linear_lower
+
+    ratio = float(values[1] / values[0]) if values[1] > values[0] else 10.0
+    return float(values[0] / max(np.sqrt(ratio), 1.1))
+
+
+def _station_marker_period(periods: np.ndarray) -> float:
+    values = np.asarray(periods, dtype=float)
+    values = np.sort(values[np.isfinite(values) & (values > 0.0)])
+    if values.size == 0:
+        return 1.0
+    if values.size == 1:
+        return float(values[0])
+
+    marker_period = float(values[0] - (values[1] - values[0]) / 2.0)
+    if marker_period <= 0.0:
+        marker_period = _period_axis_lower_bound(values)
+    return float(ceil_to_one_significant_digit(marker_period))
+
+
+def _normalize_active_profile(
+    active_profile: Any,
+) -> tuple[np.ndarray, float | None]:
+    if not isinstance(active_profile, dict):
+        return np.empty((0, 2), dtype=float), None
+
+    normalized_points: list[list[float]] = []
+    for raw_point in active_profile.get("points") or []:
+        if isinstance(raw_point, dict):
+            raw_x = raw_point.get("x")
+            raw_y = raw_point.get("y")
+        elif isinstance(raw_point, (list, tuple)) and len(raw_point) >= 2:
+            raw_x, raw_y = raw_point[0], raw_point[1]
+        else:
+            continue
+
+        try:
+            point = [float(raw_x), float(raw_y)]
+        except (TypeError, ValueError):
+            continue
+        if not np.all(np.isfinite(point)):
+            continue
+        if normalized_points and np.allclose(
+            point,
+            normalized_points[-1],
+            rtol=0.0,
+            atol=1e-9,
+        ):
+            continue
+        normalized_points.append(point)
+
+    try:
+        corridor_width = float(active_profile.get("corridor_width_km"))
+    except (TypeError, ValueError):
+        corridor_width = None
+    if corridor_width is not None and (not np.isfinite(corridor_width) or corridor_width < 0.0):
+        corridor_width = None
+
+    return np.asarray(normalized_points, dtype=float), corridor_width
+
+
+def _profile_axis_from_points(profile_points_2d: np.ndarray) -> np.ndarray:
+    points = np.asarray(profile_points_2d, dtype=float)
+    if points.ndim != 2 or points.shape[0] < 2:
+        return np.array([1.0, 0.0], dtype=float)
+
+    axis = points[-1] - points[0]
+    if not np.all(np.isfinite(axis)) or np.linalg.norm(axis) == 0.0:
+        for start_point, end_point in zip(points[:-1], points[1:]):
+            axis = end_point - start_point
+            if np.all(np.isfinite(axis)) and np.linalg.norm(axis) > 0.0:
+                break
+        else:
+            axis = np.array([1.0, 0.0], dtype=float)
+
+    if not np.all(np.isfinite(axis)) or np.linalg.norm(axis) == 0.0:
+        axis = np.array([1.0, 0.0], dtype=float)
+    else:
+        axis = axis / np.linalg.norm(axis)
+
+    if abs(axis[1]) >= abs(axis[0]):
+        if axis[1] < 0:
+            axis = -axis
+    else:
+        if axis[0] < 0:
+            axis = -axis
+
+    return axis.astype(float)
+
+
+def _local_perpendicular_directions(
+    polyline_points_2d: np.ndarray,
+    fallback_axis: np.ndarray,
+) -> np.ndarray:
+    points = np.asarray(polyline_points_2d, dtype=float)
+    if points.ndim != 2 or points.shape[0] == 0:
+        return np.empty((0, 2), dtype=float)
+
+    fallback = np.asarray(fallback_axis, dtype=float)
+    if fallback.size < 2 or not np.all(np.isfinite(fallback)) or np.linalg.norm(fallback) == 0.0:
+        fallback = np.array([1.0, 0.0], dtype=float)
+    else:
+        fallback = fallback / np.linalg.norm(fallback)
+
+    segment_directions = []
+    for start, end in zip(points[:-1], points[1:]):
+        segment = end - start
+        length = float(np.linalg.norm(segment))
+        segment_directions.append(segment / length if length > 0.0 else None)
+
+    normals = np.empty((points.shape[0], 2), dtype=float)
+    for index in range(points.shape[0]):
+        if points.shape[0] == 1:
+            tangent = fallback
+        elif index == 0:
+            tangent = segment_directions[0]
+        elif index == points.shape[0] - 1:
+            tangent = segment_directions[-1]
+        else:
+            incoming = segment_directions[index - 1]
+            outgoing = segment_directions[index]
+            if incoming is None:
+                tangent = outgoing
+            elif outgoing is None:
+                tangent = incoming
+            else:
+                bisector = incoming + outgoing
+                tangent = incoming if np.linalg.norm(bisector) <= 1e-10 else bisector
+
+        if tangent is None or not np.all(np.isfinite(tangent)) or np.linalg.norm(tangent) == 0.0:
+            tangent = fallback
+        else:
+            tangent = tangent / np.linalg.norm(tangent)
+
+        normals[index] = np.array([-tangent[1], tangent[0]], dtype=float)
+
+    return normals
+
+
+def _finalize_profile_log10(
+    *,
+    central: float | None = None,
+    left: float | None = None,
+    right: float | None = None,
+) -> float:
+    if central is not None:
+        return float(np.log10(central))
+    if left is not None and right is not None:
+        return 0.5 * (float(np.log10(left)) + float(np.log10(right)))
+    value = left if left is not None else right
+    return float(np.log10(value)) if value is not None else np.nan
+
+
+def _select_profile_cell_values(
+    geometry: dict[str, Any],
+    resistivity: np.ndarray,
+    valid: np.ndarray,
+    air: np.ndarray,
+    *,
+    hide_air_cells: bool = True,
+) -> dict[str, Any]:
+    central_candidates = sorted(
+        geometry["central"],
+        key=lambda item: (
+            abs(float(item["projection"])),
+            float(item["center_distance"]),
+            int(item["cell_id"]),
+        ),
+    )
+    for candidate in central_candidates:
+        cell_id = int(candidate["cell_id"])
+        if valid[cell_id] or (air[cell_id] and not hide_air_cells):
+            rho = float(resistivity[cell_id])
+            return {
+                "central": cell_id,
+                "left": None,
+                "right": None,
+                "log10_rho": _finalize_profile_log10(central=rho),
+            }
+
+    central_tolerance = float(geometry.get("central_tolerance", 0.0))
+
+    def select_side(name: str, sign: int) -> int | None:
+        seen: set[int] = set()
+        for candidate in geometry[name]:
+            cell_id = int(candidate["cell_id"])
+            if cell_id in seen:
+                continue
+            seen.add(cell_id)
+            if air[cell_id] and hide_air_cells:
+                return None
+            if not valid[cell_id] and not (air[cell_id] and not hide_air_cells):
+                continue
+            projection = float(candidate["projection"])
+            if sign * projection > central_tolerance:
+                return cell_id
+        return None
+
+    left_id = select_side("left", -1)
+    right_id = select_side("right", 1)
+    left_value = None if left_id is None else float(resistivity[left_id])
+    right_value = None if right_id is None else float(resistivity[right_id])
+    return {
+        "central": None,
+        "left": left_id,
+        "right": right_id,
+        "log10_rho": _finalize_profile_log10(left=left_value, right=right_value),
+    }
+
+
+def _coordinate_tolerances(
+    coordinate_values: np.ndarray,
+    coordinate_dtype: np.dtype | type,
+) -> dict[str, float]:
+    coordinates = np.asarray(coordinate_values, dtype=float)
+    scale = max(
+        float(np.ptp(coordinates)) if coordinates.size else 0.0,
+        float(np.max(np.abs(coordinates))) if coordinates.size else 0.0,
+        1.0,
+    )
+    dtype = np.dtype(coordinate_dtype)
+    if not np.issubdtype(dtype, np.floating):
+        dtype = np.dtype(np.float64)
+    ulp = abs(float(np.spacing(np.asarray(scale, dtype=dtype))))
+    return {
+        # Numerical tie-breaks only; none of these values represents a sampling width.
+        "boundary": max(2.0 * ulp, 1e-12 * scale),
+        "central": max(ulp, 5e-13 * scale),
+        "perturbation": max(ulp, 2.5e-13 * scale),
+    }
+
+
+def _deduplicate_events(values: list[float], tolerance: float) -> np.ndarray:
+    if not values:
+        return np.empty(0, dtype=float)
+    ordered = np.sort(np.asarray(values, dtype=float))
+    unique = [float(ordered[0])]
+    for value in ordered[1:]:
+        value = float(value)
+        if value - unique[-1] > tolerance:
+            unique.append(value)
+        else:
+            unique[-1] = 0.5 * (unique[-1] + value)
+    return np.asarray(unique, dtype=float)
+
+
+def _rectilinear_profile_columns(
+    profile_points: np.ndarray,
+    x_coords: np.ndarray,
+    y_coords: np.ndarray,
+) -> list[dict[str, Any]]:
+    profile = np.asarray(profile_points, dtype=float)
+    tolerances = _coordinate_tolerances(
+        np.concatenate((np.asarray(x_coords), np.asarray(y_coords))),
+        np.result_type(np.asarray(x_coords).dtype, np.asarray(y_coords).dtype),
+    )
+    columns: list[dict[str, Any]] = []
+    chainage = 0.0
+    for start, end in zip(profile[:-1], profile[1:]):
+        segment = end - start
+        length = float(np.linalg.norm(segment))
+        if length <= tolerances["boundary"]:
+            continue
+        tangent = segment / length
+        normal = np.array([-tangent[1], tangent[0]], dtype=float)
+        event_tolerance = tolerances["boundary"] / length
+        events = [0.0, 1.0]
+        if abs(float(segment[0])) > tolerances["boundary"]:
+            events.extend(((np.asarray(x_coords) - start[0]) / segment[0]).tolist())
+        if abs(float(segment[1])) > tolerances["boundary"]:
+            events.extend(((np.asarray(y_coords) - start[1]) / segment[1]).tolist())
+        events = _deduplicate_events(
+            [value for value in events if -event_tolerance <= value <= 1.0 + event_tolerance],
+            event_tolerance,
+        )
+        for event_start, event_end in zip(events[:-1], events[1:]):
+            width = float(event_end - event_start) * length
+            if width <= tolerances["boundary"]:
+                continue
+            midpoint = 0.5 * (float(event_start) + float(event_end))
+            point = start + midpoint * segment
+            x_index = int(np.searchsorted(x_coords, point[0], side="right") - 1)
+            y_index = int(np.searchsorted(y_coords, point[1], side="right") - 1)
+            if not (0 <= x_index < len(x_coords) - 1 and 0 <= y_index < len(y_coords) - 1):
+                continue
+            columns.append(
+                {
+                    "x_idx": x_index,
+                    "y_idx": y_index,
+                    "point": point,
+                    "normal": normal,
+                    "distance_start": chainage + float(event_start) * length,
+                    "distance_end": chainage + float(event_end) * length,
+                    "distance_center": chainage + midpoint * length,
+                    "segment_start": start,
+                    "segment_chainage": chainage,
+                    "segment_length": length,
+                    "segment_tangent": tangent,
+                }
+            )
+        chainage += length
+    return columns
+
+
+def _trim_rectilinear_profile_columns(
+    columns: list[dict[str, Any]],
+    station_distances: np.ndarray,
+    sample_distance: float,
+    is_manual_profile: bool,
+) -> tuple[list[dict[str, Any]], float]:
+    if not columns or not is_manual_profile:
+        return columns, 0.0
+    finite = np.asarray(station_distances, dtype=float)
+    finite = finite[np.isfinite(finite)]
+    if finite.size == 0:
+        return columns, 0.0
+    profile_start = float(columns[0]["distance_start"])
+    profile_end = float(columns[-1]["distance_end"])
+    padding = max(float(sample_distance) * 0.5, 1e-6)
+    trim_start = max(profile_start, float(np.min(finite)) - padding)
+    trim_end = min(profile_end, float(np.max(finite)) + padding)
+    if trim_end <= trim_start:
+        return columns, 0.0
+
+    trimmed = []
+    for source in columns:
+        start = max(float(source["distance_start"]), trim_start)
+        end = min(float(source["distance_end"]), trim_end)
+        if end <= start:
+            continue
+        item = dict(source)
+        center = 0.5 * (start + end)
+        item["distance_start"] = start - trim_start
+        item["distance_end"] = end - trim_start
+        item["distance_center"] = center - trim_start
+        item["point"] = source["segment_start"] + (
+            center - float(source["segment_chainage"])
+        ) * source["segment_tangent"]
+        trimmed.append(item)
+    return trimmed, trim_start
+
+
+def _rectilinear_ray_geometry(
+    point: np.ndarray,
+    normal: np.ndarray,
+    x_coords: np.ndarray,
+    y_coords: np.ndarray,
+) -> dict[str, Any]:
+    point = np.asarray(point, dtype=float)
+    normal = np.asarray(normal, dtype=float)
+    normal /= np.linalg.norm(normal)
+    tolerances = _coordinate_tolerances(
+        np.concatenate((np.asarray(x_coords), np.asarray(y_coords))),
+        np.result_type(np.asarray(x_coords).dtype, np.asarray(y_coords).dtype),
+    )
+    tangent = np.array([normal[1], -normal[0]], dtype=float)
+    line_origin = point + tolerances["perturbation"] * tangent
+    events = [0.0]
+    if abs(float(normal[0])) > tolerances["boundary"]:
+        events.extend(((np.asarray(x_coords) - line_origin[0]) / normal[0]).tolist())
+    if abs(float(normal[1])) > tolerances["boundary"]:
+        events.extend(((np.asarray(y_coords) - line_origin[1]) / normal[1]).tolist())
+    events = _deduplicate_events(
+        [value for value in events if np.isfinite(value)],
+        tolerances["boundary"],
+    )
+    x_centers = 0.5 * (np.asarray(x_coords[:-1]) + np.asarray(x_coords[1:]))
+    y_centers = 0.5 * (np.asarray(y_coords[:-1]) + np.asarray(y_coords[1:]))
+    x_count = x_centers.size
+    intervals = []
+    for start, end in zip(events[:-1], events[1:]):
+        if end - start <= tolerances["boundary"]:
+            continue
+        midpoint = line_origin + 0.5 * (float(start) + float(end)) * normal
+        x_index = int(np.searchsorted(x_coords, midpoint[0], side="right") - 1)
+        y_index = int(np.searchsorted(y_coords, midpoint[1], side="right") - 1)
+        if not (0 <= x_index < x_count and 0 <= y_index < y_centers.size):
+            continue
+        center = np.array([x_centers[x_index], y_centers[y_index]], dtype=float)
+        intervals.append(
+            {
+                "start": float(start),
+                "end": float(end),
+                "cell_id": y_index * x_count + x_index,
+                "projection": float(np.dot(center - point, normal)),
+                "center_distance": float(np.linalg.norm(center - point)),
+            }
+        )
+
+    central = []
+    seen_central: set[int] = set()
+    for interval in intervals:
+        if (
+            float(interval["start"]) <= tolerances["central"]
+            and float(interval["end"]) >= -tolerances["central"]
+            and abs(float(interval["projection"])) <= tolerances["central"]
+        ):
+            cell_id = int(interval["cell_id"])
+            if cell_id not in seen_central:
+                central.append(interval)
+                seen_central.add(cell_id)
+    left = [
+        interval
+        for interval in reversed(intervals)
+        if float(interval["start"]) < -tolerances["central"]
+    ]
+    right = [
+        interval
+        for interval in intervals
+        if float(interval["end"]) > tolerances["central"]
+    ]
+    return {
+        "central": central,
+        "left": left,
+        "right": right,
+        "central_tolerance": tolerances["central"],
+    }
+
+
+def _trim_manual_profile_samples_to_station_span(
+    profile_line_points: np.ndarray,
+    profile_distances: np.ndarray,
+    station_distances: np.ndarray,
+    sample_distance: float,
+    is_manual_profile: bool,
+) -> tuple[np.ndarray, np.ndarray]:
+    if not is_manual_profile or station_distances.size == 0 or profile_distances.size <= 1:
+        return profile_line_points, profile_distances
+
+    finite_station_distances = station_distances[np.isfinite(station_distances)]
+    if finite_station_distances.size == 0:
+        return profile_line_points, profile_distances
+
+    station_min = float(np.min(finite_station_distances))
+    station_max = float(np.max(finite_station_distances))
+    profile_span = max(float(profile_distances[-1] - profile_distances[0]), 0.0)
+    trim_padding = max(float(sample_distance) * 0.5, 1e-6)
+    if finite_station_distances.size == 1:
+        trim_padding = max(trim_padding, profile_span * 0.02)
+
+    trim_start = max(float(profile_distances[0]), station_min - trim_padding)
+    trim_end = min(float(profile_distances[-1]), station_max + trim_padding)
+    if trim_end <= trim_start:
+        return profile_line_points, profile_distances
+
+    profile_mask = (profile_distances >= trim_start) & (profile_distances <= trim_end)
+    if np.count_nonzero(profile_mask) >= 2:
+        return profile_line_points[profile_mask], profile_distances[profile_mask]
+
+    start_idx = int(np.argmin(np.abs(profile_distances - trim_start)))
+    end_idx = int(np.argmin(np.abs(profile_distances - trim_end)))
+    if end_idx < start_idx:
+        start_idx, end_idx = end_idx, start_idx
+    end_idx = min(end_idx + 1, profile_distances.size - 1)
+    if end_idx > start_idx:
+        return profile_line_points[start_idx : end_idx + 1], profile_distances[start_idx : end_idx + 1]
+    return profile_line_points, profile_distances
+
+
+def _plotly_heatmap_edges_from_centers(centers: np.ndarray, fallback_step: float) -> np.ndarray:
+    values = np.asarray(centers, dtype=float)
+    if values.ndim != 1 or values.size == 0:
+        return np.array([0.0, float(fallback_step)], dtype=float)
+    if values.size == 1:
+        half_step = max(float(fallback_step) * 0.5, 1e-6)
+        return np.array([float(values[0]) - half_step, float(values[0]) + half_step], dtype=float)
+
+    edges = np.empty(values.size + 1, dtype=float)
+    edges[1:-1] = 0.5 * (values[:-1] + values[1:])
+    first_gap = max(float(values[1] - values[0]), 1e-6)
+    last_gap = max(float(values[-1] - values[-2]), 1e-6)
+    edges[0] = float(values[0]) - 0.5 * first_gap
+    edges[-1] = float(values[-1]) + 0.5 * last_gap
+    return edges
+
+
+def _station_surface_depths_from_heatmap(
+    heatmap_data: np.ndarray,
+    x_cell_centers: np.ndarray,
+    y_cell_edges: np.ndarray,
+    station_distances: np.ndarray,
+) -> np.ndarray:
+    station_x = np.asarray(station_distances, dtype=float)
+    y_edges = np.asarray(y_cell_edges, dtype=float)
+    fallback_depth = float(y_edges[0]) if y_edges.size else 0.0
+    station_depths = np.full(station_x.shape, fallback_depth, dtype=float)
+
+    values = np.asarray(heatmap_data, dtype=float)
+    x_centers = np.asarray(x_cell_centers, dtype=float)
+    if (
+        values.ndim != 2
+        or values.shape[1] != x_centers.size
+        or y_edges.size != values.shape[0] + 1
+    ):
+        return station_depths
+
+    earth_mask = np.isfinite(values) & (
+        values < np.log10(AIR_RESISTIVITY_MIN)
+    )
+    earth_columns = np.flatnonzero(np.any(earth_mask, axis=0))
+    if earth_columns.size == 0:
+        return station_depths
+
+    surface_rows = np.argmax(earth_mask[:, earth_columns], axis=0)
+    for station_index, station_x_value in enumerate(station_x):
+        if not np.isfinite(station_x_value):
+            continue
+        nearest_index = int(
+            np.argmin(np.abs(x_centers[earth_columns] - station_x_value))
+        )
+        station_depths[station_index] = y_edges[surface_rows[nearest_index]]
+    return station_depths
+
+
+def _profile_heatmap_x_axis_range(
+    heatmap_data: np.ndarray,
+    x_cell_edges: np.ndarray,
+    station_distances: np.ndarray,
+) -> list[float]:
+    values = np.asarray(heatmap_data, dtype=float)
+    x_edges = np.asarray(x_cell_edges, dtype=float)
+    if values.ndim != 2 or x_edges.size != values.shape[1] + 1:
+        return [0.0, 1.0]
+
+    valid_columns = np.flatnonzero(np.any(np.isfinite(values), axis=0))
+    if valid_columns.size:
+        left = float(x_edges[valid_columns[0]])
+        right = float(x_edges[valid_columns[-1] + 1])
+    else:
+        left = float(x_edges[0])
+        right = float(x_edges[-1])
+
+    finite_station_x = np.asarray(station_distances, dtype=float)
+    finite_station_x = finite_station_x[np.isfinite(finite_station_x)]
+    if finite_station_x.size:
+        left = min(left, float(np.min(finite_station_x)))
+        right = max(right, float(np.max(finite_station_x)))
+
+    if right <= left:
+        right = left + 1e-6
+    return [left, right]
+
+
+def _profile_heatmap_uirevision(
+    x_cell_edges: np.ndarray,
+    y_cell_edges: np.ndarray,
+    equal_axis_scale: bool,
+) -> str:
+    x_key = hash(np.asarray(x_cell_edges, dtype=float).tobytes())
+    y_key = hash(np.asarray(y_cell_edges, dtype=float).tobytes())
+    return f"profile-{x_key}-{y_key}-{int(equal_axis_scale)}"
+
+
+def _add_profile_station_markers(
+    fig: go.Figure,
+    *,
+    heatmap_data: np.ndarray,
+    x_cell_edges: np.ndarray,
+    y_cell_edges: np.ndarray,
+    station_distances: np.ndarray,
+    ordered_profile_stations: list[StationData],
+) -> None:
+    station_x = np.asarray(station_distances, dtype=float)
+    if not station_x.size:
+        return
+
+    x_edges = np.asarray(x_cell_edges, dtype=float)
+    x_cell_centers = 0.5 * (x_edges[:-1] + x_edges[1:])
+    station_y = _station_surface_depths_from_heatmap(
+        heatmap_data,
+        x_cell_centers,
+        y_cell_edges,
+        station_x,
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=station_x,
+            y=station_y,
+            customdata=np.asarray(
+                [str(station.name) for station in ordered_profile_stations],
+                dtype=object,
+            ),
+            mode="markers",
+            marker={
+                "symbol": "arrow-down",
+                "size": 15,
+                "color": "black",
+                "line": {"width": 2, "color": "white"},
+                "standoff": 0,
+            },
+            name="\u0421\u0442\u0430\u043d\u0446\u0438\u0438 MT",
+            hovertemplate=(
+                "<b>%{customdata}</b><br>"
+                "<b>\u0420\u0430\u0441\u0441\u0442\u043e\u044f\u043d\u0438\u0435:</b> %{x:.2f} \u043a\u043c<extra></extra>"
+            ),
+            cliponaxis=False,
+            showlegend=True,
+        )
+    )
+
+
+def _project_point_to_polyline(
+    point_2d: np.ndarray,
+    polyline_2d: np.ndarray,
+) -> dict[str, float] | None:
+    point = np.asarray(point_2d, dtype=float)
+    polyline = np.asarray(polyline_2d, dtype=float)
+    if point.size < 2 or polyline.ndim != 2 or polyline.shape[0] < 2:
+        return None
+
+    cumulative_length = 0.0
+    best_projection: dict[str, float] | None = None
+    for start_point, end_point in zip(polyline[:-1], polyline[1:]):
+        segment = end_point - start_point
+        segment_length = float(np.linalg.norm(segment))
+        if not np.isfinite(segment_length) or segment_length <= 0.0:
+            continue
+
+        rel = point - start_point
+        t = float(np.dot(rel, segment) / (segment_length**2))
+        t = float(np.clip(t, 0.0, 1.0))
+        projection = start_point + t * segment
+        offset = float(np.linalg.norm(point - projection))
+        chainage = float(cumulative_length + t * segment_length)
+
+        candidate = {"chainage": chainage, "offset": offset}
+        if best_projection is None:
+            best_projection = candidate
+        else:
+            current_offset = float(best_projection["offset"])
+            current_chainage = float(best_projection["chainage"])
+            if offset < current_offset - 1e-12 or (
+                np.isclose(offset, current_offset, rtol=0.0, atol=1e-12)
+                and chainage < current_chainage
+            ):
+                best_projection = candidate
+
+        cumulative_length += segment_length
+
+    return best_projection
+
+
+def _ordered_stations_along_polyline(
+    dataset: MTDataset,
+    profile_points_2d: np.ndarray,
+    corridor_width_km: float | None = None,
+) -> tuple[list, np.ndarray, np.ndarray, np.ndarray]:
+    polyline = np.asarray(profile_points_2d, dtype=float)
+    if polyline.ndim != 2 or polyline.shape[0] < 2:
+        return [], np.empty((0, 2), dtype=float), np.array([], dtype=float), np.array([], dtype=float)
+
+    half_width = (
+        float(corridor_width_km) * 0.5
+        if corridor_width_km is not None and np.isfinite(float(corridor_width_km))
+        else None
+    )
+
+    ordered_items: list[tuple[float, str, Any, np.ndarray, float]] = []
+    for station in dataset.stations:
+        point = np.asarray([station.x, station.y], dtype=float)
+        if point.size < 2 or not np.all(np.isfinite(point)):
+            continue
+        projection = _project_point_to_polyline(point, polyline)
+        if projection is None:
+            continue
+        offset = float(projection["offset"])
+        if half_width is not None and offset > half_width:
+            continue
+        ordered_items.append(
+            (
+                float(projection["chainage"]),
+                str(station.name),
+                station,
+                point,
+                offset,
+            )
+        )
+
+    ordered_items.sort(key=lambda item: (item[0], item[1]))
+    if not ordered_items:
+        return [], np.empty((0, 2), dtype=float), np.array([], dtype=float), np.array([], dtype=float)
+
+    ordered_stations = [item[2] for item in ordered_items]
+    ordered_coords = np.asarray([item[3] for item in ordered_items], dtype=float)
+    ordered_chainages = np.asarray([item[0] for item in ordered_items], dtype=float)
+    ordered_offsets = np.asarray([item[4] for item in ordered_items], dtype=float)
+    return ordered_stations, ordered_coords, ordered_chainages, ordered_offsets
+
+
+def _resolve_heatmap_profile_context(
+    dataset: MTDataset,
+    active_profile: Any = None,
+) -> tuple[list, np.ndarray, np.ndarray, np.ndarray, bool]:
+    profile_points_2d, corridor_width_km = _normalize_active_profile(active_profile)
+    if profile_points_2d.shape[0] >= 2:
+        ordered_stations, _, station_distances, _ = _ordered_stations_along_polyline(
+            dataset,
+            profile_points_2d,
+            corridor_width_km=corridor_width_km,
+        )
+        profile_axis = _profile_axis_from_points(profile_points_2d)
+        return ordered_stations, profile_points_2d, station_distances, profile_axis, True
+
+    ordered_stations, ordered_coords, ordered_distances, profile_axis = _ordered_profile_stations(dataset)
+    return ordered_stations, ordered_coords, ordered_distances, profile_axis, False
+
+
+def _resolve_aligned_profile_context(
+    model_dataset: MTDataset,
+    obs_dataset: MTDataset | None = None,
+    active_profile: Any = None,
+) -> tuple[
+    list,
+    list | None,
+    np.ndarray,
+    np.ndarray,
+    np.ndarray,
+    bool,
+    StationMatchResult | None,
+]:
+    profile_points_2d, corridor_width_km = _normalize_active_profile(active_profile)
+    if profile_points_2d.shape[0] >= 2:
+        axis = _profile_axis_from_points(profile_points_2d)
+        if obs_dataset is not None:
+            ordered_obs_stations, ordered_coords, ordered_chainages, _ = (
+                _ordered_stations_along_polyline(
+                    obs_dataset,
+                    profile_points_2d,
+                    corridor_width_km=corridor_width_km,
+                )
+            )
+            match_result = match_station_pairs_by_xy(
+                model_dataset.stations,
+                obs_dataset.stations,
+                xy_tolerance_km=DEFAULT_XY_TOLERANCE_KM,
+            )
+            model_by_obs_id = {
+                id(pair.obs_station): pair.model_station for pair in match_result.pairs
+            }
+            return (
+                [model_by_obs_id.get(id(station)) for station in ordered_obs_stations],
+                ordered_obs_stations,
+                ordered_coords,
+                ordered_chainages,
+                axis,
+                True,
+                match_result,
+            )
+
+        ordered_model_stations, ordered_coords, ordered_chainages, _ = (
+            _ordered_stations_along_polyline(
+                model_dataset,
+                profile_points_2d,
+                corridor_width_km=corridor_width_km,
+            )
+        )
+        return ordered_model_stations, None, ordered_coords, ordered_chainages, axis, True, None
+
+    ordered_model_stations, ordered_obs_stations, coords, axis, match_result = _aligned_profile_station_lists(
+        model_dataset,
+        obs_dataset,
+    )
+    return (
+        ordered_model_stations,
+        ordered_obs_stations,
+        coords,
+        _cumulative_profile_distances(coords),
+        axis,
+        False,
+        match_result,
+    )
+
+
+def _selected_periods_for_pseudo_sections(
+    model_stations: list,
+    obs_stations: list | None,
+) -> np.ndarray:
+    periods: list[float] = []
+    for station in list(model_stations) + list(obs_stations or []):
+        if station is None:
+            continue
+        for period in station.periods:
+            try:
+                period_value = float(period)
+            except (TypeError, ValueError):
+                continue
+            if np.isfinite(period_value) and period_value > 0.0:
+                periods.append(period_value)
+    selected_periods: list[float] = []
+    for period_value in sorted(periods):
+        if not selected_periods:
+            selected_periods.append(period_value)
+            continue
+        if abs(np.log10(period_value) - np.log10(selected_periods[-1])) > _PERIOD_LOG_TOL:
+            selected_periods.append(period_value)
+    return np.asarray(selected_periods, dtype=float)
+
+
+def _collapse_period_values(periods: list[float]) -> list[float]:
+    selected_periods: list[float] = []
+    for period in sorted(periods):
+        if not np.isfinite(float(period)) or float(period) <= 0.0:
+            continue
+        if not selected_periods or not _periods_match(period, selected_periods[-1]):
+            selected_periods.append(float(period))
+    return selected_periods
+
+
+def _period_index(periods: np.ndarray, period: float) -> int | None:
+    period_value = float(period)
+    if not np.isfinite(period_value) or period_value <= 0.0 or periods.size == 0:
+        return None
+    log_distance = np.abs(np.log10(periods) - np.log10(period_value))
+    period_index = int(np.argmin(log_distance))
+    if float(log_distance[period_index]) > _PERIOD_LOG_TOL:
+        return None
+    return period_index
+
+
+def _component_value_for_pseudo_section(
+    component_data: ComponentData,
+    value_kind: str,
+) -> float:
+    if value_kind == "rho_log":
+        rho_value = apparent_resistivity_from_component(component_data)
+        if rho_value is None or rho_value <= 0.0 or not np.isfinite(rho_value):
+            return np.nan
+        return float(np.log10(rho_value))
+
+    if value_kind == "phase":
+        phase_value = float(component_data.phase)
+        if not np.isfinite(phase_value):
+            return np.nan
+        return phase_value if 0 <= phase_value <= 90 else phase_value + 180
+
+    raise ValueError(f"Unsupported pseudo-section value kind: {value_kind}")
+
+
+def _aligned_component_matrix(
+    stations: list,
+    component: Component,
+    periods: np.ndarray,
+    value_kind: str,
+) -> np.ndarray:
+    matrix = np.full((periods.size, len(stations)), np.nan, dtype=float)
+    for station_index, station in enumerate(stations):
+        if station is None:
+            continue
+        for component_data in station.get_component_data(component):
+            period_idx = _period_index(periods, component_data.period)
+            if period_idx is None:
+                continue
+            matrix[period_idx, station_index] = _component_value_for_pseudo_section(
+                component_data,
+                value_kind,
+            )
+    return matrix
+
+
+def _finite_min_max(*arrays: np.ndarray) -> tuple[float, float]:
+    values = [
+        np.asarray(array, dtype=float).ravel()
+        for array in arrays
+        if np.asarray(array, dtype=float).size > 0
+    ]
+    if not values:
+        raise ValueError("No pseudo-section values available")
+    combined = np.concatenate(values)
+    finite_values = combined[np.isfinite(combined)]
+    if finite_values.size == 0:
+        raise ValueError("No finite pseudo-section values available")
+    return float(np.min(finite_values)), float(np.max(finite_values))
+
+
+def _component_data_by_period(station, component: Component) -> dict[float, ComponentData]:
+    return {
+        float(component_data.period): component_data
+        for component_data in station.get_component_data(component)
+        if np.isfinite(float(component_data.period))
+    }
+
+
+def _find_component_at_period(
+    by_period: dict[float, ComponentData],
+    period: float,
+) -> ComponentData | None:
+    for candidate_period, component_data in by_period.items():
+        if _periods_match(candidate_period, period):
+            return component_data
+    return None
+
+
+def _component_station_rms_values(
+    model_stations: list,
+    obs_stations: list,
+    component: Component,
+    is_mean: bool,
+) -> np.ndarray:
+    station_values: list[float] = []
+    for model_station, obs_station in zip(model_stations, obs_stations):
+        if model_station is None or obs_station is None:
+            station_values.append(np.nan)
+            continue
+        model_by_period = _component_data_by_period(model_station, component)
+        obs_values = obs_station.get_component_data(component)
+        rms_values: list[float] = []
+        for obs_value in obs_values:
+            model_value = _find_component_at_period(model_by_period, float(obs_value.period))
+            if model_value is None:
+                continue
+            err = max(abs(float(obs_value.error)), 1e-12)
+            rms_values.append(
+                float(
+                    np.sqrt(
+                        abs(obs_value.complex_value - model_value.complex_value) ** 2
+                        / (2 * err**2)
+                    )
+                )
+            )
+
+        if not rms_values:
+            station_values.append(np.nan)
+            continue
+
+        values = np.asarray(rms_values, dtype=float)
+        if is_mean:
+            station_values.append(float(np.nanmean(values)))
+        else:
+            station_values.append(float(np.sqrt(np.nanmean(values**2))))
+
+    return np.asarray(station_values, dtype=float)
+
+
+def _build_rms_data_for_station_pairs(
+    model_stations: list,
+    obs_stations: list,
+    rms_data: dict | None,
+) -> dict | None:
+    if rms_data is None:
+        return None
+
+    is_mean = bool(rms_data.get("is_mean", False))
+    return {
+        "rms_main": {
+            "names": ["nRMS Zxy", "nRMS Zyx"],
+            "data": [
+                _component_station_rms_values(model_stations, obs_stations, Component.ZXY, is_mean),
+                _component_station_rms_values(model_stations, obs_stations, Component.ZYX, is_mean),
+            ],
+            "colors": ["#2E86AB", "#F24236"],
+        },
+        "rms_add": {
+            "names": ["nRMS Zxx", "nRMS Zyy"],
+            "data": [
+                _component_station_rms_values(model_stations, obs_stations, Component.ZXX, is_mean),
+                _component_station_rms_values(model_stations, obs_stations, Component.ZYY, is_mean),
+            ],
+            "colors": ["#F18F01", "#06A77D"],
+        },
+        "rms_range": rms_data.get("rms_range", [0, 10]),
+    }
+
+
+def _format_sample_names(names: set[str], limit: int = 5) -> str:
+    sorted_names = sorted(names)
+    sample = ", ".join(sorted_names[:limit])
+    if len(sorted_names) > limit:
+        sample += f", ... (+{len(sorted_names) - limit})"
+    return sample
+
+
+def _station_match_status_messages(match_result: StationMatchResult | None) -> list[str]:
+    if match_result is None:
+        return []
+
+    name_mismatches = [
+        pair for pair in match_result.pairs if not pair.names_match
+    ]
+    if not name_mismatches:
+        return []
+
+    samples = [
+        f"{pair.model_station.name} ↔ {pair.obs_station.name}"
+        for pair in name_mismatches[:5]
+    ]
+    if len(name_mismatches) > 5:
+        samples.append(f"... (+{len(name_mismatches) - 5})")
+    return [
+        "⚠ Часть станций сопоставлена по координатам при разных именах "
+        f"({len(name_mismatches)}): {', '.join(samples)}"
+    ]
+
+
+def _station_match_error_messages(match_result: StationMatchResult | None) -> list[str]:
+    if match_result is None:
+        return []
+
+    errors: list[str] = []
+    if match_result.unmatched_model:
+        names = {str(station.name) for station in match_result.unmatched_model}
+        errors.append(
+            "❌ Не удалось сопоставить по координатам станции model.dat "
+            f"({len(names)}): {_format_sample_names(names)}"
+        )
+    if match_result.ambiguous_model:
+        names = {str(item[0].name) for item in match_result.ambiguous_model}
+        errors.append(
+            "❌ Неоднозначное сопоставление станций model.dat по координатам "
+            f"({len(names)}): {_format_sample_names(names)}"
+        )
+    return errors
+
+
+def configure_runtime(
+    *,
+    cache_dataset_value=None,
+    model_data_value=None,
+    obs_data_value=None,
+    labels=None,
+    jet_colormap=None,
+    rdbl_colormap=None,
+    logger_obj=None,
+    ceil_to_one_significant_digit_fn=None,
+    generate_controlled_minor_ticks_fn=None,
+):
+    global cache_dataset
+    global model_data
+    global obs_data
+    global LABELS
+    global JET_COLORMAP
+    global RDBL_COLORMAP
+    global logger
+    global ceil_to_one_significant_digit
+    global generate_controlled_minor_ticks
+    global _unstructured_locator_cache
+    global _unstructured_raster_cache
+    global _canonical_display_raster_cache
+
+    if cache_dataset_value is not cache_dataset:
+        with _unstructured_cache_lock:
+            _unstructured_locator_cache = None
+            _unstructured_raster_cache = None
+            _canonical_display_raster_cache = None
+        clear_unstructured_canonical_profile_cache()
+    cache_dataset = cache_dataset_value
+    model_data = model_data_value
+    obs_data = obs_data_value
+    if labels is not None:
+        LABELS = labels
+    if jet_colormap is not None:
+        JET_COLORMAP = jet_colormap
+    if rdbl_colormap is not None:
+        RDBL_COLORMAP = rdbl_colormap
+    if logger_obj is not None:
+        logger = logger_obj
+    if ceil_to_one_significant_digit_fn is not None:
+        ceil_to_one_significant_digit = ceil_to_one_significant_digit_fn
+    if generate_controlled_minor_ticks_fn is not None:
+        generate_controlled_minor_ticks = generate_controlled_minor_ticks_fn
+
+def _average_perpendicular_neighbors(
+    valid_neighbors: list[dict[str, Any]],
+    num_neighbors: int = 1,
+) -> dict[str, Any]:
+    if len(valid_neighbors) < 2:
+        if valid_neighbors:
+            only_cell = valid_neighbors[0]
+            return {
+                "avg_value": only_cell["value"],
+                "cell1_value": only_cell["value"],
+                "cell1_x": only_cell["center_x"],
+                "cell1_y": only_cell["center_y"],
+                "cell2_value": only_cell["value"],
+                "cell2_x": only_cell["center_x"],
+                "cell2_y": only_cell["center_y"],
+                "success": True,
+                "method": "single_neighbor",
+            }
+        return {
+            "success": False,
+            "avg_value": np.nan,
+            "error": "No valid neighbors",
+        }
+
+    left_neighbors = [neighbor for neighbor in valid_neighbors if neighbor["projection"] < 0]
+    right_neighbors = [neighbor for neighbor in valid_neighbors if neighbor["projection"] > 0]
+
+    if left_neighbors and right_neighbors:
+        left_cells = sorted(left_neighbors, key=lambda item: item["distance"])[
+            :num_neighbors
+        ]
+        right_cells = sorted(right_neighbors, key=lambda item: item["distance"])[
+            :num_neighbors
+        ]
+        selected_cells = left_cells + right_cells
+        selected_ids = {
+            neighbor.get("cell_id", (neighbor["x_idx"], neighbor["y_idx"]))
+            for neighbor in selected_cells
+        }
+        if len(selected_ids) > 1:
+            return {
+                "avg_value": np.mean([neighbor["value"] for neighbor in selected_cells]),
+                "cell1_value": left_cells[0]["value"],
+                "cell1_x": left_cells[0]["center_x"],
+                "cell1_y": left_cells[0]["center_y"],
+                "cell2_value": right_cells[0]["value"],
+                "cell2_x": right_cells[0]["center_x"],
+                "cell2_y": right_cells[0]["center_y"],
+                "success": True,
+                "method": f"{len(left_cells)}_left_{len(right_cells)}_right",
+            }
+
+    nearest = sorted(valid_neighbors, key=lambda item: item["distance"])
+    for cell1, cell2 in zip(nearest[:-1], nearest[1:]):
+        cell1_id = cell1.get("cell_id", (cell1["x_idx"], cell1["y_idx"]))
+        cell2_id = cell2.get("cell_id", (cell2["x_idx"], cell2["y_idx"]))
+        if cell1_id != cell2_id:
+            return {
+                "avg_value": (cell1["value"] + cell2["value"]) / 2,
+                "cell1_value": cell1["value"],
+                "cell1_x": cell1["center_x"],
+                "cell1_y": cell1["center_y"],
+                "cell2_value": cell2["value"],
+                "cell2_x": cell2["center_x"],
+                "cell2_y": cell2["center_y"],
+                "success": True,
+                "method": "two_closest",
+            }
+
+    best_cell = nearest[0]
+    return {
+        "avg_value": best_cell["value"],
+        "cell1_value": best_cell["value"],
+        "cell1_x": best_cell["center_x"],
+        "cell1_y": best_cell["center_y"],
+        "cell2_value": best_cell["value"],
+        "cell2_x": best_cell["center_x"],
+        "cell2_y": best_cell["center_y"],
+        "success": True,
+        "method": "single_fallback",
+    }
+
+
+def find_n_perpendicular_cells(
+    point_coords, perp_direction, x_coords, y_coords, resistivity_slice, num_neighbors=1
+):
+    """Находит две ближайшие ячейки строго по разные стороны от точки профиля"""
+    x_prof, y_prof = point_coords[0], point_coords[1]
+
+    x_centers = (x_coords[:-1] + x_coords[1:]) / 2
+    y_centers = (y_coords[:-1] + y_coords[1:]) / 2
+
+    def find_nearest_cell_index(coord, centers):
+        """Правильный поиск ближайшей ячейки"""
+        distances = np.abs(centers - coord)
+        nearest_idx = np.argmin(distances)
+        return nearest_idx
+
+    try:
+
+        center_x_idx = find_nearest_cell_index(x_prof, x_centers)
+        center_y_idx = find_nearest_cell_index(y_prof, y_centers)
+
+        neighbor_offsets = []
+        for dx in range(-num_neighbors, num_neighbors + 1):
+            for dy in range(-num_neighbors, num_neighbors + 1):
+                neighbor_offsets.append((dx, dy))
+
+        valid_neighbors = []
+
+        for dx, dy in neighbor_offsets:
+            new_x_idx = center_x_idx + dx
+            new_y_idx = center_y_idx + dy
+
+            if 0 <= new_x_idx < len(x_centers) and 0 <= new_y_idx < len(y_centers):
+
+                cell_value = resistivity_slice[new_y_idx, new_x_idx]
+
+                if not (
+                    np.isnan(cell_value) or np.isinf(cell_value) or cell_value <= 0
+                ):
+
+                    cell_center_x = x_centers[new_x_idx]
+                    cell_center_y = y_centers[new_y_idx]
+
+                    to_cell_vector = np.array(
+                        [cell_center_x - x_prof, cell_center_y - y_prof]
+                    )
+
+                    projection = np.dot(to_cell_vector, perp_direction)
+                    distance_to_profile = np.linalg.norm(to_cell_vector)
+
+                    neighbor_info = {
+                        "x_idx": new_x_idx,
+                        "y_idx": new_y_idx,
+                        "center_x": cell_center_x,
+                        "center_y": cell_center_y,
+                        "value": cell_value,
+                        "projection": projection,
+                        "distance": distance_to_profile,
+                        "offset": (dx, dy),
+                    }
+
+                    valid_neighbors.append(neighbor_info)
+
+        return _average_perpendicular_neighbors(valid_neighbors, num_neighbors)
+
+    except Exception as e:
+        logger.exception(f"Ошибка в поиске ячеек: {e}")
+        return {"success": False, "avg_value": np.nan, "error": str(e)}
+
+
+def _sample_profile_polyline(
+    profile_points: np.ndarray,
+    sample_distance: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    sampled_points = [np.asarray(profile_points[0], dtype=float)]
+    sampled_distances = [0.0]
+    for start_point, end_point in zip(profile_points[:-1], profile_points[1:]):
+        segment = np.asarray(end_point, dtype=float) - np.asarray(start_point, dtype=float)
+        segment_length = float(np.linalg.norm(segment))
+        sample_count = max(1, int(segment_length / sample_distance))
+        for sample_index in range(1, sample_count + 1):
+            point = np.asarray(start_point, dtype=float) + (
+                sample_index / sample_count
+            ) * segment
+            sampled_distances.append(
+                sampled_distances[-1]
+                + float(np.linalg.norm(point - sampled_points[-1]))
+            )
+            sampled_points.append(point)
+    return np.asarray(sampled_points), np.asarray(sampled_distances)
+
+
+def _is_homogeneous_tetrahedral_grid(dataset) -> bool:
+    if dataset is None or not dataset.IsA("vtkUnstructuredGrid"):
+        return False
+    cell_types = dataset.GetCellTypesArray()
+    if cell_types is None or cell_types.GetNumberOfTuples() == 0:
+        return False
+    return bool(np.all(vtk_to_numpy(cell_types) == vtk.VTK_TETRA))
+
+
+def _tetrahedral_sample_distance(dataset) -> float:
+    cell_count = int(dataset.GetNumberOfCells())
+    cells = vtk_to_numpy(dataset.GetCells().GetData())
+    if cells.size != cell_count * 5:
+        raise ValueError("Tetra heatmap requires four-node cells")
+    cells = cells.reshape((cell_count, 5))
+    if not np.all(cells[:, 0] == 4):
+        raise ValueError("Tetra heatmap requires four-node cells")
+
+    sample_count = min(cell_count, 50_000)
+    sample_indices = np.linspace(0, cell_count - 1, sample_count, dtype=np.int64)
+    points = vtk_to_numpy(dataset.GetPoints().GetData())
+    sampled_cells = points[cells[sample_indices, 1:]]
+    horizontal_spans = np.ptp(sampled_cells[:, :, :2], axis=1).max(axis=1)
+    positive_spans = horizontal_spans[
+        np.isfinite(horizontal_spans) & (horizontal_spans > 0.0)
+    ]
+    if positive_spans.size == 0:
+        raise ValueError("Tetra horizontal cell size could not be determined")
+    return max(float(np.quantile(positive_spans, 0.1)) * 0.5, 1e-6)
+
+
+def _hexahedral_sample_distance(dataset) -> float:
+    cell_count = int(dataset.GetNumberOfCells())
+    cells = vtk_to_numpy(dataset.GetCells().GetData())
+    if cells.size != cell_count * 9:
+        raise ValueError("DHEXA heatmap requires hexahedral cells")
+    cells = cells.reshape((cell_count, 9))
+    if not np.all(cells[:, 0] == 8):
+        raise ValueError("DHEXA heatmap requires hexahedral cells")
+
+    points = vtk_to_numpy(dataset.GetPoints().GetData())
+    cell_points = points[cells[:, 1:]]
+    x_widths = np.ptp(cell_points[:, :, 0], axis=1)
+    y_widths = np.ptp(cell_points[:, :, 1], axis=1)
+    positive_widths = np.concatenate(
+        (x_widths[x_widths > 0.0], y_widths[y_widths > 0.0])
+    )
+    if positive_widths.size == 0:
+        raise ValueError("DHEXA horizontal cell size could not be determined")
+    return max(float(np.min(positive_widths)) * 0.5, 1e-6)
+
+
+def _limit_unstructured_raster_step(
+    sample_distance: float,
+    profile_length: float,
+    max_depth: float,
+) -> float:
+    column_count = max(int(np.ceil(profile_length / sample_distance)) + 1, 2)
+    depth_count = max(int(np.ceil(max_depth / sample_distance)), 1)
+    pixel_count = column_count * depth_count
+    if pixel_count <= _UNSTRUCTURED_HEATMAP_MAX_PIXELS:
+        return sample_distance
+    return sample_distance * np.sqrt(pixel_count / _UNSTRUCTURED_HEATMAP_MAX_PIXELS)
+
+
+def _unstructured_dataset_cache_key(dataset) -> tuple[int, int, int, int]:
+    resistivity_array = dataset.GetCellData().GetArray("resistivity")
+    resistivity_mtime = (
+        int(resistivity_array.GetMTime()) if resistivity_array is not None else -1
+    )
+    return (
+        id(dataset),
+        int(dataset.GetPoints().GetMTime()),
+        int(dataset.GetCells().GetMTime()),
+        resistivity_mtime,
+    )
+
+
+def _get_unstructured_sampling_cache(dataset) -> dict[str, Any]:
+    global _unstructured_locator_cache
+
+    dataset_key = _unstructured_dataset_cache_key(dataset)
+    with _unstructured_cache_lock:
+        if (
+            _unstructured_locator_cache is not None
+            and _unstructured_locator_cache[0] == dataset_key
+        ):
+            return _unstructured_locator_cache[1]
+
+        locator = vtk.vtkCellTreeLocator()
+        locator.SetDataSet(dataset)
+        locator.BuildLocator()
+
+        centers = np.asarray(pv.wrap(dataset).cell_centers().points, dtype=float)
+        resistivity_array = dataset.GetCellData().GetArray("resistivity")
+        if resistivity_array is None:
+            raise ValueError("Unstructured cell-data resistivity was not found")
+        resistivity = vtk_to_numpy(resistivity_array).astype(float, copy=False)
+        air = np.isfinite(resistivity) & (resistivity >= AIR_RESISTIVITY_MIN)
+        valid = np.isfinite(resistivity) & (resistivity > 0.0) & ~air
+        bounds = np.asarray(dataset.GetBounds(), dtype=float)
+        points_dtype = vtk_to_numpy(dataset.GetPoints().GetData()).dtype
+        tolerances = _coordinate_tolerances(bounds[:4], points_dtype)
+        cache = {
+            "dataset": dataset,
+            "locator": locator,
+            "centers": centers,
+            "resistivity": resistivity,
+            "air": air,
+            "valid": valid,
+            "bounds": bounds,
+            "tolerances": tolerances,
+            "homogeneous_tetra": _is_homogeneous_tetrahedral_grid(dataset),
+            "max_ray_distance": float(np.hypot(bounds[1] - bounds[0], bounds[3] - bounds[2])),
+        }
+        _unstructured_locator_cache = (dataset_key, cache)
+        return cache
+
+
+def _unstructured_earth_top_z(dataset) -> float:
+    resistivity_array = dataset.GetCellData().GetArray("resistivity")
+    if resistivity_array is None:
+        return 0.0
+    resistivity = vtk_to_numpy(resistivity_array).astype(float, copy=False)
+    earth_cell_ids = np.flatnonzero(
+        np.isfinite(resistivity)
+        & (resistivity > 0.0)
+        & (resistivity < AIR_RESISTIVITY_MIN)
+    )
+    if earth_cell_ids.size == 0:
+        return 0.0
+    earth_grid = pv.wrap(dataset).extract_cells(earth_cell_ids)
+    return min(float(earth_grid.bounds[4]), 0.0)
+
+
+def _unstructured_cell_exit(
+    sampling_cache: dict[str, Any],
+    cell_id: int,
+    point_inside: np.ndarray,
+    direction: np.ndarray,
+) -> np.ndarray | None:
+    tolerance = float(sampling_cache["tolerances"]["boundary"])
+    far_point = point_inside + direction * (
+        float(sampling_cache["max_ray_distance"]) + 32.0 * tolerance
+    )
+    cell = sampling_cache["dataset"].GetCell(int(cell_id))
+    closest_distance = np.inf
+    closest_exit = None
+    for face_index in range(cell.GetNumberOfFaces()):
+        face = cell.GetFace(face_index)
+        line_t = vtk.mutable(0.0)
+        intersection = [0.0, 0.0, 0.0]
+        parametric = [0.0, 0.0, 0.0]
+        sub_id = vtk.mutable(0)
+        hit = face.IntersectWithLine(
+            point_inside,
+            far_point,
+            tolerance,
+            line_t,
+            intersection,
+            parametric,
+            sub_id,
+        )
+        if not hit:
+            continue
+        exit_point = np.asarray(intersection, dtype=float)
+        distance = float(np.dot(exit_point - point_inside, direction))
+        if tolerance < distance < closest_distance:
+            closest_distance = distance
+            closest_exit = exit_point
+    return closest_exit
+
+
+def _unstructured_initial_step(
+    sampling_cache: dict[str, Any],
+    line_origin: np.ndarray,
+    direction: np.ndarray,
+) -> tuple[int, np.ndarray, np.ndarray] | None:
+    locator = sampling_cache["locator"]
+    boundary_tolerance = float(sampling_cache["tolerances"]["boundary"])
+    base_id = int(locator.FindCell(line_origin))
+    probe = line_origin + 0.5 * boundary_tolerance * direction
+    probe_id = int(locator.FindCell(probe))
+    if sampling_cache["homogeneous_tetra"]:
+        candidates = [(probe_id, probe)]
+        if base_id != probe_id:
+            candidates.append((base_id, line_origin))
+        for cell_id, point_inside in candidates:
+            if cell_id < 0:
+                continue
+            exit_point = _unstructured_cell_exit(
+                sampling_cache,
+                cell_id,
+                np.asarray(point_inside, dtype=float),
+                direction,
+            )
+            if exit_point is not None:
+                midpoint = 0.5 * (line_origin + exit_point)
+                owner_id = int(locator.FindCell(midpoint))
+                if owner_id >= 0:
+                    return owner_id, midpoint, exit_point
+    seed_id = probe_id if probe_id >= 0 else base_id
+    return _unstructured_ray_step(
+        sampling_cache,
+        line_origin,
+        direction,
+        skip_cell_id=None,
+        seed_cell_id=seed_id,
+    )
+
+
+def _unstructured_ray_step(
+    sampling_cache: dict[str, Any],
+    interval_start: np.ndarray,
+    direction: np.ndarray,
+    *,
+    skip_cell_id: int | None,
+    seed_cell_id: int,
+) -> tuple[int, np.ndarray, np.ndarray] | None:
+    locator = sampling_cache["locator"]
+    tolerance = float(sampling_cache["tolerances"]["boundary"])
+    seed_length = 0.0
+    if seed_cell_id >= 0:
+        seed_cell = sampling_cache["dataset"].GetCell(seed_cell_id)
+        seed_points = vtk_to_numpy(seed_cell.GetPoints().GetData()).astype(
+            float, copy=False
+        )
+        vertex_offsets = seed_points[:, None, :] - seed_points[None, :, :]
+        seed_length = float(np.sqrt(np.max(np.sum(vertex_offsets**2, axis=2))))
+    search_distance = max(seed_length, 16.0 * tolerance)
+    maximum_distance = float(sampling_cache["max_ray_distance"])
+
+    while search_distance <= 2.0 * maximum_distance:
+        line_end = interval_start + search_distance * direction
+        hit_points = vtk.vtkPoints()
+        hit_cell_ids = vtk.vtkIdList()
+        locator.IntersectWithLine(
+            interval_start,
+            line_end,
+            0.25 * tolerance,
+            hit_points,
+            hit_cell_ids,
+        )
+        event_distances = [0.0, search_distance]
+        for index in range(hit_points.GetNumberOfPoints()):
+            hit_point = np.asarray(hit_points.GetPoint(index), dtype=float)
+            distance = float(np.dot(hit_point - interval_start, direction))
+            if 0.0 < distance < search_distance:
+                event_distances.append(distance)
+        events = _deduplicate_events(event_distances, tolerance)
+        for start, end in zip(events[:-1], events[1:]):
+            if end - start <= tolerance:
+                continue
+            midpoint_distance = 0.5 * (float(start) + float(end))
+            midpoint = interval_start + midpoint_distance * direction
+            owner_id = int(locator.FindCell(midpoint))
+            if owner_id < 0:
+                return None
+            if owner_id == skip_cell_id:
+                continue
+            exit_point = interval_start + float(end) * direction
+            return owner_id, midpoint, exit_point
+        if search_distance >= maximum_distance:
+            return None
+        search_distance = min(2.0 * search_distance, maximum_distance)
+    return None
+
+
+def _unstructured_next_step(
+    sampling_cache: dict[str, Any],
+    current_id: int,
+    exit_point: np.ndarray,
+    direction: np.ndarray,
+) -> tuple[int, np.ndarray, np.ndarray] | None:
+    locator = sampling_cache["locator"]
+    perturbation = float(sampling_cache["tolerances"]["perturbation"])
+    if sampling_cache["homogeneous_tetra"]:
+        for multiplier in (2.0, 4.0, 8.0, 16.0):
+            point_inside = np.asarray(exit_point, dtype=float) + (
+                multiplier * perturbation * direction
+            )
+            cell_id = int(locator.FindCell(point_inside))
+            if cell_id < 0 or cell_id == current_id:
+                continue
+            next_exit = _unstructured_cell_exit(
+                sampling_cache,
+                cell_id,
+                point_inside,
+                direction,
+            )
+            if next_exit is not None:
+                midpoint = 0.5 * (np.asarray(exit_point, dtype=float) + next_exit)
+                owner_id = int(locator.FindCell(midpoint))
+                if owner_id >= 0 and owner_id != current_id:
+                    return owner_id, midpoint, next_exit
+    probe = np.asarray(exit_point, dtype=float) + perturbation * direction
+    seed_cell_id = int(locator.FindCell(probe))
+    return _unstructured_ray_step(
+        sampling_cache,
+        probe,
+        direction,
+        skip_cell_id=current_id,
+        seed_cell_id=seed_cell_id,
+    )
+
+
+def _sample_unstructured_profile_point(
+    sampling_cache: dict[str, Any],
+    point: np.ndarray,
+    normal: np.ndarray,
+    *,
+    hide_air_cells: bool = True,
+) -> dict[str, Any]:
+    point = np.asarray(point, dtype=float)
+    normal_xy = np.asarray(normal, dtype=float)
+    normal_xy /= np.linalg.norm(normal_xy)
+    direction = np.array([normal_xy[0], normal_xy[1], 0.0], dtype=float)
+    tangent = np.array([normal_xy[1], -normal_xy[0], 0.0], dtype=float)
+    tolerances = sampling_cache["tolerances"]
+    line_origin = point + float(tolerances["perturbation"]) * tangent
+
+    left_start = _unstructured_initial_step(sampling_cache, line_origin, -direction)
+    right_start = _unstructured_initial_step(sampling_cache, line_origin, direction)
+    initial_steps = [step for step in (left_start, right_start) if step is not None]
+    central_candidates = []
+    seen_initial: set[int] = set()
+    for cell_id, _, _ in initial_steps:
+        if cell_id in seen_initial:
+            continue
+        seen_initial.add(cell_id)
+        center = sampling_cache["centers"][cell_id]
+        projection = float(np.dot(center[:2] - point[:2], normal_xy))
+        if abs(projection) <= float(tolerances["central"]):
+            central_candidates.append(
+                (abs(projection), float(np.linalg.norm(center - point)), cell_id)
+            )
+    valid = sampling_cache["valid"]
+    resistivity = sampling_cache["resistivity"]
+    for _, _, cell_id in sorted(central_candidates):
+        if valid[cell_id] or (
+            sampling_cache["air"][cell_id] and not hide_air_cells
+        ):
+            return {
+                "central": cell_id,
+                "left": None,
+                "right": None,
+                "log10_rho": _finalize_profile_log10(
+                    central=float(resistivity[cell_id])
+                ),
+                "visited_left": 0,
+                "visited_right": 0,
+                "containing_noncentral": False,
+            }
+
+    def walk_side(
+        start: tuple[int, np.ndarray, np.ndarray] | None,
+        side_direction: np.ndarray,
+        sign: int,
+    ) -> tuple[int | None, int]:
+        step = start
+        visited: set[int] = set()
+        while step is not None:
+            cell_id, _, exit_point = step
+            if cell_id in visited:
+                break
+            visited.add(cell_id)
+            is_air = bool(sampling_cache["air"][cell_id])
+            if is_air and hide_air_cells:
+                break
+            center = sampling_cache["centers"][cell_id]
+            projection = float(np.dot(center[:2] - point[:2], normal_xy))
+            if (
+                (sampling_cache["valid"][cell_id] or (is_air and not hide_air_cells))
+                and sign * projection > float(tolerances["central"])
+            ):
+                return cell_id, len(visited)
+            step = _unstructured_next_step(
+                sampling_cache,
+                cell_id,
+                exit_point,
+                side_direction,
+            )
+        return None, len(visited)
+
+    left_id, visited_left = walk_side(left_start, -direction, -1)
+    right_id, visited_right = walk_side(right_start, direction, 1)
+    left_value = None if left_id is None else float(resistivity[left_id])
+    right_value = None if right_id is None else float(resistivity[right_id])
+    containing_id = int(sampling_cache["locator"].FindCell(line_origin))
+    return {
+        "central": None,
+        "left": left_id,
+        "right": right_id,
+        "log10_rho": _finalize_profile_log10(left=left_value, right=right_value),
+        "visited_left": visited_left,
+        "visited_right": visited_right,
+        "containing_noncentral": containing_id >= 0
+        and containing_id in (left_id, right_id),
+    }
+
+
+def _sample_unstructured_profile_values(
+    dataset,
+    profile_points: np.ndarray,
+    perpendicular_directions: np.ndarray,
+    depth_centers: np.ndarray,
+    *,
+    hide_air_cells: bool = True,
+):
+    sampling_cache = _get_unstructured_sampling_cache(dataset)
+    profile_count = int(profile_points.shape[0])
+    depth_count = int(depth_centers.size)
+    heatmap = np.full((depth_count, profile_count), np.nan, dtype=float)
+    for depth_index, z_value in enumerate(depth_centers):
+        for profile_index, (profile_point, normal) in enumerate(
+            zip(profile_points, perpendicular_directions)
+        ):
+            point = np.array([profile_point[0], profile_point[1], z_value], dtype=float)
+            sample = _sample_unstructured_profile_point(
+                sampling_cache,
+                point,
+                normal,
+                hide_air_cells=hide_air_cells,
+            )
+            heatmap[depth_index, profile_index] = float(sample["log10_rho"])
+    return heatmap
+
+
+def _build_unstructured_profile_heatmap_figure(
+    *,
+    heatmap_data: np.ndarray,
+    profile_distances: np.ndarray,
+    sample_distance: float,
+    depth_edges: np.ndarray,
+    station_distances: np.ndarray,
+    ordered_profile_stations: list[StationData],
+    is_manual_profile: bool,
+    color_range,
+    colorscale,
+    equal_axis_scale: bool,
+    status_name: str,
+    depth_count_label: str,
+    x_render_edges: np.ndarray | None = None,
+    x_axis_range_override: list[float] | None = None,
+    y_axis_range_override: list[float] | None = None,
+    uirevision: str | None = None,
+    compact_transport: bool = False,
+    status_text: str | None = None,
+):
+    if x_render_edges is None:
+        x_cell_centers = np.asarray(profile_distances, dtype=float)
+        x_render_edges = _plotly_heatmap_edges_from_centers(
+            x_cell_centers,
+            float(sample_distance),
+        )
+    else:
+        x_render_edges = np.asarray(x_render_edges, dtype=float)
+    x_axis_range = x_axis_range_override or _profile_heatmap_x_axis_range(
+        heatmap_data, x_render_edges, station_distances
+    )
+
+    finite_values = heatmap_data[np.isfinite(heatmap_data)]
+    if color_range is not None:
+        color_min = np.log10(float(color_range[0]))
+        color_max = np.log10(float(color_range[1]))
+    elif finite_values.size:
+        color_min = float(np.min(finite_values))
+        color_max = float(np.max(finite_values))
+    else:
+        color_min, color_max = 0.0, 4.0
+    if compact_transport:
+        plot_data = np.asarray(heatmap_data, dtype=np.float32)
+        linear_text = None
+        hovertemplate = (
+            "<b>\u0420\u0430\u0441\u0441\u0442\u043e\u044f\u043d\u0438\u0435:</b> %{x:.2f} \u043a\u043c<br>"
+            "<b>\u0413\u043b\u0443\u0431\u0438\u043d\u0430:</b> %{y:.2f} \u043a\u043c<br>"
+            "<b>\u03c1:</b> 10<sup>%{z:.2f}</sup> \u041e\u043c\u00b7\u043c<extra></extra>"
+        )
+    else:
+        plot_data = heatmap_data
+        linear_text = np.where(
+            np.isnan(heatmap_data),
+            "",
+            np.char.mod("%g", 10**heatmap_data),
+        )
+        hovertemplate = (
+            "<b>\u0420\u0430\u0441\u0441\u0442\u043e\u044f\u043d\u0438\u0435:</b> %{x:.2f} \u043a\u043c<br>"
+            "<b>\u0413\u043b\u0443\u0431\u0438\u043d\u0430:</b> %{y:.2f} \u043a\u043c<br>"
+            "<b>log10(\u03c1):</b> %{z:.2f}<br>"
+            "<b>\u03c1:</b> %{text} \u041e\u043c\u00b7\u043c<extra></extra>"
+        )
+
+    fig = go.Figure(
+        data=go.Heatmap(
+            z=plot_data,
+            x=x_render_edges,
+            y=depth_edges,
+            text=linear_text,
+            colorscale=colorscale,
+            xgap=0,
+            ygap=0,
+            zmin=color_min,
+            zmax=color_max,
+            colorbar={
+                "title": f"{LABELS['rho']}<br><sub>   </sub>",
+                "tickmode": "array",
+                "tickvals": np.linspace(color_min, color_max, 6),
+                "ticktext": [
+                    f"{10**value:.0f}" if 10**value >= 1 else f"{10**value:.2f}"
+                    for value in np.linspace(color_min, color_max, 6)
+                ],
+                "len": 0.7,
+                "thickness": 15,
+                "x": 1.02,
+                "xanchor": "left",
+            },
+            hoverongaps=False,
+            hovertemplate=hovertemplate,
+        )
+    )
+
+    surface_depth = float(depth_edges[0])
+    bottom_depth = float(depth_edges[-1])
+    depth_span = max(abs(bottom_depth - surface_depth), 1e-6)
+    marker_offset = min(max(depth_span * 0.025, 0.04), 0.18)
+    xaxis_config = {
+        "title": LABELS["distance"],
+        "range": x_axis_range,
+        "ticks": "outside",
+        "showgrid": False,
+        "linecolor": "black",
+    }
+    yaxis_config = {
+        "title": "\u0413\u043b\u0443\u0431\u0438\u043d\u0430, \u043a\u043c",
+        "range": y_axis_range_override
+        or [bottom_depth, surface_depth - marker_offset * 1.8],
+        "ticks": "outside",
+        "showgrid": False,
+        "mirror": True,
+        "linecolor": "black",
+    }
+    if equal_axis_scale:
+        xaxis_config.update(
+            scaleanchor="y",
+            scaleratio=1,
+            constrain="domain",
+            constraintoward="left",
+        )
+        yaxis_config.update(constrain="domain", constraintoward="top")
+    fig.update_layout(
+        xaxis=xaxis_config,
+        yaxis=yaxis_config,
+        uirevision=uirevision
+        or _profile_heatmap_uirevision(x_render_edges, depth_edges, equal_axis_scale),
+        autosize=True,
+        margin={"l": 55, "r": 95, "t": 45, "b": 72},
+        plot_bgcolor="white",
+        paper_bgcolor="white",
+    )
+    _add_profile_station_markers(
+        fig,
+        heatmap_data=heatmap_data,
+        x_cell_edges=x_render_edges,
+        y_cell_edges=depth_edges,
+        station_distances=station_distances,
+        ordered_profile_stations=ordered_profile_stations,
+    )
+
+    status = status_text or (
+        f"\u2705 {status_name} heatmap: {profile_distances.size} "
+        f"\u0442\u043e\u0447\u0435\u043a \u043f\u0440\u043e\u0444\u0438\u043b\u044f, "
+        f"{depth_edges.size - 1} {depth_count_label}, "
+        f"{len(ordered_profile_stations)} \u0441\u0442\u0430\u043d\u0446\u0438\u0439"
+    )
+    return fig, status
+
+
+def _unstructured_raster_cache_key(
+    *,
+    dataset,
+    mesh_name: str,
+    profile_points_2d: np.ndarray,
+    station_distances: np.ndarray,
+    profile_axis: np.ndarray,
+    is_manual_profile: bool,
+    sample_distance: float | None,
+    hide_air_cells: bool,
+):
+    return (
+        _unstructured_dataset_cache_key(dataset),
+        mesh_name,
+        np.asarray(profile_points_2d, dtype=float).tobytes(),
+        np.asarray(station_distances, dtype=float).tobytes(),
+        np.asarray(profile_axis, dtype=float).tobytes(),
+        bool(is_manual_profile),
+        repr(sample_distance),
+        bool(hide_air_cells),
+    )
+
+
+def _get_unstructured_profile_raster(
+    *,
+    dataset,
+    mesh_name: str,
+    profile_points_2d: np.ndarray,
+    station_distances: np.ndarray,
+    profile_axis: np.ndarray,
+    is_manual_profile: bool,
+    sample_distance: float | None,
+    max_depth_auto: bool,
+    max_depth: float | None,
+    hide_air_cells: bool,
+):
+    global _unstructured_raster_cache
+
+    default_depth = estimate_profile_heatmap_max_depth()
+    plot_depth = default_depth if max_depth_auto else max_depth
+    if (
+        plot_depth is None
+        or not np.isfinite(float(plot_depth))
+        or float(plot_depth) <= 0.0
+    ):
+        raise ValueError(f"{mesh_name} heatmap depth could not be determined")
+    plot_depth = float(plot_depth)
+
+    raster_key = _unstructured_raster_cache_key(
+        dataset=dataset,
+        mesh_name=mesh_name,
+        profile_points_2d=profile_points_2d,
+        station_distances=station_distances,
+        profile_axis=profile_axis,
+        is_manual_profile=is_manual_profile,
+        sample_distance=sample_distance,
+        hide_air_cells=hide_air_cells,
+    )
+    with _unstructured_cache_lock:
+        cache_matches = (
+            _unstructured_raster_cache is not None
+            and _unstructured_raster_cache[0] == raster_key
+        )
+        if cache_matches:
+            raster_cache = _unstructured_raster_cache[1]
+        else:
+            if sample_distance is None:
+                sample_distance = (
+                    _tetrahedral_sample_distance(dataset)
+                    if mesh_name == "Tetra"
+                    else _hexahedral_sample_distance(dataset)
+                )
+            sample_distance = float(sample_distance)
+            profile_length = float(
+                np.sum(np.linalg.norm(np.diff(profile_points_2d, axis=0), axis=1))
+            )
+            top_z = _unstructured_earth_top_z(dataset)
+            stable_depth = (
+                float(default_depth)
+                if default_depth is not None
+                and np.isfinite(float(default_depth))
+                and float(default_depth) > top_z
+                else max(float(dataset.GetBounds()[5]), plot_depth)
+            )
+            sample_distance = _limit_unstructured_raster_step(
+                sample_distance,
+                profile_length,
+                stable_depth - top_z,
+            )
+
+            profile_line_points, profile_distances = _sample_profile_polyline(
+                profile_points_2d,
+                sample_distance,
+            )
+            station_distances_plot = np.asarray(station_distances, dtype=float)
+            profile_line_points, profile_distances = (
+                _trim_manual_profile_samples_to_station_span(
+                    profile_line_points,
+                    profile_distances,
+                    station_distances,
+                    sample_distance,
+                    is_manual_profile,
+                )
+            )
+            if is_manual_profile and profile_distances.size > 0:
+                distance_offset = float(profile_distances[0])
+                profile_distances = profile_distances - distance_offset
+                station_distances_plot = station_distances_plot - distance_offset
+            perpendicular_directions = _local_perpendicular_directions(
+                profile_line_points,
+                profile_axis,
+            )
+            raster_cache = {
+                "heatmap_data": np.empty((0, profile_line_points.shape[0]), dtype=float),
+                "profile_points": profile_line_points,
+                "profile_distances": profile_distances,
+                "perpendicular_directions": perpendicular_directions,
+                "sample_distance": sample_distance,
+                "top_z": top_z,
+                "station_distances": station_distances_plot,
+            }
+            _unstructured_raster_cache = (raster_key, raster_cache)
+
+        sample_distance = float(raster_cache["sample_distance"])
+        top_z = float(raster_cache["top_z"])
+        vertical_span = plot_depth - top_z
+        if vertical_span <= 0.0:
+            raise ValueError(f"{mesh_name} heatmap depth range is empty")
+        required_rows = max(int(np.ceil(vertical_span / sample_distance)), 1)
+        heatmap_data = raster_cache["heatmap_data"]
+        calculated_rows = int(heatmap_data.shape[0])
+        if required_rows > calculated_rows:
+            new_depth_indices = np.arange(calculated_rows, required_rows, dtype=float)
+            new_depth_centers = top_z + (new_depth_indices + 0.5) * sample_distance
+            new_rows = _sample_unstructured_profile_values(
+                dataset,
+                raster_cache["profile_points"],
+                raster_cache["perpendicular_directions"],
+                new_depth_centers,
+                hide_air_cells=hide_air_cells,
+            )
+            heatmap_data = np.vstack((heatmap_data, new_rows))
+            raster_cache["heatmap_data"] = heatmap_data
+
+        heatmap_data = heatmap_data[:required_rows]
+        depth_edges = top_z + np.arange(required_rows + 1, dtype=float) * sample_distance
+        depth_edges[-1] = plot_depth
+        populated_rows = np.flatnonzero(np.any(np.isfinite(heatmap_data), axis=1))
+        if populated_rows.size and populated_rows[0] > 0:
+            first_row = int(populated_rows[0])
+            heatmap_data = heatmap_data[first_row:]
+            depth_edges = depth_edges[first_row:]
+
+        return (
+            heatmap_data,
+            raster_cache["profile_distances"],
+            sample_distance,
+            depth_edges,
+            raster_cache["station_distances"],
+        )
+
+
+def _create_legacy_unstructured_profile_heatmap_plotly(
+    *,
+    station_dataset: MTDataset,
+    sample_distance: float | None,
+    max_depth_auto: bool,
+    max_depth: float | None,
+    color_range,
+    colorscale,
+    active_profile,
+    hide_air_cells: bool,
+    equal_axis_scale: bool,
+):
+    is_tetrahedral = _is_homogeneous_tetrahedral_grid(cache_dataset)
+    mesh_name = "Tetra" if is_tetrahedral else "DHexa"
+    cell_count = int(cache_dataset.GetNumberOfCells())
+
+    if not is_tetrahedral:
+        cells = vtk_to_numpy(cache_dataset.GetCells().GetData())
+        if cells.size != cell_count * 9:
+            raise ValueError("DHEXA heatmap requires hexahedral cells")
+        cells = cells.reshape((cell_count, 9))
+        if not np.all(cells[:, 0] == 8):
+            raise ValueError("DHEXA heatmap requires hexahedral cells")
+
+    resistivity_array = cache_dataset.GetCellData().GetArray("resistivity")
+    if (
+        resistivity_array is None
+        or resistivity_array.GetNumberOfTuples() != cell_count
+    ):
+        raise ValueError(f"{mesh_name} cell-data resistivity was not found")
+
+    (
+        ordered_profile_stations,
+        profile_points_2d,
+        station_distances,
+        profile_axis,
+        is_manual_profile,
+    ) = _resolve_heatmap_profile_context(station_dataset, active_profile)
+    if profile_points_2d.size == 0:
+        raise ValueError("Profile points could not be ordered")
+
+    (
+        heatmap_data,
+        profile_distances,
+        effective_sample_distance,
+        depth_edges,
+        station_distances_plot,
+    ) = _get_unstructured_profile_raster(
+        dataset=cache_dataset,
+        mesh_name=mesh_name,
+        profile_points_2d=profile_points_2d,
+        station_distances=station_distances,
+        profile_axis=profile_axis,
+        is_manual_profile=is_manual_profile,
+        sample_distance=sample_distance,
+        max_depth_auto=max_depth_auto,
+        max_depth=max_depth,
+        hide_air_cells=hide_air_cells,
+    )
+
+    return _build_unstructured_profile_heatmap_figure(
+        heatmap_data=heatmap_data,
+        profile_distances=profile_distances,
+        sample_distance=effective_sample_distance,
+        depth_edges=depth_edges,
+        station_distances=station_distances_plot,
+        ordered_profile_stations=ordered_profile_stations,
+        is_manual_profile=is_manual_profile,
+        color_range=color_range,
+        colorscale=colorscale,
+        equal_axis_scale=equal_axis_scale,
+        status_name=mesh_name,
+        depth_count_label="\u0443\u0440\u043e\u0432\u043d\u0435\u0439 \u0433\u043b\u0443\u0431\u0438\u043d\u044b",
+    )
+
+
+
+
+def _profile_heatmap_viewport_from_relayout(relayout_data: Any) -> dict[str, Any] | None:
+    if not isinstance(relayout_data, dict):
+        return None
+
+    viewport: dict[str, Any] = {}
+    for axis_name, viewport_name in (("xaxis", "x"), ("yaxis", "y")):
+        if relayout_data.get(f"{axis_name}.autorange") is True:
+            viewport[viewport_name] = None
+            continue
+        direct_range = relayout_data.get(f"{axis_name}.range")
+        if isinstance(direct_range, (list, tuple)) and len(direct_range) == 2:
+            values = direct_range
+        else:
+            range_start = relayout_data.get(f"{axis_name}.range[0]")
+            range_end = relayout_data.get(f"{axis_name}.range[1]")
+            if range_start is None or range_end is None:
+                continue
+            values = (range_start, range_end)
+        try:
+            lower, upper = sorted(float(value) for value in values)
+        except (TypeError, ValueError):
+            continue
+        if np.isfinite(lower) and np.isfinite(upper) and lower < upper:
+            viewport[viewport_name] = (lower, upper)
+    return viewport or None
+
+
+def _canonical_profile_display_viewport(
+    canonical,
+    station_distances: np.ndarray,
+    is_manual_profile: bool,
+    plot_depth: float,
+    viewport: dict[str, Any] | None,
+) -> dict[str, Any]:
+    profile_segments = np.diff(canonical.profile_vertices, axis=0)
+    profile_length = float(np.sum(np.linalg.norm(profile_segments, axis=1)))
+    s_start, s_end = 0.0, profile_length
+    finite_station_distances = np.asarray(station_distances, dtype=float)
+    finite_station_distances = finite_station_distances[
+        np.isfinite(finite_station_distances)
+    ]
+    if is_manual_profile and finite_station_distances.size >= 2:
+        station_start = float(np.min(finite_station_distances))
+        station_end = float(np.max(finite_station_distances))
+        if station_end > station_start:
+            s_start = max(s_start, station_start)
+            s_end = min(s_end, station_end)
+
+    z_start = float(canonical.diagnostics["z_range"][0])
+    z_end = float(plot_depth)
+    if s_end <= s_start or z_end <= z_start:
+        raise ValueError("Canonical heatmap viewport is empty")
+
+    raster_s_start, raster_s_end = s_start, s_end
+    raster_z_start, raster_z_end = z_start, z_end
+    if viewport is not None:
+        x_range = viewport.get("x")
+        if x_range is not None:
+            raster_s_start = max(s_start, float(x_range[0]) + s_start)
+            raster_s_end = min(s_end, float(x_range[1]) + s_start)
+        y_range = viewport.get("y")
+        if y_range is not None:
+            raster_z_start = max(z_start, float(y_range[0]))
+            raster_z_end = min(z_end, float(y_range[1]))
+    if raster_s_end <= raster_s_start:
+        raster_s_start, raster_s_end = s_start, s_end
+    if raster_z_end <= raster_z_start:
+        raster_z_start, raster_z_end = z_start, z_end
+
+    zoomed = not (
+        np.isclose(raster_s_start, s_start)
+        and np.isclose(raster_s_end, s_end)
+        and np.isclose(raster_z_start, z_start)
+        and np.isclose(raster_z_end, z_end)
+    )
+    return {
+        "full": (s_start, s_end, z_start, z_end),
+        "raster": (raster_s_start, raster_s_end, raster_z_start, raster_z_end),
+        "chainage_offset": s_start,
+        "zoomed": zoomed,
+    }
+
+
+def _get_canonical_profile_display_raster(
+    canonical,
+    *,
+    s_min: float,
+    s_max: float,
+    z_min: float,
+    z_max: float,
+    width_px: int,
+    height_px: int,
+    hide_air_cells: bool,
+):
+    global _canonical_display_raster_cache
+
+    key = (
+        id(canonical),
+        float(s_min),
+        float(s_max),
+        float(z_min),
+        float(z_max),
+        int(width_px),
+        int(height_px),
+        bool(hide_air_cells),
+    )
+    with _unstructured_cache_lock:
+        if (
+            _canonical_display_raster_cache is not None
+            and _canonical_display_raster_cache[0] == key
+            and _canonical_display_raster_cache[1] is canonical
+        ):
+            logger.info(
+                "Canonical profile display raster cache hit: %dx%d",
+                width_px,
+                height_px,
+            )
+            return _canonical_display_raster_cache[2]
+        raster = _rasterize_canonical_profile_slice(
+            canonical,
+            s_min=s_min,
+            s_max=s_max,
+            z_min=z_min,
+            z_max=z_max,
+            width_px=width_px,
+            height_px=height_px,
+            hide_air_cells=hide_air_cells,
+        )
+        _canonical_display_raster_cache = (key, canonical, raster)
+        logger.info(
+            "Canonical profile display raster: %dx%d",
+            width_px,
+            height_px,
+        )
+        return raster
+
+
+def _create_unstructured_profile_heatmap_plotly(
+    *,
+    station_dataset: MTDataset,
+    sample_distance: float | None,
+    max_depth_auto: bool,
+    max_depth: float | None,
+    color_range,
+    colorscale,
+    active_profile,
+    hide_air_cells: bool,
+    equal_axis_scale: bool,
+    viewport: dict[str, Any] | None,
+):
+    if _USE_LEGACY_UNSTRUCTURED_PROFILE_FALLBACK:
+        logger.warning(
+            "Using legacy unstructured profile sampler: explicit fallback flag enabled"
+        )
+        return _create_legacy_unstructured_profile_heatmap_plotly(
+            station_dataset=station_dataset,
+            sample_distance=sample_distance,
+            max_depth_auto=max_depth_auto,
+            max_depth=max_depth,
+            color_range=color_range,
+            colorscale=colorscale,
+            active_profile=active_profile,
+            hide_air_cells=hide_air_cells,
+            equal_axis_scale=equal_axis_scale,
+        )
+
+    # Retained for the public callback and explicit legacy fallback only.
+    del sample_distance
+    mesh_name = (
+        "Tetra" if _is_homogeneous_tetrahedral_grid(cache_dataset) else "DHexa"
+    )
+    (
+        ordered_profile_stations,
+        profile_points_2d,
+        station_distances,
+        _profile_axis,
+        is_manual_profile,
+    ) = _resolve_heatmap_profile_context(station_dataset, active_profile)
+    if profile_points_2d.size == 0:
+        raise ValueError("Profile points could not be ordered")
+
+    default_depth = estimate_profile_heatmap_max_depth()
+    plot_depth = default_depth if max_depth_auto else max_depth
+    if (
+        plot_depth is None
+        or not np.isfinite(float(plot_depth))
+        or float(plot_depth) <= 0.0
+    ):
+        raise ValueError(f"{mesh_name} heatmap depth could not be determined")
+
+    canonical = _get_unstructured_canonical_profile_slice(
+        cache_dataset, profile_points_2d
+    )
+    display_viewport = _canonical_profile_display_viewport(
+        canonical,
+        station_distances,
+        is_manual_profile,
+        float(plot_depth),
+        viewport,
+    )
+    s_min, s_max, z_min, z_max = display_viewport["raster"]
+    raster = _get_canonical_profile_display_raster(
+        canonical,
+        s_min=s_min,
+        s_max=s_max,
+        z_min=z_min,
+        z_max=z_max,
+        width_px=_PROFILE_HEATMAP_RENDER_WIDTH_PX,
+        height_px=_PROFILE_HEATMAP_RENDER_HEIGHT_PX,
+        hide_air_cells=hide_air_cells,
+    )
+    chainage_offset = float(display_viewport["chainage_offset"])
+    display_edges = raster.chainage_edges - chainage_offset
+    display_stations = np.asarray(station_distances, dtype=float) - chainage_offset
+    display_centers = 0.5 * (display_edges[:-1] + display_edges[1:])
+    full_s_min, full_s_max, full_z_min, full_z_max = display_viewport["full"]
+    stable_uirevision = _profile_heatmap_uirevision(
+        np.asarray([0.0, full_s_max - full_s_min]),
+        np.asarray([full_z_min, full_z_max]),
+        equal_axis_scale,
+    )
+    x_axis_range = None
+    y_axis_range = None
+    if display_viewport["zoomed"]:
+        x_axis_range = [float(display_edges[0]), float(display_edges[-1])]
+        y_axis_range = [float(raster.depth_edges[-1]), float(raster.depth_edges[0])]
+
+    logger.info(
+        "Canonical profile cache: %d source cells / %d fragments",
+        canonical.diagnostics["distinct_source_cells"],
+        canonical.fragment_count,
+    )
+    status = (
+        f"\u2705 canonical cell-driven slice: "
+        f"{canonical.diagnostics['distinct_source_cells']} source cells / "
+        f"{canonical.fragment_count} fragments, display "
+        f"{_PROFILE_HEATMAP_RENDER_WIDTH_PX}\u00d7{_PROFILE_HEATMAP_RENDER_HEIGHT_PX}"
+    )
+    return _build_unstructured_profile_heatmap_figure(
+        heatmap_data=raster.log10_rho,
+        profile_distances=display_centers,
+        sample_distance=(s_max - s_min) / _PROFILE_HEATMAP_RENDER_WIDTH_PX,
+        depth_edges=raster.depth_edges,
+        station_distances=display_stations,
+        ordered_profile_stations=ordered_profile_stations,
+        is_manual_profile=is_manual_profile,
+        color_range=color_range,
+        colorscale=colorscale,
+        equal_axis_scale=equal_axis_scale,
+        status_name=mesh_name,
+        depth_count_label="\u043f\u0438\u043a\u0441\u0435\u043b\u0435\u0439",
+        x_render_edges=display_edges,
+        x_axis_range_override=x_axis_range,
+        y_axis_range_override=y_axis_range,
+        uirevision=stable_uirevision,
+        compact_transport=True,
+        status_text=status,
+    )
+
+
+def create_profile_heatmap_plotly(
+    sample_distance=None,
+    max_depth_auto=True,
+    max_depth=None,
+    color_range=None,
+    colorscale=None,
+    active_profile=None,
+    hide_air_cells=False,
+    equal_axis_scale=True,
+    viewport=None,
+):
+    """
+    Создает heatmap со среднии значенияи ячеек вдоль профиля
+    X-ось = реальные X-координаты в км, Y-ось = глубина
+    """
+
+    if cache_dataset is None:
+        return None, "❌ Ошибка: Модель не загружена"
+
+    station_dataset = (
+        obs_data if obs_data is not None and len(obs_data.stations) > 0 else model_data
+    )
+    if (
+        station_dataset is not None
+        and station_dataset.metadata.get("source_format") == "FEMTIC_result_csv"
+    ):
+        return None, "❌ Ошибка: Для FEMTIC загрузите observe.dat"
+    if station_dataset is None or len(station_dataset.stations) == 0:
+        return None, "❌ Ошибка: Профиль не загружен"
+
+    if colorscale is None:
+        colorscale = JET_COLORMAP
+
+    try:
+        if cache_dataset.IsA("vtkUnstructuredGrid"):
+            return _create_unstructured_profile_heatmap_plotly(
+                station_dataset=station_dataset,
+                sample_distance=sample_distance,
+                max_depth_auto=max_depth_auto,
+                max_depth=max_depth,
+                color_range=color_range,
+                colorscale=colorscale,
+                active_profile=active_profile,
+                hide_air_cells=hide_air_cells,
+                equal_axis_scale=equal_axis_scale,
+                viewport=_profile_heatmap_viewport_from_relayout(viewport),
+            )
+
+        dims = cache_dataset.GetDimensions()
+        logger.info(f"Размеры модели: {dims}")
+
+        x_coords = np.array(
+            [cache_dataset.GetXCoordinates().GetValue(i) for i in range(dims[0])]
+        )
+        y_coords = np.array(
+            [cache_dataset.GetYCoordinates().GetValue(i) for i in range(dims[1])]
+        )
+        z_coords = np.array(
+            [cache_dataset.GetZCoordinates().GetValue(i) for i in range(dims[2])]
+        )
+
+        if sample_distance is None:
+            cell_size_x = np.min(np.diff(x_coords))
+            cell_size_y = np.min(np.diff(y_coords))
+            sample_distance = min(cell_size_x, cell_size_y) * 0.5
+
+        logger.info(f"Расстояние выборки: {sample_distance:.3f} км")
+
+        resistivity_array = cache_dataset.GetCellData().GetScalars("resistivity")
+        if resistivity_array is None:
+            resistivity_array = cache_dataset.GetCellData().GetScalars()
+            if resistivity_array is None:
+                resistivity_array = cache_dataset.GetPointData().GetScalars()
+
+        if resistivity_array is None:
+            return None, "❌ Ошибка: Не найдены данные сопротивления"
+
+        resistivity_data = np.array(
+            [
+                resistivity_array.GetValue(i)
+                for i in range(resistivity_array.GetNumberOfTuples())
+            ]
+        )
+
+        n_cells_x, n_cells_y, n_cells_z = dims[0] - 1, dims[1] - 1, dims[2] - 1
+        resistivity_3d = resistivity_data.reshape(n_cells_z, n_cells_y, n_cells_x)
+        z_coords, z_cell_indices = _profile_depth_axis_from_z_coords(z_coords)
+        if z_cell_indices.size:
+            resistivity_3d = resistivity_3d[z_cell_indices, :, :]
+        air_mask = _build_top_connected_air_mask_from_model(resistivity_3d)
+        if air_mask is None:
+            air_mask = np.zeros(resistivity_3d.shape, dtype=bool)
+
+        z_coords_work = z_coords.copy()
+        if max_depth_auto or max_depth:
+            plot_depth = (
+                _default_core_max_depth(x_coords, y_coords, z_coords)
+                if max_depth_auto
+                else max_depth
+            )
+            if plot_depth is None:
+                plot_depth = np.mean(z_coords)
+            deeper_indices = np.where(z_coords > plot_depth)[0]
+            if len(deeper_indices) > 0:
+                max_depth_idx = deeper_indices[0]
+                z_coords_work = z_coords[: max_depth_idx + 1]
+                resistivity_3d = resistivity_3d[:max_depth_idx, :, :]
+                air_mask = air_mask[:max_depth_idx, :, :]
+                logger.info(f"Автоматическая глубина: до {z_coords_work[-1]:.1f} км")
+
+        (
+            ordered_profile_stations,
+            profile_points_2d,
+            station_distances,
+            profile_axis,
+            is_manual_profile,
+        ) = _resolve_heatmap_profile_context(station_dataset, active_profile)
+        if profile_points_2d.size == 0:
+            return None, "❌ Ошибка: не удалось упорядочить точки профиля"
+
+        logger.info(
+            f"Профиль: от ({profile_points_2d[0,0]:.1f}, {profile_points_2d[0,1]:.1f}) до ({profile_points_2d[-1,0]:.1f}, {profile_points_2d[-1,1]:.1f})"
+        )
+        station_distances_plot = np.asarray(station_distances, dtype=float)
+        profile_cells = _rectilinear_profile_columns(
+            profile_points_2d,
+            x_coords,
+            y_coords,
+        )
+        profile_cells, distance_offset = _trim_rectilinear_profile_columns(
+            profile_cells,
+            station_distances,
+            sample_distance,
+            is_manual_profile,
+        )
+        if is_manual_profile:
+            station_distances_plot = station_distances_plot - distance_offset
+
+        if not profile_cells:
+            return None, "❌ Ошибка: не удалось построить профильные ячейки"
+
+        for cell in profile_cells:
+            cell["sampling_geometry"] = _rectilinear_ray_geometry(
+                cell["point"],
+                cell["normal"],
+                x_coords,
+                y_coords,
+            )
+
+        num_depth_levels = min(len(z_coords_work) - 1, resistivity_3d.shape[0])
+
+        heatmap_data = np.full((num_depth_levels, len(profile_cells)), np.nan)
+
+        logger.info(
+            f"Создание heatmap атрицы: {num_depth_levels} × {len(profile_cells)}"
+        )
+
+        for z_idx in range(num_depth_levels):
+            z_depth = z_coords_work[z_idx]
+
+            if z_idx % 10 == 0:
+                logger.info(f"Слой {z_idx+1}: глубина {z_depth:.1f} км")
+
+            resistivity_slice = resistivity_3d[z_idx, :, :]
+            resistivity_flat = np.asarray(resistivity_slice, dtype=float).ravel()
+            air_flat = np.asarray(air_mask[z_idx], dtype=bool).ravel()
+            valid_flat = (
+                np.isfinite(resistivity_flat)
+                & (resistivity_flat > 0.0)
+                & ~air_flat
+            )
+
+            for i, cell in enumerate(profile_cells):
+                result = _select_profile_cell_values(
+                    cell["sampling_geometry"],
+                    resistivity_flat,
+                    valid_flat,
+                    air_flat,
+                    hide_air_cells=hide_air_cells,
+                )
+                heatmap_data[z_idx, i] = float(result["log10_rho"])
+
+        x_cell_edges = np.array(
+            [float(profile_cells[0]["distance_start"])]
+            + [float(cell["distance_end"]) for cell in profile_cells],
+            dtype=float,
+        )
+        y_cell_edges = z_coords_work
+        x_axis_range = _profile_heatmap_x_axis_range(
+            heatmap_data,
+            x_cell_edges,
+            station_distances_plot,
+        )
+
+        logger.info(
+            f"Ось расстояния: {len(x_cell_edges)} границ от {x_cell_edges[0]:.2f} до {x_cell_edges[-1]:.2f} км"
+        )
+
+        linear_data_text = np.where(
+            np.isnan(heatmap_data), "", np.char.mod("%g", 10**heatmap_data)
+        )
+
+        valid_data = heatmap_data[~np.isnan(heatmap_data)]
+        if len(valid_data) > 0:
+            data_min = np.min(valid_data)
+            data_max = np.max(valid_data)
+
+            if color_range is not None:
+                zmin = np.log10(color_range[0])
+                zmax = np.log10(color_range[1])
+            else:
+                zmin = data_min
+                zmax = data_max
+
+        else:
+            zmin = 0 if zmin is None else zmin
+            zmax = 4 if zmax is None else zmax
+            logger.info("⚠ Нет валидных данных, используются значения по уолчанию")
+
+        logger.info(f"Шкала heatmap: {np.min(heatmap_data)} - {np.max(heatmap_data)}")
+
+        fig = go.Figure(
+            data=go.Heatmap(
+                z=heatmap_data,
+                x=x_cell_edges,
+                y=y_cell_edges,
+                text=linear_data_text,
+                colorscale=colorscale,
+                xgap=0,
+                ygap=0,
+                zmin=zmin,
+                zmax=zmax,
+                colorbar=dict(
+                    title=f"{LABELS['rho']}<br><sub>   </sub>",
+                    title_font_size=20,
+                    orientation="v",
+                    tickmode="array",
+                    tickvals=np.linspace(zmin, zmax, 6),
+                    ticktext=[
+                        f"{10**val:.0f}" if 10**val >= 1 else f"{10**val:.2f}"
+                        for val in np.linspace(zmin, zmax, 6)
+                    ],
+                    tickfont_size=20,
+                    len=0.7,
+                    thickness=15,
+                    outlinewidth=0.75,
+                    outlinecolor="rgba(50,50,50,1)",
+                    x=1.02,
+                    xanchor="left",
+                ),
+                hoverongaps=False,
+                hovertemplate="<b>Расстояние:</b> %{x:.2f} км<br>"
+                + "<b>Глубина:</b> %{y:.2f} км<br>"
+                + "<b>log10(ρ):</b> %{z:.2f}<br>"
+                + "<b>ρ:</b> %{text} Ом·м<extra></extra>",
+            )
+        )
+
+        section_2d_font_size = 15
+        surface_depth = float(y_cell_edges[0])
+        bottom_depth = float(y_cell_edges[-1])
+        depth_span = max(abs(bottom_depth - surface_depth), 1e-6)
+        station_marker_offset = min(max(depth_span * 0.025, 0.04), 0.18)
+        y_axis_top = surface_depth - station_marker_offset * 1.8
+        station_x_coords = np.asarray(station_distances_plot, dtype=float)
+        station_names = [str(station.name) for station in ordered_profile_stations]
+
+        xaxis_config = dict(
+            title=LABELS["distance"],
+            title_font_size=section_2d_font_size,
+            side="bottom",
+            range=x_axis_range,
+            tickmode="auto",
+            ticks="outside",
+            tickfont_size=section_2d_font_size,
+            nticks=10,
+            showgrid=False,
+            gridcolor="rgba(255,255,255,0.3)",
+            linecolor="rgba(0,0,0,1)",
+        )
+        yaxis_config = dict(
+            title="Глубина, км",
+            title_font_size=section_2d_font_size,
+            side="left",
+            range=[bottom_depth, y_axis_top],
+            tickmode="auto",
+            ticks="outside",
+            tickfont_size=section_2d_font_size,
+            nticks=10,
+            showgrid=False,
+            gridcolor="rgba(255,255,255,0.3)",
+            mirror=True,
+            linecolor="rgba(0,0,0,1)",
+        )
+        if equal_axis_scale:
+            xaxis_config.update(
+                scaleanchor="y",
+                scaleratio=1,
+                constrain="domain",
+                constraintoward="left",
+            )
+            yaxis_config.update(
+                constrain="domain",
+                constraintoward="top",
+            )
+
+        fig.update_layout(
+            xaxis=xaxis_config,
+            yaxis=yaxis_config,
+            uirevision=_profile_heatmap_uirevision(
+                x_cell_edges,
+                y_cell_edges,
+                equal_axis_scale,
+            ),
+            autosize=True,
+            margin=dict(l=55, r=95, t=45, b=72),
+            plot_bgcolor="white",
+            paper_bgcolor="white",
+            legend=dict(
+                x=1.01,
+                y=0.95,
+                xanchor="left",
+                yanchor="top",
+                font_size=section_2d_font_size,
+            ),
+        )
+
+        if station_x_coords.size and station_names:
+            logger.info("Station positions on profile axis:")
+            for i, x_coord in enumerate(station_x_coords):
+                logger.info("Station %s: distance = %.1f km", i, x_coord)
+
+        _add_profile_station_markers(
+            fig,
+            heatmap_data=heatmap_data,
+            x_cell_edges=x_cell_edges,
+            y_cell_edges=y_cell_edges,
+            station_distances=station_x_coords,
+            ordered_profile_stations=ordered_profile_stations,
+        )
+
+        if is_manual_profile:
+            status_msg = (
+                f"✅ Создан heatmap из {len(profile_cells)} ячеек вдоль выбранного профиля; "
+                f"станций в коридоре: {len(ordered_profile_stations)}"
+            )
+        else:
+            status_msg = f"✅ Создан heatmap из {len(profile_cells)} ячеек реального размера для {len(station_dataset.stations)} станций"
+        logger.info(status_msg)
+
+        return fig, status_msg
+
+    except Exception as e:
+        import traceback
+
+        error_msg = f"❌ Ошибка создания heatmap: {str(e)}"
+        logger.error(error_msg)
+        traceback.print_exc()
+        return None, error_msg
+
+
+def create_profile_pseudo_section_plotly(points_data: MTDataset, param: str):
+    periods = points_data.stations[0].periods
+
+    coords = points_data.coordinates[:, :2]
+    delta_coords = coords[1:] - coords[:-1]
+    distances = np.linalg.norm(delta_coords, axis=1)
+    cumulative_distances = np.cumsum(distances)
+
+    final_distances = np.insert(cumulative_distances, 0, 0.0)
+
+    if param == "rhoxy":
+        data = [station.get_rho_xy(True) for station in points_data.stations]
+    elif param == "rhoyx":
+        data = [station.get_rho_yx(True) for station in points_data.stations]
+    elif param == "phxy":
+        data = [station.get_phase_xy() for station in points_data.stations]
+    elif param == "phyx":
+        data = [station.get_phase_yx() for station in points_data.stations]
+    else:
+        data = MTDataset()
+    pseudo_section_values = np.stack(data, axis=1)
+    zmin = np.min(pseudo_section_values)
+    zmax = np.max(pseudo_section_values)
+    tick_len = (zmax - zmin) / 5
+
+    linear_data_text = np.where(
+        np.isnan(pseudo_section_values),
+        "",
+        np.char.mod("%g", 10**pseudo_section_values),
+    )
+
+    logger.info(final_distances)
+
+    fig = go.Figure(
+        data=go.Heatmap(
+            z=pseudo_section_values,
+            x=final_distances,
+            y=periods,
+            text=linear_data_text,
+            colorscale="RdBu",
+            xgap=0,
+            ygap=0,
+            colorbar=dict(
+                title="log10(ρ) [Ω·m]",
+                orientation="v",
+                tickmode="linear",
+                dtick=round(tick_len * 0.8, 1),
+                tick0=round(zmin + tick_len * 0.2, 1),
+                len=0.8,
+                thickness=15,
+                x=1.02,
+                xanchor="left",
+            ),
+            hoverongaps=False,
+            hovertemplate="<b>X-координата:</b> %{x:.2f} км<br>"
+            + "<b>Период:</b> %{y:%g} c<br>"
+            + "<b>log10(ρ):</b> %{z:.2f}<br>"
+            + "<b>ρ:</b> %{text} Ом·м<extra></extra>",
+        )
+    )
+
+    fig.add_trace(
+        go.Scatter(
+            x=final_distances,
+            y=[min(periods)] * len(final_distances),
+            mode="markers",
+            marker=dict(
+                symbol="arrow-down",
+                size=12,
+                color="black",
+                line=dict(width=2, color="white"),
+                standoff=0,
+            ),
+            name="Станции MT",
+            hovertemplate="<b>Станция %{pointNumber}</b><br>"
+            + "<b>Расстояние:</b> %{x:.2f} км<extra></extra>",
+            showlegend=True,
+        )
+    )
+
+    fig.update_layout(
+        title=dict(text=f"RhoXY", x=0.5, font=dict(size=16)),
+        xaxis=dict(
+            title="X (км)",
+            side="bottom",
+            range=[final_distances[0], final_distances[-1]],
+            tickmode="auto",
+            nticks=10,
+            showgrid=True,
+            gridcolor="rgba(255,255,255,0.3)",
+            automargin=False,
+        ),
+        yaxis=dict(
+            title="Период, с",
+            side="left",
+            autorange="reversed",
+            type="log",
+            range=[periods[-1], periods[0]],
+            tickmode="auto",
+            nticks=8,
+            showgrid=True,
+            gridcolor="rgba(255,255,255,0.3)",
+            automargin=False,
+            rangemode="normal",
+        ),
+        height=700,
+        margin=dict(l=80, r=100, t=80, b=80),
+        plot_bgcolor="white",
+        paper_bgcolor="white",
+    )
+
+    status_msg = f"✅ Создан heatmap"
+    logger.info(status_msg)
+
+    return fig, status_msg
+
+
+def create_multiple_pseudo_sections_plotly(
+    model_data: MTDataset,
+    obs_data: MTDataset,
+    params_list: list,
+    color_ranges: dict,
+    rms_data: dict = None,
+    active_profile: Any = None,
+):
+    """
+    Создает несколько heatmap в одном графике с subplot.
+
+    Args:
+        points_data: MT-данные.
+        params_list: список параметров ["rhoxy", "rhoyx", "phxy", "phyx"].
+
+    Returns:
+        fig: Plotly figure с множественными subplot.
+        status_msg: статус операции.
+    """
+
+    if not params_list:
+        return None, "❌ Не указаны параметры для отображения"
+
+    try:
+
+        (
+            ordered_model_stations,
+            ordered_obs_stations,
+            coords,
+            final_distances,
+            profile_axis,
+            is_manual_profile,
+            match_result,
+        ) = _resolve_aligned_profile_context(model_data, obs_data, active_profile)
+        match_errors = _station_match_error_messages(match_result)
+        if match_errors:
+            return None, "\n".join(match_errors)
+        diagnostic_messages = _station_match_status_messages(match_result)
+        if (
+            not ordered_model_stations
+            or not ordered_obs_stations
+            or coords.size == 0
+            or final_distances.size == 0
+        ):
+            return None, "❌ Не удалось согласовать станции model.dat и obs.dat"
+
+        periods = _selected_periods_for_pseudo_sections(
+            ordered_model_stations,
+            ordered_obs_stations,
+        )
+        if periods.size == 0:
+            return None, "❌ Нет валидных периодов для построения псевдоразрезов"
+        rms_data = _build_rms_data_for_station_pairs(
+            ordered_model_stations,
+            ordered_obs_stations,
+            rms_data,
+        )
+        x_axis_range = _profile_axis_range(final_distances, fallback_step=1.0)
+        start_label, end_label = _profile_edge_labels(profile_axis)
+        station_names = [
+            str(station.name)
+            for station in (ordered_obs_stations or ordered_model_stations)
+            if station is not None
+        ]
+
+        rows = 4 if rms_data is None else 5
+        cols_real = int(len(params_list) / 4)
+        cols_empty_spaces = int(cols_real - 1)
+        cols = int(cols_real + cols_empty_spaces)
+
+        specs = []
+        for row_idx in range(rows):
+            specs.append([{"type": "xy"}, None, {"type": "xy"}, None, {"type": "xy"}])
+        empty_col_width = 0.05
+        colbar_col_width = 0.11
+        plot_col_width = (
+            1
+            - empty_col_width * min(cols_empty_spaces, 1)
+            - colbar_col_width * max(0, cols_empty_spaces - 1)
+        ) / cols_real
+        column_widths = [
+            plot_col_width,
+            empty_col_width,
+            plot_col_width,
+            colbar_col_width,
+            plot_col_width,
+        ]
+
+        col_titles = LABELS["col_titles"][:cols_real]
+        row_titles = [
+            "ρ<sub>xy</sub>",
+            "ρ<sub>yx</sub>",
+            "φ<sub>xy</sub>",
+            "φ<sub>yx</sub>",
+            "nRMS",
+        ][:rows]
+
+        vert_spacing = 0.055
+        hor_spacing = 0.00001
+
+        fig = make_subplots(
+            rows=rows,
+            cols=cols,
+            specs=[row[:cols] for row in specs],
+            column_widths=column_widths[:cols],
+            shared_xaxes=False,
+            shared_yaxes=False,
+            vertical_spacing=vert_spacing,
+            horizontal_spacing=hor_spacing,
+        )
+
+        plot_height = (1 - (rows - 1) * vert_spacing) / rows
+        plot_width = plot_col_width - hor_spacing
+
+        for row_idx, title in enumerate(row_titles):
+            if row_idx < rows:
+
+                y_position = (
+                    1 - (row_idx * (plot_height + vert_spacing)) - plot_height / 2
+                )
+
+                fig.add_annotation(
+                    text=f"<b>{title}</b>",
+                    xref="paper",
+                    yref="paper",
+                    x=-0.1,
+                    y=y_position,
+                    xanchor="center",
+                    yanchor="middle",
+                    font=dict(size=28, color="black"),
+                    showarrow=False,
+                )
+
+        for col_idx, title in enumerate(col_titles):
+            if col_idx < cols:
+                width = col_idx * plot_col_width
+                if col_idx >= 1:
+                    width += empty_col_width
+                if col_idx >= 2:
+                    width += colbar_col_width
+
+                x_position = 0 + (width) + plot_col_width / 2
+
+                fig.add_annotation(
+                    text=f"<b>{title}</b>",
+                    xref="paper",
+                    yref="paper",
+                    x=x_position,
+                    y=1.06,
+                    xanchor="center",
+                    yanchor="middle",
+                    font=dict(size=28, color="black"),
+                    showarrow=False,
+                )
+
+        for col_idx in range(cols_real):
+            pos = col_idx * plot_col_width
+            if col_idx >= 1:
+                pos += empty_col_width
+            if col_idx >= 2:
+                pos += colbar_col_width
+
+            x_position_left = pos
+            x_position_right = x_position_left + plot_width
+
+            fig.add_annotation(
+                text=start_label,
+                xref="paper",
+                yref="paper",
+                x=x_position_left,
+                y=1.02,
+                xanchor="center",
+                yanchor="middle",
+                font=dict(size=20, color="black"),
+                showarrow=False,
+            )
+
+            fig.add_annotation(
+                text=end_label,
+                xref="paper",
+                yref="paper",
+                x=x_position_right,
+                y=1.02,
+                xanchor="center",
+                yanchor="middle",
+                font=dict(size=20, color="black"),
+                showarrow=False,
+            )
+
+        rho_xy_model = _aligned_component_matrix(
+            ordered_model_stations,
+            Component.ZXY,
+            periods,
+            "rho_log",
+        )
+        rho_yx_model = _aligned_component_matrix(
+            ordered_model_stations,
+            Component.ZYX,
+            periods,
+            "rho_log",
+        )
+        ph_xy_model = _aligned_component_matrix(
+            ordered_model_stations,
+            Component.ZXY,
+            periods,
+            "phase",
+        )
+        ph_yx_model = _aligned_component_matrix(
+            ordered_model_stations,
+            Component.ZYX,
+            periods,
+            "phase",
+        )
+        rho_xy_obs = _aligned_component_matrix(
+            ordered_obs_stations,
+            Component.ZXY,
+            periods,
+            "rho_log",
+        )
+        rho_yx_obs = _aligned_component_matrix(
+            ordered_obs_stations,
+            Component.ZYX,
+            periods,
+            "rho_log",
+        )
+        ph_xy_obs = _aligned_component_matrix(
+            ordered_obs_stations,
+            Component.ZXY,
+            periods,
+            "phase",
+        )
+        ph_yx_obs = _aligned_component_matrix(
+            ordered_obs_stations,
+            Component.ZYX,
+            periods,
+            "phase",
+        )
+        rho_xy_diff = np.subtract(rho_xy_obs, rho_xy_model)
+        rho_yx_diff = np.subtract(rho_yx_obs, rho_yx_model)
+        ph_xy_diff = np.subtract(ph_xy_obs, ph_xy_model)
+        ph_yx_diff = np.subtract(ph_yx_obs, ph_yx_model)
+
+        rho_min, rho_max = _finite_min_max(
+            rho_xy_model,
+            rho_yx_model,
+            rho_xy_obs,
+            rho_yx_obs,
+        )
+        ph_min, ph_max = _finite_min_max(
+            ph_xy_model,
+            ph_yx_model,
+            ph_xy_obs,
+            ph_yx_obs,
+        )
+        rho_diff_min, rho_diff_max = _finite_min_max(rho_xy_diff, rho_yx_diff)
+        ph_diff_min, ph_diff_max = _finite_min_max(ph_xy_diff, ph_yx_diff)
+
+        col_mapping = {0: 1, 1: 3, 2: 5}
+
+        for idx, param in enumerate(params_list):
+            row = (idx // (cols_real)) + 1
+            logical_col = idx % (cols_real)
+            col = col_mapping[logical_col]
+
+            is_reversescale = False
+            is_showscale = False
+            is_rho_param = False
+
+            if param == "rhoxy_m":
+                data = rho_xy_model
+                colorscale = JET_COLORMAP
+                title_suffix = LABELS["rho_app"]
+            elif param == "rhoyx_m":
+                data = rho_yx_model
+                colorscale = JET_COLORMAP
+                title_suffix = LABELS["rho_app"]
+            elif param == "phxy_m":
+                data = ph_xy_model
+                colorscale = JET_COLORMAP
+                title_suffix = "φ, °"
+                is_reversescale = True
+            elif param == "phyx_m":
+                data = ph_yx_model
+                colorscale = JET_COLORMAP
+                title_suffix = "φ, °"
+                is_reversescale = True
+            elif param == "rhoxy_o":
+                data = rho_xy_obs
+                colorscale = JET_COLORMAP
+                title_suffix = LABELS["rho_app"]
+                is_showscale = True
+                colbar_x_pos = 2 * plot_col_width + empty_col_width
+                colbar_y_pos = 1 - plot_height - vert_spacing / 2
+                is_rho_param = True
+            elif param == "rhoyx_o":
+                data = rho_yx_obs
+                colorscale = JET_COLORMAP
+                title_suffix = LABELS["rho_app"]
+            elif param == "phxy_o":
+                data = ph_xy_obs
+                colorscale = JET_COLORMAP
+                title_suffix = "φ, °"
+                is_showscale = True
+                colbar_x_pos = 2 * plot_col_width + empty_col_width
+                colbar_y_pos = (
+                    plot_height * (rows - 3)
+                    + vert_spacing * (rows - 4)
+                    + vert_spacing / 2
+                )
+                is_reversescale = True
+            elif param == "phyx_o":
+                data = ph_yx_obs
+                colorscale = JET_COLORMAP
+                title_suffix = "φ, °"
+                is_reversescale = True
+            elif param == "rhoxy_diff":
+                data = rho_xy_diff
+                colorscale = RDBL_COLORMAP
+                title_suffix = "log10(ρ<sub>diff</sub>)"
+                is_showscale = True
+                colbar_x_pos = 1.005
+                colbar_y_pos = 1 - plot_height - vert_spacing / 2
+                is_reversescale = True
+            elif param == "rhoyx_diff":
+                data = rho_yx_diff
+                colorscale = RDBL_COLORMAP
+                title_suffix = "log10(ρ<sub>diff</sub>)"
+            elif param == "phxy_diff":
+                data = ph_xy_diff
+                colorscale = RDBL_COLORMAP
+                title_suffix = "φ, °"
+                is_showscale = True
+                colbar_x_pos = 1.005
+                colbar_y_pos = plot_height + vert_spacing / 2
+            elif param == "phyx_diff":
+                data = ph_yx_diff
+                colorscale = RDBL_COLORMAP
+                title_suffix = "φ, °"
+            else:
+                """"""
+
+            pseudo_section_values = np.asarray(data, dtype=float)
+            if ("rho" in param) and ("diff" in param):
+                zmin = rho_diff_min
+                zmax = rho_diff_max
+                if "rho_diff" in color_ranges:
+                    zmin = color_ranges["rho_diff"][0]
+                    zmax = color_ranges["rho_diff"][1]
+                round_prec = 2
+            elif ("ph" in param) and ("diff" in param):
+                zmin = ph_diff_min
+                zmax = ph_diff_max
+                if "phase_diff" in color_ranges:
+                    zmin = color_ranges["phase_diff"][0]
+                    zmax = color_ranges["phase_diff"][1]
+                round_prec = 1
+            elif "rho" in param:
+                zmin = rho_min
+                zmax = rho_max
+                if "rho" in color_ranges:
+                    zmin = np.log10(color_ranges["rho"][0])
+                    zmax = np.log10(color_ranges["rho"][1])
+                round_prec = 2
+            elif "ph" in param:
+                zmin = ph_min
+                zmax = ph_max
+                if "phase" in color_ranges:
+                    zmin = color_ranges["phase"][0]
+                    zmax = color_ranges["phase"][1]
+                round_prec = 1
+            tick_len = (zmax - zmin) / 5
+
+            if "rho" in param:
+                linear_data_text = np.where(
+                    np.isnan(pseudo_section_values),
+                    "",
+                    np.char.mod("%g", 10**pseudo_section_values),
+                )
+                hover_template = (
+                    "<b>Расстояние:</b> %{x:.2f} км<br>"
+                    + "<b>Период:</b> %{y:%g} с<br>"
+                    + "<b>log10(ρ):</b> %{z:.2f}<br>"
+                    + "<b>ρ:</b> %{text} Ом·м<extra></extra>"
+                )
+            else:
+                linear_data_text = np.where(
+                    np.isnan(pseudo_section_values),
+                    "",
+                    np.char.mod("%.1f", pseudo_section_values),
+                )
+                hover_template = (
+                    "<b>Расстояние:</b> %{x:.2f} км<br>"
+                    + "<b>Период:</b> %{y:%g} с<br>"
+                    + "<b>Фаза:</b> %{z:.1f}°<extra></extra>"
+                )
+
+            if not ("rms" in param):
+                fig.add_trace(
+                    go.Heatmap(
+                        z=pseudo_section_values,
+                        x=final_distances,
+                        y=periods,
+                        text=linear_data_text,
+                        colorscale=colorscale,
+                        reversescale=is_reversescale,
+                        showscale=is_showscale,
+                        xgap=0,
+                        ygap=0,
+                        zmin=zmin,
+                        zmax=zmax,
+                        colorbar=dict(
+                            title=title_suffix,
+                            title_font_size=20,
+                            orientation="v",
+                            **(
+                                dict(
+                                    tickmode="array",
+                                    tickvals=np.linspace(zmin, zmax, 6),
+                                    ticktext=[
+                                        (
+                                            f"{10**val:.0f}"
+                                            if 10**val >= 1
+                                            else f"{10**val:.2f}"
+                                        )
+                                        for val in np.linspace(zmin, zmax, 6)
+                                    ],
+                                )
+                                if is_rho_param
+                                else dict(tickmode="auto")
+                            ),
+                            tickfont_size=20,
+                            len=0.45 if rms_data is None else 0.35,
+                            thickness=15,
+                            outlinewidth=0.75,
+                            outlinecolor="rgba(50,50,50,1)",
+                            x=colbar_x_pos,
+                            y=colbar_y_pos,
+                            xanchor="left",
+                        ),
+                        hoverongaps=False,
+                        hovertemplate=hover_template,
+                    ),
+                    row=row,
+                    col=col,
+                )
+            else:
+                for i, data_array in enumerate(rms_data[param]["data"]):
+                    fig.add_trace(
+                        go.Scatter(
+                            x=final_distances,
+                            y=data_array,
+                            mode="lines+markers",
+                            name=rms_data[param]["names"][i],
+                            marker_size=10,
+                            line=dict(
+                                color=rms_data[param]["colors"][i],
+                                width=3,
+                                dash="solid",
+                            ),
+                        ),
+                        row=row,
+                        col=col,
+                    )
+
+            markers_y = [_station_marker_period(periods)] * len(final_distances)
+            if row == 5:
+                markers_y = [np.max(rms_data["rms_range"]) - 0.5] * len(final_distances)
+            fig.add_trace(
+                go.Scatter(
+                    x=final_distances,
+                    y=markers_y,
+                    customdata=np.asarray(station_names, dtype=object),
+                    mode="markers",
+                    marker=dict(
+                        symbol="arrow-down",
+                        size=8,
+                        color="black",
+                        line=dict(width=1, color="white"),
+                        standoff=0,
+                    ),
+                    name=LABELS["points"] if idx == 0 else None,
+                    showlegend=(idx == 0),
+                    hovertemplate="<b>%{customdata}</b><br><b>Расстояние:</b> %{x:.2f} км<extra></extra>",
+                ),
+                row=row,
+                col=col,
+            )
+
+        fig.update_layout(
+            title="",
+            height=300 * rows,
+            margin=dict(l=(170 if rms_data is None else 190), r=150, t=80, b=80),
+            plot_bgcolor="white",
+            paper_bgcolor="white",
+            legend=dict(
+                x=1.01,
+                y=1.07 if rms_data is None else 0.2,
+                xanchor="left",
+                yanchor="top",
+                font_size=20,
+            ),
+        )
+
+        minor_tick_vals = generate_controlled_minor_ticks(periods)
+
+        for i in range(1, rows * cols + 1):
+            row = (i - 1) // cols + 1
+            col = (i - 1) % cols + 1
+
+            fig.update_xaxes(
+                title=LABELS["distance"] if (row == rows) else "",
+                title_font_size=20,
+                range=x_axis_range,
+                tickmode="auto",
+                minor=dict(ticks="outside", tickwidth=0.5, tickmode="auto", nticks=5),
+                nticks=8,
+                ticks="outside",
+                tickfont_size=20,
+                showgrid=True if (row == 5) else False,
+                gridcolor="rgba(120,120,120,0.5)",
+                griddash="dash",
+                gridwidth=0.75,
+                linecolor="rgba(0,0,0,1)",
+                row=row,
+                col=col,
+            )
+
+            if row != 5:
+
+                fig.update_yaxes(
+                    title=LABELS["period"] if col == 1 else "",
+                    title_font_size=20,
+                    type="log",
+                    range=[
+                        np.log10(periods[-1]),
+                        np.log10(_period_axis_lower_bound(periods)),
+                    ],
+                    tickmode="auto",
+                    nticks=5,
+                    minor=dict(
+                        ticks="outside",
+                        tickmode="array",
+                        tickvals=minor_tick_vals,
+                        tickwidth=0.5,
+                        dtick="D2",
+                    ),
+                    ticks="outside",
+                    tickfont_size=20,
+                    tickwidth=0.5,
+                    showgrid=False,
+                    mirror=True,
+                    gridcolor="rgba(255,255,255,0.3)",
+                    linecolor="rgba(0,0,0,1)",
+                    row=row,
+                    col=col,
+                )
+            else:
+                fig.update_yaxes(
+                    title="nRms" if col == 1 else "",
+                    title_font_size=20,
+                    range=rms_data["rms_range"],
+                    type="linear",
+                    tickmode="auto",
+                    nticks=8,
+                    ticks="outside",
+                    tickfont_size=20,
+                    tickwidth=0.5,
+                    showgrid=True,
+                    mirror=True,
+                    gridcolor="rgba(120,120,120,0.5)",
+                    griddash="dash",
+                    gridwidth=0.75,
+                    linecolor="rgba(0,0,0,1)",
+                    row=row,
+                    col=col,
+                )
+
+            markers_y = _station_marker_period(periods)
+            if row == 5:
+                markers_y = np.max(rms_data["rms_range"]) - 0.5
+            if col in col_mapping.values():
+
+                fig.add_hline(
+                    y=markers_y,
+                    line_dash="solid",
+                    line_color="black",
+                    line_width=0.75,
+                    row=row,
+                    col=col,
+                )
+            if row == 5 and col in col_mapping.values():
+
+                fig.add_vline(x=0, line_dash="dash", line_width=0.25, row=row, col=col)
+
+        if is_manual_profile:
+            status_msg = (
+                f"✅ Создано {len(params_list)} heatmap'ов в одном графике; "
+                f"станций в коридоре: {len(ordered_model_stations)}"
+            )
+        else:
+            status_msg = f"✅ Создано {len(params_list)} heatmap'ов в одном графике"
+        if diagnostic_messages:
+            status_msg = "\n".join([status_msg, *diagnostic_messages])
+        logger.info(status_msg)
+
+        return fig, status_msg
+
+    except Exception as e:
+        import traceback
+
+        error_msg = f"❌ Ошибка создания multiple heatmaps: {str(e)}"
+        logger.error(error_msg)
+        traceback.print_exc()
+        return None, error_msg
+
+
+_OBSERVED_COMPONENT_PRESETS = {
+    "rho_xy_yx_phase_xy_yx": [
+        {
+            "title": "ρxy / ρyx",
+            "y_title": None,
+            "y_type": "log",
+            "traces": [
+                (Component.ZXY, "rho", "ρxy", "#2563eb"),
+                (Component.ZYX, "rho", "ρyx", "#dc2626"),
+            ],
+        },
+        {
+            "title": "Phase Zxy / Zyx",
+            "y_title": "φ, °",
+            "y_type": "linear",
+            "traces": [
+                (Component.ZXY, "phase", "Phase Zxy", "#1d4ed8"),
+                (Component.ZYX, "phase", "Phase Zyx", "#b91c1c"),
+            ],
+        },
+    ],
+    "rho_xy_phase_xy": [
+        {
+            "title": "ρxy",
+            "y_title": None,
+            "y_type": "log",
+            "traces": [(Component.ZXY, "rho", "ρxy", "#2563eb")],
+        },
+        {
+            "title": "Phase Zxy",
+            "y_title": "φ, °",
+            "y_type": "linear",
+            "traces": [(Component.ZXY, "phase", "Phase Zxy", "#1d4ed8")],
+        },
+    ],
+    "rho_yx_phase_yx": [
+        {
+            "title": "ρyx",
+            "y_title": None,
+            "y_type": "log",
+            "traces": [(Component.ZYX, "rho", "ρyx", "#dc2626")],
+        },
+        {
+            "title": "Phase Zyx",
+            "y_title": "φ, °",
+            "y_type": "linear",
+            "traces": [(Component.ZYX, "phase", "Phase Zyx", "#b91c1c")],
+        },
+    ],
+    "tx_ty_real_imag": [
+        {
+            "title": "Re Tx / Ty",
+            "y_title": "Re T",
+            "y_type": "linear",
+            "traces": [
+                (Component.TX, "real", "Tx Re", "#2563eb"),
+                (Component.TY, "real", "Ty Re", "#dc2626"),
+            ],
+        },
+        {
+            "title": "Im Tx / Ty",
+            "y_title": "Im T",
+            "y_type": "linear",
+            "traces": [
+                (Component.TX, "imag", "Tx Im", "#60a5fa"),
+                (Component.TY, "imag", "Ty Im", "#f87171"),
+            ],
+        },
+    ],
+    "tx_real_imag": [
+        {
+            "title": "Re Tx",
+            "y_title": "Re T",
+            "y_type": "linear",
+            "traces": [
+                (Component.TX, "real", "Tx Re", "#2563eb"),
+            ],
+        },
+        {
+            "title": "Im Tx",
+            "y_title": "Im T",
+            "y_type": "linear",
+            "traces": [
+                (Component.TX, "imag", "Tx Im", "#60a5fa"),
+            ],
+        },
+    ],
+    "ty_real_imag": [
+        {
+            "title": "Re Ty",
+            "y_title": "Re T",
+            "y_type": "linear",
+            "traces": [
+                (Component.TY, "real", "Ty Re", "#dc2626"),
+            ],
+        },
+        {
+            "title": "Im Ty",
+            "y_title": "Im T",
+            "y_type": "linear",
+            "traces": [
+                (Component.TY, "imag", "Ty Im", "#f87171"),
+            ],
+        },
+    ],
+    "zxx_abs_phase": [
+        {
+            "title": "|Zxx|",
+            "y_title": "|Zxx|",
+            "y_type": "log",
+            "traces": [(Component.ZXX, "magnitude", "|Zxx|", "#0891b2")],
+        },
+        {
+            "title": "Phase Zxx",
+            "y_title": "φ, °",
+            "y_type": "linear",
+            "traces": [(Component.ZXX, "phase", "Phase Zxx", "#0e7490")],
+        },
+    ],
+    "zyy_abs_phase": [
+        {
+            "title": "|Zyy|",
+            "y_title": "|Zyy|",
+            "y_type": "log",
+            "traces": [(Component.ZYY, "magnitude", "|Zyy|", "#7c3aed")],
+        },
+        {
+            "title": "Phase Zyy",
+            "y_title": "φ, °",
+            "y_type": "linear",
+            "traces": [(Component.ZYY, "phase", "Phase Zyy", "#6d28d9")],
+        },
+    ],
+}
+
+_OBSERVED_STATION_COLORS = [
+    "#2563eb",
+    "#dc2626",
+    "#16a34a",
+    "#9333ea",
+    "#ea580c",
+    "#0891b2",
+    "#be185d",
+    "#4d7c0f",
+    "#7c2d12",
+    "#475569",
+]
+
+_COMPARE_COMPONENT_PALETTES = {
+    "ZXY": ["#1d4ed8", "#2563eb", "#3b82f6", "#60a5fa", "#93c5fd"],
+    "ZYX": ["#991b1b", "#dc2626", "#ef4444", "#f87171", "#fca5a5"],
+    "ZXX": ["#0e7490", "#0891b2", "#06b6d4", "#22d3ee", "#67e8f9"],
+    "ZYY": ["#5b21b6", "#7c3aed", "#8b5cf6", "#a78bfa", "#c4b5fd"],
+    "TX": ["#854d0e", "#ca8a04", "#eab308", "#facc15", "#fde047"],
+    "TY": ["#9a3412", "#ea580c", "#f97316", "#fb923c", "#fdba74"],
+}
+
+
+def _coerce_int(value: Any, default: int, minimum: int, maximum: int) -> int:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        parsed = default
+    return max(minimum, min(maximum, parsed))
+
+
+def _coerce_float(value: Any, default: float, minimum: float, maximum: float) -> float:
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        parsed = default
+    if not np.isfinite(parsed):
+        parsed = default
+    return max(minimum, min(maximum, parsed))
+
+
+def _observed_vertical_spacing(rows: int, figure_height: int) -> float:
+    if rows <= 1:
+        return 0.0
+    plot_height = max(1, figure_height - 130)
+    target_gap_px = 44 if rows <= 2 else 52
+    spacing = target_gap_px / plot_height
+    return max(0.008, min(0.16, spacing))
+
+
+def _station_caption(station: Any, index: int) -> str:
+    station_name = str(getattr(station, "name", "")).strip()
+    return station_name if station_name else f"{LABELS.get('site', 'Site')} {index + 1}"
+
+
+def _station_color(index: int) -> str:
+    return _OBSERVED_STATION_COLORS[index % len(_OBSERVED_STATION_COLORS)]
+
+
+def _compare_trace_color(component: Component, station_position: int, default_color: str) -> str:
+    palette = _COMPARE_COMPONENT_PALETTES.get(component.value)
+    if not palette:
+        return default_color
+    return palette[station_position % len(palette)]
+
+
+def _format_plain_number(value: float) -> str:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    if not np.isfinite(number):
+        return ""
+    return f"{number:.6g}"
+
+
+def _legend_annotation(items: list[tuple[str, str]], *, font_size: int = 12) -> str:
+    parts = []
+    for label, color in items:
+        parts.append(
+            "<span style='font-size:16px;color:{color}'>■</span> {label}".format(
+                color=color,
+                label=label,
+            )
+        )
+    return "  ".join(parts)
+
+
+def _axis_domain_ref(plotly_axis_name: str) -> str:
+    if plotly_axis_name.startswith("xaxis"):
+        suffix = plotly_axis_name.removeprefix("xaxis")
+        return f"x{suffix} domain" if suffix else "x domain"
+    suffix = plotly_axis_name.removeprefix("yaxis")
+    return f"y{suffix} domain" if suffix else "y domain"
+
+
+def _subplot_domain_refs(fig: go.Figure, row: int, col: int) -> tuple[str, str]:
+    subplot = fig.get_subplot(row, col)
+    return _axis_domain_ref(subplot.xaxis.plotly_name), _axis_domain_ref(subplot.yaxis.plotly_name)
+
+
+def _subplot_colorbar_x(fig: go.Figure, row: int, col: int) -> float:
+    subplot = fig.get_subplot(row, col)
+    x_domain = subplot.xaxis.domain
+    if x_domain[1] < 0.9:
+        return min(float(x_domain[1]) + 0.035, 0.98)
+    return 1.02
+
+
+def _add_subplot_legend_annotation(
+    fig: go.Figure,
+    row: int,
+    col: int,
+    items: list[tuple[str, str]],
+):
+    if not items:
+        return
+    xref, yref = _subplot_domain_refs(fig, row, col)
+    fig.add_annotation(
+        text=_legend_annotation(items),
+        x=0,
+        y=1.16,
+        xref=xref,
+        yref=yref,
+        showarrow=False,
+        align="left",
+        xanchor="left",
+        yanchor="bottom",
+        font=dict(size=12),
+        bgcolor="rgba(255,255,255,0.88)",
+    )
+
+
+def _selected_station_indices(
+    stations: list,
+    *,
+    view_mode: str,
+    selected_station: str | None,
+    selected_stations: list[str] | None,
+    stations_per_page: int,
+    page: int,
+) -> list[int]:
+    station_count = len(stations)
+    if station_count == 0:
+        return []
+
+    if view_mode == "grid":
+        start = (page - 1) * stations_per_page
+        start = max(0, min(start, station_count - 1))
+        end = min(start + stations_per_page, station_count)
+        return list(range(start, end))
+
+    if view_mode == "compare":
+        indices: list[int] = []
+        for value in selected_stations or []:
+            try:
+                index = int(value)
+            except (TypeError, ValueError):
+                continue
+            if 0 <= index < station_count and index not in indices:
+                indices.append(index)
+        indices = indices or list(range(min(3, station_count)))
+        start = (page - 1) * stations_per_page
+        start = max(0, min(start, max(len(indices) - 1, 0)))
+        end = min(start + stations_per_page, len(indices))
+        return indices[start:end]
+
+    try:
+        index = int(selected_station) if selected_station is not None else 0
+    except (TypeError, ValueError):
+        index = 0
+    return [max(0, min(station_count - 1, index))]
+
+
+def _matched_model_station_by_obs(obs_data: MTDataset, model_data: MTDataset | None) -> dict[int, Any]:
+    if model_data is None or not getattr(model_data, "stations", None):
+        return {}
+    match_result = match_station_pairs_by_xy(model_data.stations, obs_data.stations)
+    return {id(pair.obs_station): pair.model_station for pair in match_result.pairs}
+
+
+def _selected_station_indices_for_range(
+    stations: list,
+    *,
+    view_mode: str,
+    selected_stations: list[str] | None,
+) -> list[int]:
+    station_count = len(stations)
+    if station_count == 0:
+        return []
+    if view_mode == "grid":
+        return list(range(station_count))
+    if view_mode == "compare":
+        indices: list[int] = []
+        for value in selected_stations or []:
+            try:
+                index = int(value)
+            except (TypeError, ValueError):
+                continue
+            if 0 <= index < station_count and index not in indices:
+                indices.append(index)
+        return indices or list(range(min(3, station_count)))
+    return []
+
+
+def _finite_positive(value: Any) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not np.isfinite(number) or number <= 0.0:
+        return None
+    return number
+
+
+def _finite_number(value: Any) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not np.isfinite(number):
+        return None
+    return number
+
+
+def _manual_range_pair(values: Any, *, positive: bool = False) -> tuple[float | None, float | None]:
+    if not isinstance(values, (list, tuple)) or len(values) != 2:
+        return None, None
+    parser = _finite_positive if positive else _finite_number
+    return parser(values[0]), parser(values[1])
+
+
+def _period_axis_range(
+    stations: list,
+    indices: list[int],
+    manual_min: Any,
+    manual_max: Any,
+) -> list[float] | None:
+    values: list[float] = []
+    for index in indices:
+        if not 0 <= index < len(stations):
+            continue
+        for frequency in getattr(stations[index], "frequencies", []):
+            period = _finite_positive(getattr(frequency, "period", None))
+            if period is not None:
+                values.append(period)
+    min_value = min(values) if values else None
+    max_value = max(values) if values else None
+    manual_min_value = _finite_positive(manual_min)
+    manual_max_value = _finite_positive(manual_max)
+    if manual_min_value is not None:
+        min_value = manual_min_value
+    if manual_max_value is not None:
+        max_value = manual_max_value
+    if min_value is None or max_value is None or min_value >= max_value:
+        return None
+    log_min = float(np.log10(min_value))
+    log_max = float(np.log10(max_value))
+    padding = max((log_max - log_min) * 0.03, 0.02)
+    return [log_min - padding, log_max + padding]
+
+
+def _curve_bounds(
+    station: Any,
+    component: Component,
+    value_kind: str,
+    *,
+    log_y: bool,
+    include_error: bool,
+) -> list[float]:
+    _, values, errors = _station_curve_arrays(station, component, value_kind, log_y=log_y)
+    if values.size == 0:
+        return []
+    if not include_error or errors.size != values.size:
+        return [float(value) for value in values if np.isfinite(value)]
+
+    bounds: list[float] = []
+    finite_errors = np.where(np.isfinite(errors) & (errors > 0.0), errors, 0.0)
+    for value, error in zip(values, finite_errors):
+        if not np.isfinite(value):
+            continue
+        lower = value - error
+        upper = value + error
+        if log_y:
+            lower = max(lower, value * 0.01)
+        bounds.extend([float(lower), float(upper)])
+    return bounds
+
+
+def _value_range(
+    values: list[float],
+    manual_values: Any,
+    *,
+    log_y: bool,
+) -> list[float] | None:
+    finite_values = [float(value) for value in values if np.isfinite(value)]
+    if log_y:
+        finite_values = [value for value in finite_values if value > 0.0]
+    if not finite_values:
+        return None
+    min_value = min(finite_values)
+    max_value = max(finite_values)
+    manual_min, manual_max = _manual_range_pair(manual_values, positive=log_y)
+    if manual_min is not None:
+        min_value = manual_min
+    if manual_max is not None:
+        max_value = manual_max
+    if min_value >= max_value:
+        return None
+    if log_y:
+        return [float(np.log10(min_value)), float(np.log10(max_value))]
+    padding = (max_value - min_value) * 0.05
+    if padding <= 0.0:
+        padding = max(abs(max_value) * 0.05, 1.0)
+    return [float(min_value - padding), float(max_value + padding)]
+
+
+def _axis_format_kwargs(exponent_format: str, *, is_log: bool) -> dict[str, Any]:
+    if not is_log:
+        return {"tickformat": "~g", "exponentformat": "none", "showexponent": "none"}
+    if exponent_format not in {"none", "E", "power", "SI", "B"}:
+        exponent_format = "power"
+    if exponent_format == "none":
+        return {"tickformat": "~g", "exponentformat": "none", "showexponent": "none"}
+    return {"exponentformat": exponent_format, "showexponent": "all"}
+
+
+def _component_value(component_data: ComponentData, value_kind: str) -> float | None:
+    if value_kind == "rho":
+        value = apparent_resistivity_from_component(component_data)
+    elif value_kind == "phase":
+        phase = float(component_data.phase)
+        value = phase if 0 <= phase <= 90 else phase + 180
+    elif value_kind == "magnitude":
+        value = float(component_data.magnitude)
+    elif value_kind == "real":
+        value = float(component_data.real)
+    elif value_kind == "imag":
+        value = float(component_data.imag)
+    else:
+        value = None
+    if value is None or not np.isfinite(float(value)):
+        return None
+    return float(value)
+
+
+def _component_error_value(component_data: ComponentData, value_kind: str) -> float | None:
+    try:
+        error = abs(float(component_data.error))
+    except (TypeError, ValueError):
+        return None
+    if not np.isfinite(error) or error <= 0.0:
+        return None
+
+    if value_kind in {"magnitude", "real", "imag"}:
+        return float(error)
+
+    magnitude = float(component_data.magnitude)
+    if not np.isfinite(magnitude) or magnitude <= 0.0:
+        return None
+
+    if value_kind == "rho":
+        rho = apparent_resistivity_from_component(component_data)
+        if rho is None or not np.isfinite(float(rho)) or rho <= 0.0:
+            return None
+        return float(2.0 * float(rho) * error / magnitude)
+
+    if value_kind == "phase":
+        return float(np.degrees(np.arctan(error / magnitude)))
+
+    return None
+
+
+def _scale_key_for_value_kind(value_kind: str) -> str:
+    if value_kind == "rho":
+        return "rho"
+    if value_kind == "magnitude":
+        return "magnitude"
+    if value_kind == "phase":
+        return "phase"
+    if value_kind in {"real", "imag"}:
+        return "reim"
+    return value_kind
+
+
+def _station_curve_arrays(
+    station: Any,
+    component: Component,
+    value_kind: str,
+    *,
+    log_y: bool,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    periods: list[float] = []
+    values: list[float] = []
+    errors: list[float] = []
+    for component_data in station.get_component_data(component):
+        try:
+            period = float(component_data.period)
+        except (TypeError, ValueError):
+            continue
+        if not np.isfinite(period) or period <= 0.0:
+            continue
+        value = _component_value(component_data, value_kind)
+        if value is None:
+            continue
+        if log_y and value <= 0.0:
+            continue
+        error = _component_error_value(component_data, value_kind)
+        periods.append(period)
+        values.append(value)
+        errors.append(float(error) if error is not None else np.nan)
+    return (
+        np.asarray(periods, dtype=float),
+        np.asarray(values, dtype=float),
+        np.asarray(errors, dtype=float),
+    )
+
+
+def _add_observed_curve_trace(
+    fig,
+    *,
+    station: Any,
+    row: int,
+    col: int,
+    component: Component,
+    value_kind: str,
+    label: str,
+    color: str,
+    source_label: str,
+    is_model: bool,
+    log_y: bool,
+    line_width: float,
+    marker_size: float,
+    showlegend: bool,
+    show_confidence_interval: bool = False,
+    legend_name_prefix: str = "",
+    line_dash: str | None = None,
+) -> bool:
+    periods, values, errors = _station_curve_arrays(
+        station,
+        component,
+        value_kind,
+        log_y=log_y,
+    )
+    if periods.size == 0 or values.size == 0:
+        return False
+
+    trace_name = f"{legend_name_prefix}{label} {source_label}".strip()
+    trace_kwargs = dict(
+        x=periods,
+        y=values,
+        mode="lines" if is_model else "lines+markers",
+        name=trace_name,
+        showlegend=showlegend,
+        marker=dict(size=marker_size, symbol="x" if is_model else "circle"),
+        line=dict(color=color, width=line_width, dash=line_dash or ("dash" if is_model else "solid")),
+    )
+    if show_confidence_interval and not is_model and errors.size == values.size:
+        finite_errors = np.where(np.isfinite(errors) & (errors > 0.0), errors, 0.0)
+        if np.any(finite_errors > 0.0):
+            lower_errors = finite_errors
+            if log_y:
+                lower_errors = np.minimum(finite_errors, np.maximum(values * 0.99, 0.0))
+            trace_kwargs["error_y"] = dict(
+                type="data",
+                array=finite_errors,
+                arrayminus=lower_errors,
+                symmetric=False,
+                visible=True,
+                color=color,
+                thickness=max(0.5, 0.7 * float(line_width)),
+                width=2,
+            )
+    fig.add_trace(go.Scatter(**trace_kwargs), row=row, col=col)
+    return True
+
+
+def create_obs_curves_sections_plotly(
+    obs_data: MTDataset | None,
+    n_columns: int = 1,
+    *,
+    model_data: MTDataset | None = None,
+    view_mode: str = "single",
+    component_preset: str = "rho_xy_yx_phase_xy_yx",
+    selected_station: str | None = None,
+    selected_stations: list[str] | None = None,
+    subplot_height: int = 260,
+    font_size: int = 14,
+    line_width: float = 2.0,
+    marker_size: float = 6.0,
+    stations_per_page: int = 12,
+    page: int = 1,
+    show_observed: bool = True,
+    show_modelled: bool = True,
+    show_confidence_intervals: bool = True,
+    exponent_format: str = "power",
+    common_period_range: bool = True,
+    period_min: Any = None,
+    period_max: Any = None,
+    common_y_range: bool = True,
+    y_range_include_ci: bool = True,
+    y_manual_ranges: dict[str, tuple[Any, Any]] | None = None,
+):
+    """Build observed/modelled curve viewer figure."""
+    try:
+        has_obs = obs_data is not None and bool(getattr(obs_data, "stations", None))
+        has_model = model_data is not None and bool(getattr(model_data, "stations", None))
+        primary_data = obs_data if has_obs else model_data
+        if primary_data is None or not getattr(primary_data, "stations", None):
+            return None
+
+        view_mode = view_mode if view_mode in {"single", "compare", "grid"} else "single"
+        groups = _OBSERVED_COMPONENT_PRESETS.get(
+            component_preset,
+            _OBSERVED_COMPONENT_PRESETS["rho_xy_yx_phase_xy_yx"],
+        )
+        subplot_height = _coerce_int(subplot_height, 260, 120, 700)
+        font_size = _coerce_int(font_size, 14, 8, 32)
+        line_width = _coerce_float(line_width, 2.0, 0.5, 8.0)
+        marker_size = _coerce_float(marker_size, 6.0, 1.0, 18.0)
+        n_columns = _coerce_int(n_columns, 1, 1, 8)
+        stations_per_page = _coerce_int(stations_per_page, 12, 1, 80)
+        page = _coerce_int(page, 1, 1, 10000)
+        show_observed = bool(show_observed)
+        show_modelled = bool(show_modelled)
+        if not show_observed and not show_modelled:
+            show_observed = True
+        show_confidence_intervals = bool(show_confidence_intervals)
+        common_period_range = bool(common_period_range) and view_mode in {"compare", "grid"}
+        common_y_range = bool(common_y_range) and view_mode in {"compare", "grid"}
+        y_range_include_ci = bool(y_range_include_ci)
+        y_manual_ranges = y_manual_ranges or {}
+        if view_mode in {"compare", "grid"}:
+            range_indices = _selected_station_indices_for_range(
+                primary_data.stations,
+                view_mode=view_mode,
+                selected_stations=selected_stations,
+            )
+            max_page = max(1, int(np.ceil(max(len(range_indices), 1) / stations_per_page)))
+            page = min(page, max_page)
+        else:
+            range_indices = []
+            max_page = 1
+
+        selected_indices = _selected_station_indices(
+            primary_data.stations,
+            view_mode=view_mode,
+            selected_station=selected_station,
+            selected_stations=selected_stations,
+            stations_per_page=stations_per_page,
+            page=page,
+        )
+        if not selected_indices:
+            return None
+
+        selected_stations_for_view = [primary_data.stations[index] for index in selected_indices]
+        model_by_obs_id = _matched_model_station_by_obs(obs_data, model_data) if has_obs and has_model else {}
+        group_count = len(groups)
+
+        if view_mode in {"compare", "grid"}:
+            cols = min(n_columns, len(selected_stations_for_view))
+            station_rows = int(np.ceil(len(selected_stations_for_view) / cols))
+            data_rows = max(1, station_rows * group_count)
+            spacer_rows = max(0, station_rows - 1)
+            rows = data_rows + spacer_rows
+            specs = []
+            row_heights = []
+            data_row_groups: list[tuple[int, int]] = []
+            for station_block in range(station_rows):
+                for group_index in range(group_count):
+                    row_number = len(specs) + 1
+                    specs.append([{"type": "xy"} for _ in range(cols)])
+                    row_heights.append(1.0)
+                    data_row_groups.append((row_number, group_index))
+                if station_block < station_rows - 1:
+                    specs.append([None for _ in range(cols)])
+                    row_heights.append(0.1)
+            shared_xaxes = False
+            figure_height = max(360, subplot_height * data_rows + 42 * spacer_rows)
+        else:
+            cols = 1
+            station_rows = 1
+            data_rows = group_count
+            spacer_rows = 0
+            rows = group_count
+            specs = [[{"type": "xy"}] for _ in range(rows)]
+            row_heights = None
+            data_row_groups = [(row, row - 1) for row in range(1, rows + 1)]
+            shared_xaxes = True
+            figure_height = max(360, subplot_height * data_rows)
+        vertical_spacing = _observed_vertical_spacing(rows, figure_height)
+
+        fig = make_subplots(
+            rows=rows,
+            cols=cols,
+            specs=specs,
+            shared_xaxes=shared_xaxes,
+            vertical_spacing=vertical_spacing,
+            horizontal_spacing=0.04,
+            row_heights=row_heights,
+            subplot_titles=[group["title"] for group in groups] if view_mode == "single" else None,
+        )
+
+        x_axis_range = (
+            _period_axis_range(primary_data.stations, range_indices, period_min, period_max)
+            if common_period_range
+            else None
+        )
+        y_axis_ranges: dict[str, list[float]] = {}
+        if common_y_range:
+            y_values_by_key: dict[str, list[float]] = {}
+            for range_index in range_indices:
+                primary_station_for_range = primary_data.stations[range_index]
+                obs_station_for_range = primary_station_for_range if has_obs else None
+                model_station_for_range = (
+                    model_by_obs_id.get(id(obs_station_for_range))
+                    if obs_station_for_range is not None
+                    else primary_station_for_range
+                )
+                for group in groups:
+                    log_y = group["y_type"] == "log"
+                    for component, value_kind, _, _ in group["traces"]:
+                        scale_key = _scale_key_for_value_kind(value_kind)
+                        if obs_station_for_range is not None and show_observed:
+                            y_values_by_key.setdefault(scale_key, []).extend(
+                                _curve_bounds(
+                                    obs_station_for_range,
+                                    component,
+                                    value_kind,
+                                    log_y=log_y,
+                                    include_error=show_confidence_intervals and y_range_include_ci,
+                                )
+                            )
+                        if model_station_for_range is not None and show_modelled:
+                            y_values_by_key.setdefault(scale_key, []).extend(
+                                _curve_bounds(
+                                    model_station_for_range,
+                                    component,
+                                    value_kind,
+                                    log_y=log_y,
+                                    include_error=False,
+                                )
+                            )
+            for group in groups:
+                log_y = group["y_type"] == "log"
+                for _, value_kind, _, _ in group["traces"]:
+                    scale_key = _scale_key_for_value_kind(value_kind)
+                    if scale_key in y_axis_ranges:
+                        continue
+                    axis_range = _value_range(
+                        y_values_by_key.get(scale_key, []),
+                        y_manual_ranges.get(scale_key),
+                        log_y=log_y,
+                    )
+                    if axis_range is not None:
+                        y_axis_ranges[scale_key] = axis_range
+
+        shown_legend_keys: set[tuple[str, str, str]] = set()
+        added_trace = False
+        for station_position, primary_station in enumerate(selected_stations_for_view):
+            obs_station = primary_station if has_obs else None
+            model_station = model_by_obs_id.get(id(obs_station)) if obs_station is not None else primary_station
+            station_caption = _station_caption(primary_station, selected_indices[station_position])
+            if view_mode in {"compare", "grid"}:
+                station_block = station_position // cols
+                col = station_position % cols + 1
+                row_base = station_block * (group_count + 1) + 1
+            else:
+                col = 1
+                row_base = 1
+
+            if view_mode in {"compare", "grid"}:
+                fig.add_annotation(
+                    text=station_caption,
+                    x=0.5,
+                    y=1.0,
+                    xref="x domain",
+                    yref="y domain",
+                    showarrow=False,
+                    yanchor="bottom",
+                    yshift=6,
+                    font=dict(size=max(10, font_size - 1)),
+                    bgcolor="rgba(255,255,255,0.72)",
+                    row=row_base,
+                    col=col,
+                )
+
+            for group_index, group in enumerate(groups):
+                row = row_base + group_index
+                log_y = group["y_type"] == "log"
+                for component, value_kind, label, color in group["traces"]:
+                    legend_prefix = ""
+                    trace_color = color
+                    if obs_station is not None and show_observed:
+                        obs_key = (legend_prefix, label, "obs")
+                        show_obs_legend = obs_key not in shown_legend_keys
+                        if _add_observed_curve_trace(
+                            fig,
+                            station=obs_station,
+                            row=row,
+                            col=col,
+                            component=component,
+                            value_kind=value_kind,
+                            label=label,
+                            color=trace_color,
+                            source_label="obs",
+                            is_model=False,
+                            log_y=log_y,
+                            line_width=line_width,
+                            marker_size=marker_size,
+                            showlegend=show_obs_legend,
+                            show_confidence_interval=show_confidence_intervals,
+                            legend_name_prefix=legend_prefix,
+                        ):
+                            shown_legend_keys.add(obs_key)
+                            added_trace = True
+
+                    if model_station is None or not show_modelled:
+                        continue
+                    model_key = (legend_prefix, label, "model")
+                    show_model_legend = model_key not in shown_legend_keys
+                    if _add_observed_curve_trace(
+                        fig,
+                        station=model_station,
+                        row=row,
+                        col=col,
+                        component=component,
+                        value_kind=value_kind,
+                        label=label,
+                        color=trace_color,
+                        source_label="model",
+                        is_model=obs_station is not None,
+                        log_y=log_y,
+                        line_width=line_width,
+                        marker_size=marker_size,
+                        showlegend=show_model_legend,
+                        legend_name_prefix=legend_prefix,
+                    ):
+                        shown_legend_keys.add(model_key)
+                        added_trace = True
+
+        if not added_trace:
+            return None
+
+        bottom_data_row = data_row_groups[-1][0]
+        for row, group_index in data_row_groups:
+            for col in range(1, cols + 1):
+                group = groups[group_index]
+                is_bottom_figure_row = row == bottom_data_row
+                x_axis_kwargs = _axis_format_kwargs(exponent_format, is_log=True)
+                if x_axis_range is not None:
+                    x_axis_kwargs["range"] = x_axis_range
+                fig.update_xaxes(
+                    title=LABELS.get("period", "Period, s") if is_bottom_figure_row else "",
+                    type="log",
+                    showgrid=True,
+                    gridcolor="rgba(120,120,120,0.35)",
+                    griddash="dot",
+                    ticks="outside",
+                    tickfont_size=font_size,
+                    title_font_size=font_size,
+                    row=row,
+                    col=col,
+                    **x_axis_kwargs,
+                )
+                log_y = group["y_type"] == "log"
+                y_axis_kwargs = _axis_format_kwargs(exponent_format, is_log=log_y)
+                scale_key = _scale_key_for_value_kind(group["traces"][0][1])
+                if scale_key in y_axis_ranges:
+                    y_axis_kwargs["range"] = y_axis_ranges[scale_key]
+                fig.update_yaxes(
+                    title=(
+                        (group["y_title"] or LABELS.get("rho_app", "Apparent resistivity"))
+                        if col == 1
+                        else ""
+                    ),
+                    type=group["y_type"],
+                    showgrid=True,
+                    gridcolor="rgba(120,120,120,0.35)",
+                    griddash="dot",
+                    ticks="outside",
+                    tickfont_size=font_size,
+                    title_font_size=font_size,
+                    row=row,
+                    col=col,
+                    **y_axis_kwargs,
+                )
+
+        title = ""
+        if view_mode == "single":
+            title = _station_caption(selected_stations_for_view[0], selected_indices[0])
+        elif view_mode == "compare":
+            title = f"Выбрано пикетов: {len(range_indices)} · страница {page}/{max_page}"
+        elif view_mode == "grid":
+            title = f"Станции {selected_indices[0] + 1}-{selected_indices[-1] + 1} из {len(primary_data.stations)} · страница {page}/{max_page}"
+
+        fig.update_layout(
+            height=figure_height,
+            margin=dict(l=80, r=30, t=50, b=80),
+            plot_bgcolor="white",
+            paper_bgcolor="white",
+            font=dict(size=font_size),
+            title=dict(text=""),
+            showlegend=False,
+            meta={"observed_curves_title": title},
+        )
+        return fig
+
+    except Exception as e:
+        import traceback
+
+        error_msg = f"❌ Ошибка создания графиков наблюденных данных: {str(e)}"
+        logger.error(error_msg)
+        traceback.print_exc()
+        return None
+
+
+_RMS_COMPONENTS = [
+    (Component.ZXX, "Zxx", "#2563eb"),
+    (Component.ZXY, "Zxy", "#055468"),
+    (Component.ZYX, "Zyx", "#7c3aed"),
+    (Component.ZYY, "Zyy", "#db2777"),
+    (Component.TX, "Tx", "#f59e0b"),
+    (Component.TY, "Ty", "#10b981"),
+]
+_RMS_TF_SUMMARY_COLORS = {
+    "Z summary": "#0f766e",
+    "Tipper summary": "#e11d48",
+}
+_RMS_MAP_RENDER_MODES = {"offset_symbols", "component_bubbles", "component_bubble_maps"}
+
+
+def _component_rms_values_for_pair(model_station: Any, obs_station: Any, component: Component) -> list[tuple[float, float]]:
+    if model_station is None or obs_station is None:
+        return []
+    model_by_period = _component_data_by_period(model_station, component)
+    values: list[tuple[float, float]] = []
+    for obs_value in obs_station.get_component_data(component):
+        model_value = _find_component_at_period(model_by_period, float(obs_value.period))
+        if model_value is None:
+            continue
+        err = max(abs(float(obs_value.error)), 1e-12)
+        rms = float(
+            np.sqrt(abs(obs_value.complex_value - model_value.complex_value) ** 2 / (2 * err**2))
+        )
+        if np.isfinite(rms):
+            values.append((float(obs_value.period), rms))
+    return values
+
+
+def _aggregate_rms(values: list[float]) -> float:
+    finite = np.asarray([value for value in values if np.isfinite(value)], dtype=float)
+    if finite.size == 0:
+        return np.nan
+    return float(np.sqrt(np.nanmean(finite**2)))
+
+
+def _has_finite_values(values: Any) -> bool:
+    return bool(np.any(np.isfinite(np.asarray(values, dtype=float))))
+
+
+def _rms_selected_panels(selected_panels: list[str] | None) -> list[str]:
+    allowed = ["map", "period", "station"]
+    if not selected_panels:
+        return allowed
+    panels = [panel for panel in allowed if panel in set(selected_panels)]
+    return panels or allowed
+
+
+def _rms_subplot_layout(
+    panels: list[str],
+    horizontal_spacing: float,
+    vertical_spacing: float,
+    map_render_mode: str = "offset_symbols",
+):
+    if "map" in panels and map_render_mode == "component_bubble_maps":
+        map_titles = [f"nRMS {label}" for _, label, _ in _RMS_COMPONENTS]
+        map_positions = {
+            f"map_{label}": (row, col)
+            for (_component, label, _color), (row, col) in zip(
+                _RMS_COMPONENTS,
+                [(1, 1), (1, 2), (1, 3), (2, 1), (2, 2), (2, 3)],
+            )
+        }
+        if panels == ["map"]:
+            return (
+                2,
+                3,
+                [[{"type": "xy"}, {"type": "xy"}, {"type": "xy"}], [{"type": "xy"}, {"type": "xy"}, {"type": "xy"}]],
+                map_positions,
+                map_titles,
+                0.01,
+                0.045,
+            )
+        other_panels = [panel for panel in panels if panel != "map"]
+        if len(other_panels) == 1:
+            other = other_panels[0]
+            other_title = "nRMS по периодам" if other == "period" else "nRMS summary по станциям"
+            return (
+                2,
+                4,
+                [
+                    [{"type": "xy"}, {"type": "xy"}, {"type": "xy"}, {"type": "xy", "rowspan": 2}],
+                    [{"type": "xy"}, {"type": "xy"}, {"type": "xy"}, None],
+                ],
+                {**map_positions, other: (1, 4)},
+                [*map_titles[:3], other_title, *map_titles[3:]],
+                0.008,
+                0.045,
+            )
+        if len(other_panels) == 2:
+            return (
+                2,
+                4,
+                [
+                    [{"type": "xy"}, {"type": "xy"}, {"type": "xy"}, {"type": "xy"}],
+                    [{"type": "xy"}, {"type": "xy"}, {"type": "xy"}, {"type": "xy"}],
+                ],
+                {**map_positions, "period": (1, 4), "station": (2, 4)},
+                [*map_titles[:3], "nRMS по периодам", *map_titles[3:], "nRMS summary по станциям"],
+                0.008,
+                0.045,
+            )
+
+    if panels == ["map", "period", "station"]:
+        return (
+            2,
+            2,
+            [[{"rowspan": 2}, {"type": "xy"}], [None, {"type": "xy"}]],
+            {"map": (1, 1), "period": (1, 2), "station": (2, 2)},
+            ["nRMS по станциям", "nRMS по периодам", "nRMS summary по станциям"],
+            horizontal_spacing,
+            vertical_spacing,
+        )
+    if len(panels) == 1:
+        titles = {
+            "map": "nRMS по станциям",
+            "period": "nRMS по периодам",
+            "station": "nRMS summary по станциям",
+        }
+        return 1, 1, [[{"type": "xy"}]], {panels[0]: (1, 1)}, [titles[panels[0]]], 0.05, 0.05
+    if "map" in panels:
+        other = next(panel for panel in panels if panel != "map")
+        titles = ["nRMS по станциям", "nRMS по периодам" if other == "period" else "nRMS summary по станциям"]
+        return (
+            1,
+            2,
+            [[{"type": "xy"}, {"type": "xy"}]],
+            {"map": (1, 1), other: (1, 2)},
+            titles,
+            horizontal_spacing,
+            0.05,
+        )
+    return (
+        2,
+        1,
+        [[{"type": "xy"}], [{"type": "xy"}]],
+        {panels[0]: (1, 1), panels[1]: (2, 1)},
+        ["nRMS по периодам", "nRMS summary по станциям"],
+        0.05,
+        vertical_spacing,
+    )
+
+
+def _rms_vertical_spacing(
+    panels: list[str],
+    period_aggregation: str,
+    figure_height: int,
+    vertical_spacing: float,
+) -> float:
+    if period_aggregation != "period" or "period" not in panels or "station" not in panels:
+        return vertical_spacing
+
+    plot_area_height = max(float(figure_height) - 250.0, 220.0)
+    spacing_for_period_labels = 165.0 / plot_area_height
+    return min(0.46, max(vertical_spacing, spacing_for_period_labels))
+
+
+def _rms_period_groups(periods: list[float], aggregation: str) -> list[tuple[str, list[float]]]:
+    if aggregation != "decade":
+        return [(_format_plain_number(period), [period]) for period in periods]
+    decades: dict[int, list[float]] = {}
+    for period in periods:
+        if period <= 0:
+            continue
+        decades.setdefault(int(np.floor(np.log10(period))), []).append(period)
+    return [(f"10^{decade}", values) for decade, values in sorted(decades.items())]
+
+
+def _period_decade_start(period: float | None) -> float | None:
+    if period is None or not np.isfinite(period) or period <= 0.0:
+        return None
+    return float(10 ** int(np.floor(np.log10(period))))
+
+
+def _rms_values_for_period_group(
+    period_values: dict[float, list[float]],
+    group_periods: list[float],
+) -> list[float]:
+    values: list[float] = []
+    for period, rms_values in period_values.items():
+        if any(_periods_match(period, group_period) for group_period in group_periods):
+            values.extend(rms_values)
+    return values
+
+
+def _format_rms_period_label(period: float, exponent_format: str) -> str:
+    if period is None or not np.isfinite(period) or period <= 0:
+        return ""
+    if exponent_format == "none":
+        return _format_plain_number(period)
+    exponent = int(np.floor(np.log10(period)))
+    mantissa = period / (10 ** exponent)
+    if np.isclose(mantissa, 1.0, rtol=1e-6, atol=1e-12):
+        mantissa_text = "1"
+    else:
+        mantissa_text = f"{mantissa:.4g}"
+    if exponent_format == "E":
+        return f"{mantissa_text}E{exponent:+d}"
+    if exponent_format == "power":
+        return f"10^{exponent}" if mantissa_text == "1" else f"{mantissa_text}*10^{exponent}"
+    if exponent_format == "SI":
+        si_prefixes = {
+            -12: "p",
+            -9: "n",
+            -6: "u",
+            -3: "m",
+            0: "",
+            3: "k",
+            6: "M",
+            9: "G",
+            12: "T",
+        }
+        engineering_exponent = int(np.floor(exponent / 3) * 3)
+        if engineering_exponent in si_prefixes:
+            value = period / (10 ** engineering_exponent)
+            return f"{value:.4g}{si_prefixes[engineering_exponent]}"
+    if exponent_format == "B" and period >= 1e9:
+        return f"{period / 1e9:.4g}B"
+    return _format_plain_number(period)
+
+
+def _coerce_period(value: Any) -> float | None:
+    try:
+        period = float(value)
+    except (TypeError, ValueError):
+        return None
+    return period if np.isfinite(period) else None
+
+
+def create_inversion_rms_plotly(
+    obs_data: MTDataset,
+    model_data: MTDataset,
+    *,
+    rms_min: float = 0.0,
+    rms_max: float = 5.0,
+    show_station_labels: bool = True,
+    figure_height: int | float = 860,
+    map_symbol_size: int | float = 12,
+    map_symbol_spacing: int | float = 1.0,
+    colorscale: str = "Jet",
+    selected_panels: list[str] | None = None,
+    exponent_format: str = "power",
+    station_summary_mode: str = "summary",
+    map_period_mode: str = "all",
+    map_period: Any = None,
+    map_period_index: int | float | None = None,
+    period_aggregation: str = "decade",
+    map_render_mode: str = "offset_symbols",
+    map_component: str = "Zxy",
+    map_bubble_radius: int | float = 22,
+    map_bubble_opacity: int | float = 0.75,
+    map_bubble_line_width: int | float = 0.7,
+    horizontal_spacing: int | float = 0.12,
+    vertical_spacing: int | float = 0.22,
+):
+    """Build a Plotly RMS summary similar in purpose to mtpy Residual.plot_rms."""
+    if obs_data is None or model_data is None:
+        return None
+    match_result = match_station_pairs_by_xy(model_data.stations, obs_data.stations)
+    if not match_result.pairs:
+        return None
+
+    rms_min = _coerce_float(rms_min, 0.0, 0.0, 1000.0)
+    rms_max = _coerce_float(rms_max, 5.0, rms_min + 0.1, 1000.0)
+    figure_height = _coerce_int(figure_height, 860, 320, 4000)
+    map_symbol_size = _coerce_float(map_symbol_size, 12.0, 2.0, 80.0)
+    map_symbol_spacing = _coerce_float(map_symbol_spacing, 1.0, 0.0, 20.0)
+    horizontal_spacing = _coerce_float(horizontal_spacing, 0.12, 0.01, 0.5)
+    vertical_spacing = _coerce_float(vertical_spacing, 0.22, 0.01, 0.5)
+    exponent_format = exponent_format if exponent_format in {"none", "E", "power", "SI", "B"} else "power"
+    map_render_mode = map_render_mode if map_render_mode in _RMS_MAP_RENDER_MODES else "offset_symbols"
+    component_labels = {label for _, label, _ in _RMS_COMPONENTS}
+    map_component = map_component if map_component in component_labels else "Zxy"
+    map_bubble_radius = _coerce_float(map_bubble_radius, 22.0, 2.0, 120.0)
+    map_bubble_opacity = _coerce_float(map_bubble_opacity, 0.75, 0.05, 1.0)
+    map_bubble_line_width = _coerce_float(map_bubble_line_width, 0.7, 0.0, 10.0)
+    colorscale = colorscale or "Jet"
+    panels = _rms_selected_panels(selected_panels)
+    vertical_spacing = _rms_vertical_spacing(panels, period_aggregation, figure_height, vertical_spacing)
+    ordered_obs_stations, _, _, _ = _ordered_profile_stations(obs_data)
+    model_by_obs_id = {id(pair.obs_station): pair.model_station for pair in match_result.pairs}
+    ordered_model_stations = [
+        model_by_obs_id.get(id(obs_station)) for obs_station in ordered_obs_stations
+    ]
+    station_labels = [
+        _station_caption(obs_station, index)
+        for index, obs_station in enumerate(ordered_obs_stations)
+    ]
+
+    station_component_values: dict[str, list[float]] = {label: [] for _, label, _ in _RMS_COMPONENTS}
+    station_period_component_values: dict[str, list[dict[float, float]]] = {
+        label: [] for _, label, _ in _RMS_COMPONENTS
+    }
+    period_component_values: dict[str, dict[float, list[float]]] = {
+        label: {} for _, label, _ in _RMS_COMPONENTS
+    }
+    station_z_values: list[float] = []
+    station_t_values: list[float] = []
+
+    for model_station, obs_station in zip(ordered_model_stations, ordered_obs_stations):
+        z_station_values: list[float] = []
+        t_station_values: list[float] = []
+        for component, label, _ in _RMS_COMPONENTS:
+            rms_pairs = _component_rms_values_for_pair(model_station, obs_station, component)
+            station_period_component_values[label].append(dict(rms_pairs))
+            component_station_value = _aggregate_rms([value for _, value in rms_pairs])
+            station_component_values[label].append(component_station_value)
+            if component in {Component.ZXX, Component.ZXY, Component.ZYX, Component.ZYY}:
+                z_station_values.append(component_station_value)
+            else:
+                t_station_values.append(component_station_value)
+            for period, rms in rms_pairs:
+                period_component_values[label].setdefault(period, []).append(rms)
+        station_z_values.append(_aggregate_rms(z_station_values))
+        station_t_values.append(_aggregate_rms(t_station_values))
+
+    coords = np.asarray(
+        [
+            [float(getattr(obs_station, "lon", np.nan)), float(getattr(obs_station, "lat", np.nan))]
+            for obs_station in ordered_obs_stations
+        ],
+        dtype=float,
+    )
+    if not np.all(np.isfinite(coords)) or np.nanmax(np.ptp(coords, axis=0)) == 0.0:
+        coords = np.asarray(
+            [
+                [float(getattr(obs_station, "x", np.nan)), float(getattr(obs_station, "y", np.nan))]
+                for obs_station in ordered_obs_stations
+            ],
+            dtype=float,
+        )
+        x_title = "X"
+        y_title = "Y"
+    else:
+        x_title = "Longitude"
+        y_title = "Latitude"
+
+    ranges = np.nanmax(coords, axis=0) - np.nanmin(coords, axis=0)
+    base_offset = max(float(np.nanmax(ranges)) * 0.015, 0.001)
+    offset = base_offset * map_symbol_spacing
+    label_offset = max(offset, base_offset)
+    offsets = [(-0.5, 1.0), (0.5, 1.0), (-0.5, 0.0), (0.5, 0.0), (-0.5, -1.0), (0.5, -1.0)]
+
+    rows, cols, specs, panel_positions, titles, h_space, v_space = _rms_subplot_layout(
+        panels,
+        horizontal_spacing,
+        vertical_spacing,
+        map_render_mode,
+    )
+    column_widths = [1, 1, 1, 3] if map_render_mode == "component_bubble_maps" and cols == 4 else None
+    fig = make_subplots(
+        rows=rows,
+        cols=cols,
+        specs=specs,
+        subplot_titles=titles,
+        horizontal_spacing=h_space,
+        vertical_spacing=v_space,
+        column_widths=column_widths,
+    )
+
+    all_periods = _collapse_period_values(
+        [
+            period
+            for component_period_values in period_component_values.values()
+            for period in component_period_values
+        ]
+    )
+    selected_period = _coerce_period(map_period)
+    if selected_period is None and all_periods:
+        try:
+            selected_index = int(map_period_index or 1) - 1
+        except (TypeError, ValueError):
+            selected_index = 0
+        selected_index = max(0, min(len(all_periods) - 1, selected_index))
+        selected_period = all_periods[selected_index]
+
+    selected_decade_periods: list[float] | None = None
+    if map_period_mode == "decade" and all_periods:
+        decade_groups = _rms_period_groups(all_periods, "decade")
+        selected_decade_start = _period_decade_start(_coerce_period(map_period))
+        if selected_decade_start is None:
+            try:
+                selected_index = int(map_period_index or 1) - 1
+            except (TypeError, ValueError):
+                selected_index = 0
+            selected_index = max(0, min(len(decade_groups) - 1, selected_index))
+            selected_decade_periods = decade_groups[selected_index][1]
+        else:
+            for _group_label, group_periods in decade_groups:
+                group_start = _period_decade_start(group_periods[0] if group_periods else None)
+                if group_start is not None and _periods_match(group_start, selected_decade_start):
+                    selected_decade_periods = group_periods
+                    break
+            if selected_decade_periods is None:
+                selected_decade_periods = decade_groups[0][1]
+
+    def map_values_for(label: str) -> np.ndarray:
+        if map_period_mode == "period" and selected_period is not None:
+            return np.asarray(
+                [
+                    _aggregate_rms(
+                        [
+                            value
+                            for period, value in per_station.items()
+                            if _periods_match(period, selected_period)
+                        ]
+                    )
+                    for per_station in station_period_component_values[label]
+                ],
+                dtype=float,
+            )
+        if map_period_mode == "decade" and selected_decade_periods:
+            return np.asarray(
+                [
+                    _aggregate_rms(
+                        [
+                            value
+                            for period, value in per_station.items()
+                            if any(_periods_match(period, group_period) for group_period in selected_decade_periods)
+                        ]
+                    )
+                    for per_station in station_period_component_values[label]
+                ],
+                dtype=float,
+            )
+        return np.asarray(station_component_values[label], dtype=float)
+
+    map_slots = {
+        label: panel_positions[f"map_{label}"]
+        for _component, label, _color in _RMS_COMPONENTS
+        if f"map_{label}" in panel_positions
+    }
+    map_axes = list(map_slots.values()) or ([panel_positions["map"]] if "map" in panel_positions else [])
+
+    if map_axes:
+        x_min, y_min = np.nanmin(coords, axis=0)
+        x_max, y_max = np.nanmax(coords, axis=0)
+        map_pad = max(float(np.nanmax(ranges)) * 0.08, base_offset * 2.0, 1e-6)
+        x_range = [float(x_min - map_pad), float(x_max + map_pad)]
+        y_range = [float(y_min - map_pad), float(y_max + map_pad)]
+        visible_station_mask = np.zeros(len(station_labels), dtype=bool)
+
+        def _finite_map_mask(values: Any) -> np.ndarray:
+            value_array = np.asarray(values, dtype=float)
+            if value_array.size != len(station_labels):
+                return np.zeros(len(station_labels), dtype=bool)
+            return np.isfinite(value_array)
+
+        offset_symbol_colorbar_added = False
+        for comp_index, (_, label, _color) in enumerate(_RMS_COMPONENTS):
+            if map_render_mode != "offset_symbols":
+                continue
+            map_row, map_col = panel_positions["map"]
+            map_colorbar_x = _subplot_colorbar_x(fig, map_row, map_col)
+            values = map_values_for(label)
+            if not _has_finite_values(values):
+                continue
+            finite_mask = _finite_map_mask(values)
+            visible_station_mask |= finite_mask
+            show_scale = not offset_symbol_colorbar_added
+            offset_symbol_colorbar_added = True
+            dx, dy = offsets[comp_index]
+            fig.add_trace(
+                go.Scatter(
+                    x=coords[finite_mask, 0] + dx * offset,
+                    y=coords[finite_mask, 1] + dy * offset,
+                    mode="markers",
+                    name=f"nRMS {label}",
+                    showlegend=False,
+                    legendgroup=f"nRMS {label}",
+                    marker=dict(
+                        symbol="square",
+                        size=map_symbol_size,
+                        color=np.asarray(values, dtype=float)[finite_mask],
+                        colorscale=colorscale,
+                        cauto=False,
+                        cmin=rms_min,
+                        cmax=rms_max,
+                        line=dict(color="black", width=0.7),
+                        colorbar=dict(
+                            title="nRMS",
+                            thickness=18,
+                            len=0.62 if "map" in panel_positions and len(panel_positions) == 1 else 0.45,
+                            y=0.50,
+                            x=map_colorbar_x,
+                        )
+                        if show_scale
+                        else None,
+                        showscale=show_scale,
+                    ),
+                    hovertemplate=f"{label}<br>%{{text}}<br>nRMS=%{{marker.color:.3g}}<extra></extra>",
+                    text=np.asarray(station_labels, dtype=object)[finite_mask],
+                ),
+                row=map_row,
+                col=map_col,
+            )
+
+        if map_render_mode == "component_bubbles":
+            map_row, map_col = panel_positions["map"]
+            map_colorbar_x = _subplot_colorbar_x(fig, map_row, map_col)
+            values = map_values_for(map_component)
+            if _has_finite_values(values):
+                finite_mask = _finite_map_mask(values)
+                visible_station_mask |= finite_mask
+                fig.add_trace(
+                    go.Scatter(
+                        x=coords[finite_mask, 0],
+                        y=coords[finite_mask, 1],
+                        mode="markers",
+                        name=f"nRMS {map_component}",
+                        showlegend=False,
+                        marker=dict(
+                            symbol="circle",
+                            size=map_bubble_radius * 2.0,
+                            opacity=map_bubble_opacity,
+                            color=np.asarray(values, dtype=float)[finite_mask],
+                            colorscale=colorscale,
+                            cauto=False,
+                            cmin=rms_min,
+                            cmax=rms_max,
+                            line=dict(color="black", width=map_bubble_line_width),
+                            colorbar=dict(title="nRMS", thickness=18, len=0.62, y=0.50, x=map_colorbar_x),
+                            showscale=True,
+                        ),
+                        hovertemplate=f"{map_component}<br>%{{text}}<br>nRMS=%{{marker.color:.3g}}<extra></extra>",
+                        text=np.asarray(station_labels, dtype=object)[finite_mask],
+                    ),
+                    row=map_row,
+                    col=map_col,
+                )
+
+        if map_render_mode == "component_bubble_maps":
+            colorbar_row, colorbar_col = map_slots.get("Zyx", next(iter(map_slots.values())))
+            map_colorbar_x = _subplot_colorbar_x(fig, colorbar_row, colorbar_col)
+            colorbar_len = 0.44 if len(map_slots) > 1 else 0.62
+            bubble_map_colorbar_added = False
+            for comp_index, (_component, label, _color) in enumerate(_RMS_COMPONENTS):
+                map_row, map_col = map_slots[label]
+                values = map_values_for(label)
+                if not _has_finite_values(values):
+                    continue
+                finite_mask = _finite_map_mask(values)
+                visible_station_mask |= finite_mask
+                show_scale = not bubble_map_colorbar_added
+                bubble_map_colorbar_added = True
+                fig.add_trace(
+                    go.Scatter(
+                        x=coords[finite_mask, 0],
+                        y=coords[finite_mask, 1],
+                        mode="markers",
+                        name=f"nRMS {label}",
+                        showlegend=False,
+                        marker=dict(
+                            symbol="circle",
+                            size=map_bubble_radius * 2.0,
+                            opacity=map_bubble_opacity,
+                            color=np.asarray(values, dtype=float)[finite_mask],
+                            colorscale=colorscale,
+                            cauto=False,
+                            cmin=rms_min,
+                            cmax=rms_max,
+                            line=dict(color="black", width=map_bubble_line_width),
+                            colorbar=dict(title="nRMS", thickness=16, len=colorbar_len, y=0.50, x=map_colorbar_x)
+                            if show_scale
+                            else None,
+                            showscale=show_scale,
+                        ),
+                        hovertemplate=f"{label}<br>%{{text}}<br>nRMS=%{{marker.color:.3g}}<extra></extra>",
+                        text=np.asarray(station_labels, dtype=object)[finite_mask],
+                    ),
+                    row=map_row,
+                    col=map_col,
+                )
+
+        label_axes = map_axes[:1] if map_render_mode == "component_bubble_maps" else map_axes
+        if show_station_labels and label_axes:
+            label_row, label_col = label_axes[0]
+            for coord, station_label in zip(
+                coords[visible_station_mask],
+                np.asarray(station_labels, dtype=object)[visible_station_mask],
+            ):
+                fig.add_annotation(
+                    x=float(coord[0]),
+                    y=float(coord[1]) + label_offset * 1.1,
+                    text=station_label,
+                    textangle=-35,
+                    showarrow=False,
+                    xanchor="center",
+                    yanchor="bottom",
+                    font=dict(size=9),
+                    row=label_row,
+                    col=label_col,
+                )
+        for map_row, map_col in map_axes:
+            is_bottom_map = map_row == max(row for row, _col in map_axes)
+            is_left_map = map_col == min(col for _row, col in map_axes)
+            fig.update_xaxes(
+                title=x_title if map_render_mode != "component_bubble_maps" or is_bottom_map else "",
+                showticklabels=map_render_mode != "component_bubble_maps" or is_bottom_map,
+                range=x_range,
+                row=map_row,
+                col=map_col,
+            )
+            fig.update_yaxes(
+                title=y_title if map_render_mode != "component_bubble_maps" or is_left_map else "",
+                showticklabels=map_render_mode != "component_bubble_maps" or is_left_map,
+                range=y_range,
+                scaleanchor=f"x{'' if map_row == 1 and map_col == 1 else fig.get_subplot(map_row, map_col).xaxis.plotly_name[5:]}",
+                scaleratio=1,
+                row=map_row,
+                col=map_col,
+            )
+
+    if "period" in panel_positions:
+        period_row, period_col = panel_positions["period"]
+        period_groups = _rms_period_groups(all_periods, period_aggregation)
+        period_x_values = [
+            _format_rms_period_label(
+                group_periods[0] if period_aggregation != "decade" else float(10 ** np.floor(np.log10(group_periods[0]))),
+                exponent_format,
+            )
+            for _label, group_periods in period_groups
+        ]
+        period_legend_items: list[tuple[str, str]] = []
+        for _, label, color in _RMS_COMPONENTS:
+            period_values = period_component_values[label]
+            if not period_values:
+                continue
+            values = np.asarray(
+                [
+                    _aggregate_rms(_rms_values_for_period_group(period_values, group_periods))
+                    for _group_label, group_periods in period_groups
+                ],
+                dtype=float,
+            )
+            if np.all(~np.isfinite(values)):
+                continue
+            fig.add_trace(
+                go.Bar(
+                    x=period_x_values,
+                    y=values,
+                    name=f"nRMS {label}",
+                    marker_color=color,
+                    showlegend=False,
+                    legendgroup=f"nRMS {label}",
+                ),
+                row=period_row,
+                col=period_col,
+            )
+            period_legend_items.append((f"nRMS {label}", color))
+        fig.update_xaxes(
+            title=LABELS.get("period", "Period, s"),
+            type="category",
+            tickformat="~g",
+            ticks="outside",
+            row=period_row,
+            col=period_col,
+        )
+        fig.update_yaxes(
+            title="nRMS",
+            range=[rms_min, rms_max],
+            autorange=False,
+            row=period_row,
+            col=period_col,
+        )
+        _add_subplot_legend_annotation(fig, period_row, period_col, period_legend_items)
+
+    if "station" in panel_positions:
+        station_row, station_col = panel_positions["station"]
+        station_legend_items: list[tuple[str, str]] = []
+        if station_summary_mode == "components":
+            for _, label, color in _RMS_COMPONENTS:
+                fig.add_trace(
+                    go.Bar(
+                        x=station_labels,
+                        y=station_component_values[label],
+                        name=f"nRMS {label}",
+                        marker_color=color,
+                        showlegend=False,
+                        legendgroup=f"nRMS {label}",
+                    ),
+                    row=station_row,
+                    col=station_col,
+                )
+                station_legend_items.append((f"nRMS {label}", color))
+        else:
+            for name, values in [
+                ("Z summary", station_z_values),
+                ("Tipper summary", station_t_values),
+            ]:
+                color = _RMS_TF_SUMMARY_COLORS[name]
+                fig.add_trace(
+                    go.Bar(
+                        x=station_labels,
+                        y=values,
+                        name=name,
+                        marker_color=color,
+                        showlegend=False,
+                    ),
+                    row=station_row,
+                    col=station_col,
+                )
+                station_legend_items.append((name, color))
+        fig.update_xaxes(title=LABELS.get("site", "Site"), tickangle=45, row=station_row, col=station_col)
+        fig.update_yaxes(
+            title="nRMS",
+            range=[rms_min, rms_max],
+            autorange=False,
+            row=station_row,
+            col=station_col,
+        )
+        _add_subplot_legend_annotation(fig, station_row, station_col, station_legend_items)
+
+    for panel, (row, col) in panel_positions.items():
+        fig.update_xaxes(
+            tickformat="~g",
+            exponentformat=exponent_format,
+            showexponent="all" if exponent_format != "none" else "none",
+            showline=True,
+            mirror=True,
+            linecolor="#64748b",
+            row=row,
+            col=col,
+        )
+        fig.update_yaxes(
+            tickformat="~g",
+            exponentformat="none",
+            showexponent="none",
+            showgrid=True,
+            gridcolor="rgba(120,120,120,0.30)",
+            griddash="dot",
+            showline=True,
+            mirror=True,
+            linecolor="#64748b",
+            row=row,
+            col=col,
+        )
+    fig.update_layout(
+        height=figure_height,
+        autosize=True,
+        margin=dict(l=80, r=115, t=150, b=100),
+        plot_bgcolor="white",
+        paper_bgcolor="white",
+        showlegend=False,
+        barmode="group",
+        uirevision=f"nrms:{rms_min:.12g}:{rms_max:.12g}:{colorscale}",
+    )
+    return fig
+
+
+def create_nlcg_log_figure(
+    iterations: list[dict[str, Any]],
+    *,
+    figure_height: int | float = 780,
+    show_only_nrms: bool = False,
+):
+    if not iterations:
+        return None
+
+    if isinstance(iterations[0], dict) and "iterations" in iterations[0]:
+        convergence_files = iterations
+        figure_height = _coerce_int(figure_height, 780, 280, 3000)
+        plot_specs = [
+            ("rms_iteration", "RMS", "Iteration", "rms", "#2563eb", False, False),
+            (
+                "misfit_roughness",
+                "Data misfit",
+                "Model roughness",
+                "data_misfit",
+                "#dc2626",
+                True,
+                True,
+            ),
+            ("data_misfit", "Data misfit", "Iteration", "data_misfit", "#16a34a", True, False),
+            (
+                "model_roughness",
+                "Model roughness",
+                "Iteration",
+                "model_roughness",
+                "#7c3aed",
+                True,
+                False,
+            ),
+            ("obj_func", "Obj Func", "Iteration", "obj_func", "#ea580c", True, False),
+            ("damp", "Damp", "Iteration", "damp", "#475569", True, False),
+        ]
+        if show_only_nrms:
+            plot_specs = [plot_specs[0]]
+        rows = max(1, int(np.ceil(len(plot_specs) / 2)))
+        cols = 1 if len(plot_specs) == 1 else 2
+        multi_file = len(convergence_files) > 1
+        file_colors = [
+            "#2563eb",
+            "#dc2626",
+            "#16a34a",
+            "#7c3aed",
+            "#ea580c",
+            "#0891b2",
+            "#be123c",
+            "#4b5563",
+        ]
+        max_iteration = 1
+        for file_info in convergence_files:
+            for row in file_info.get("iterations", []):
+                value = row.get("iteration")
+                if value is not None:
+                    max_iteration = max(max_iteration, int(value))
+        x_tickvals = sorted({0, max_iteration, *range(5, max_iteration + 1, 5)})
+        fig = make_subplots(
+            rows=rows,
+            cols=cols,
+            vertical_spacing=0.12 if rows > 1 else 0.05,
+            horizontal_spacing=0.12,
+        )
+
+        for spec_index, (key, y_title, x_title, y_key, series_color, log_y, pair_plot) in enumerate(plot_specs):
+            row_index = spec_index // cols + 1
+            col_index = spec_index % cols + 1
+            for file_index, file_info in enumerate(convergence_files):
+                file_iterations = file_info.get("iterations", [])
+                label = file_info.get("label") or file_info.get("filename") or f"file {file_index + 1}"
+                color = file_colors[file_index % len(file_colors)] if multi_file else series_color
+                if pair_plot:
+                    x_values = [item.get("model_roughness") for item in file_iterations]
+                    y_values = [item.get("data_misfit") for item in file_iterations]
+                else:
+                    x_values = [item.get("iteration") for item in file_iterations]
+                    y_values = [item.get(y_key) for item in file_iterations]
+                valid_pairs = [
+                    (x_value, y_value)
+                    for x_value, y_value in zip(x_values, y_values)
+                    if x_value is not None
+                    and y_value is not None
+                    and np.isfinite(float(x_value))
+                    and np.isfinite(float(y_value))
+                    and (not log_y or float(y_value) > 0.0)
+                    and (not pair_plot or float(x_value) > 0.0)
+                ]
+                if not valid_pairs:
+                    continue
+                x_plot, y_plot = zip(*valid_pairs)
+                fig.add_trace(
+                    go.Scatter(
+                        x=list(x_plot),
+                        y=list(y_plot),
+                        mode="lines+markers",
+                        name=label if multi_file else y_title,
+                        legendgroup=label if multi_file else key,
+                        showlegend=bool(multi_file and spec_index == 0),
+                        line=dict(color=color, width=2),
+                        marker=dict(size=6),
+                    ),
+                    row=row_index,
+                    col=col_index,
+                )
+
+            fig.update_xaxes(
+                title=x_title if row_index == rows or pair_plot else "",
+                type="log" if pair_plot else "linear",
+                tickmode=None if pair_plot else "array",
+                tickvals=None if pair_plot else x_tickvals,
+                tickformat="~g",
+                showgrid=True,
+                gridcolor="rgba(120,120,120,0.30)",
+                griddash="dot",
+                showline=True,
+                mirror=True,
+                linecolor="#64748b",
+                row=row_index,
+                col=col_index,
+            )
+            fig.update_yaxes(
+                title=y_title,
+                title_standoff=16,
+                type="log" if log_y else "linear",
+                tickformat="~g",
+                exponentformat="power",
+                showexponent="all",
+                showgrid=True,
+                gridcolor="rgba(120,120,120,0.30)",
+                griddash="dot",
+                showline=True,
+                mirror=True,
+                linecolor="#64748b",
+                row=row_index,
+                col=col_index,
+            )
+
+        fig.update_layout(
+            height=figure_height,
+            autosize=True,
+            margin=dict(l=110, r=70, t=40, b=70),
+            plot_bgcolor="white",
+            paper_bgcolor="white",
+            showlegend=multi_file,
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0.0),
+        )
+        return fig
+
+    figure_height = _coerce_int(figure_height, 780, 280, 3000)
+    x = [row["iteration"] for row in iterations]
+    series = [
+        ("rms", "nRMS", "#2563eb", False),
+        ("f", "Penalty functional,<br>f", "#dc2626", True),
+        ("m2", "Normalized model<br>norm, m²", "#16a34a", True),
+        ("alpha", "Line-search step<br>length, α", "#7c3aed", False),
+        ("lambda", "Regularization<br>parameter, λ", "#ea580c", True),
+        ("elapsed_seconds", "Elapsed Time, s", "#475569", False),
+    ]
+    if show_only_nrms:
+        series = [series[0]]
+    rows = max(1, int(np.ceil(len(series) / 2)))
+    cols = 1 if len(series) == 1 else 2
+    max_iteration = max(max(x), 1)
+    x_tickvals = sorted({1, max_iteration, *range(5, max_iteration + 1, 5)})
+    fig = make_subplots(
+        rows=rows,
+        cols=cols,
+        vertical_spacing=0.12 if rows > 1 else 0.05,
+        horizontal_spacing=0.10,
+    )
+    for index, (key, title, color, is_log_y) in enumerate(series):
+        row = index // cols + 1
+        col = index % cols + 1
+        y = [item.get(key) for item in iterations]
+        if all(value is None for value in y):
+            continue
+        fig.add_trace(
+            go.Scatter(
+                x=x,
+                y=y,
+                mode="lines+markers",
+                name=title,
+                line=dict(color=color, width=2),
+                marker=dict(size=6),
+                showlegend=False,
+            ),
+            row=row,
+            col=col,
+        )
+        finite_y = [float(value) for value in y if value is not None and np.isfinite(value)]
+        y_range = None
+        if key == "rms" and finite_y:
+            y_range = [0, max(finite_y) * 1.05 if max(finite_y) > 0 else 1]
+        fig.update_xaxes(
+            title="Iteration" if row == rows else "",
+            range=[1, max(max_iteration, 2)],
+            tickmode="array",
+            tickvals=x_tickvals,
+            tickformat="~g",
+            showgrid=True,
+            gridcolor="rgba(120,120,120,0.30)",
+            griddash="dot",
+            showline=True,
+            mirror=True,
+            linecolor="#64748b",
+            row=row,
+            col=col,
+        )
+        fig.update_yaxes(
+            title=title,
+            title_standoff=16,
+            type="log" if is_log_y else "linear",
+            range=y_range,
+            tickformat="~g",
+            exponentformat="power",
+            showexponent="all",
+            showgrid=True,
+            gridcolor="rgba(120,120,120,0.30)",
+            griddash="dot",
+            showline=True,
+            mirror=True,
+            linecolor="#64748b",
+            row=row,
+            col=col,
+        )
+
+    fig.update_layout(
+        height=figure_height,
+        autosize=True,
+        margin=dict(l=125, r=70, t=40, b=70),
+        plot_bgcolor="white",
+        paper_bgcolor="white",
+        showlegend=False,
+    )
+    return fig
+
+
+def export_profile_map_perpendicular(
+    output_file=None, clip_bounds=None, max_depth_auto=True, sample_distance=None
+):
+    """
+    Экспорт карты профиля с усреднением двух ячеек перпендикулярно направлению профиля.
+
+    Parameters
+    ----------
+    sample_distance : float, optional
+        Расстояние между точками выборки вдоль профиля в км.
+        Если None, используется средний размер ячейки модели.
+    """
+
+    if cache_dataset is None:
+        return None, "❌ Ошибка: Модель не загружена"
+
+    if model_data is None or len(model_data.stations) == 0:
+        return None, "❌ Ошибка: Профиль не загружен"
+
+    try:
+
+        dims = cache_dataset.GetDimensions()
+        logger.info(f"Размеры модели: {dims}")
+
+        x_coords = np.array(
+            [cache_dataset.GetXCoordinates().GetValue(i) for i in range(dims[0])]
+        )
+        y_coords = np.array(
+            [cache_dataset.GetYCoordinates().GetValue(i) for i in range(dims[1])]
+        )
+        z_coords = np.array(
+            [cache_dataset.GetZCoordinates().GetValue(i) for i in range(dims[2])]
+        )
+
+        if sample_distance is None:
+            cell_size_x = np.min(np.diff(x_coords))
+            cell_size_y = np.min(np.diff(y_coords))
+            sample_distance = min(cell_size_x, cell_size_y) * 0.5
+
+        logger.info(f"Расстояние выборки: {sample_distance:.3f} км")
+
+        resistivity_array = cache_dataset.GetCellData().GetScalars("resistivity")
+        if resistivity_array is None:
+            resistivity_array = cache_dataset.GetCellData().GetScalars()
+            if resistivity_array is None:
+                resistivity_array = cache_dataset.GetPointData().GetScalars()
+
+        if resistivity_array is None:
+            return None, "❌ Ошибка: Не найдены данные сопротивления"
+
+        resistivity_data = np.array(
+            [
+                resistivity_array.GetValue(i)
+                for i in range(resistivity_array.GetNumberOfTuples())
+            ]
+        )
+
+        n_cells_x, n_cells_y, n_cells_z = dims[0] - 1, dims[1] - 1, dims[2] - 1
+        resistivity_3d = resistivity_data.reshape(n_cells_z, n_cells_y, n_cells_x)
+
+        z_coords_work = z_coords.copy()
+        if max_depth_auto:
+            mean_depth = np.mean(z_coords)
+            deeper_indices = np.where(z_coords > mean_depth)[0]
+            if len(deeper_indices) > 0:
+                max_depth_idx = deeper_indices[0]
+                z_coords_work = z_coords[: max_depth_idx + 1]
+                resistivity_3d = resistivity_3d[:max_depth_idx, :, :]
+                logger.info(f"Автоматическая глубина: до {z_coords_work[-1]:.1f} км")
+
+        profile_points = np.array(model_data.coordinates)
+        if profile_points.shape[1] == 3:
+            profile_points_2d = profile_points[:, :2]
+        else:
+            profile_points_2d = profile_points.copy()
+
+        start_point = profile_points_2d[0]
+        end_point = profile_points_2d[-1]
+        dx = end_point[0] - start_point[0]
+        dy = end_point[1] - start_point[1]
+
+        if dy < 0 or (abs(dy) < abs(dx) and dx < 0):
+            profile_points_2d = profile_points_2d[::-1]
+            logger.info("Профиль развернут для северного направления")
+
+        logger.info(
+            f"Профиль: от ({profile_points_2d[0,0]:.1f}, {profile_points_2d[0,1]:.1f}) до ({profile_points_2d[-1,0]:.1f}, {profile_points_2d[-1,1]:.1f})"
+        )
+
+        overall_direction = np.array(
+            [
+                profile_points_2d[-1, 0] - profile_points_2d[0, 0],
+                profile_points_2d[-1, 1] - profile_points_2d[0, 1],
+            ]
+        )
+
+        overall_length = np.linalg.norm(overall_direction)
+        if overall_length > 0:
+            overall_direction = overall_direction / overall_length
+
+        perpendicular_direction = np.array(
+            [-overall_direction[1], overall_direction[0]]
+        )
+
+        logger.info(
+            f"Общее направление профиля: ({overall_direction[0]:.3f}, {overall_direction[1]:.3f})"
+        )
+        logger.info(
+            f"Перпендикулярное направление: ({perpendicular_direction[0]:.3f}, {perpendicular_direction[1]:.3f})"
+        )
+
+        def generate_profile_line_points(stations, sample_distance):
+            all_points = [stations[0]]
+            all_distances = [0.0]
+
+            for start_point, end_point in zip(stations[:-1], stations[1:]):
+
+                segment_length = np.sqrt(
+                    (end_point[0] - start_point[0]) ** 2
+                    + (end_point[1] - start_point[1]) ** 2
+                )
+
+                num_points = max(1, int(segment_length / sample_distance))
+
+                for j in range(1, num_points + 1):
+                    t = j / num_points
+                    interp_x = start_point[0] + t * (end_point[0] - start_point[0])
+                    interp_y = start_point[1] + t * (end_point[1] - start_point[1])
+
+                    if len(all_points) > 0:
+                        dist_increment = np.sqrt(
+                            (interp_x - all_points[-1][0]) ** 2
+                            + (interp_y - all_points[-1][1]) ** 2
+                        )
+                        all_distances.append(all_distances[-1] + dist_increment)
+
+                    all_points.append([interp_x, interp_y])
+
+            return np.array(all_points), np.array(all_distances)
+
+        profile_line_points, profile_distances = generate_profile_line_points(
+            profile_points_2d, sample_distance
+        )
+
+        logger.info(f"Сгенерировано точек вдоль профиля: {len(profile_line_points)}")
+
+        profile_data = []
+
+        logger.info(
+            f"Обработка {len(z_coords_work)-1} слоев глубины для {len(profile_line_points)} точек..."
+        )
+
+        for z_idx in range(min(len(z_coords_work) - 1, resistivity_3d.shape[0])):
+            z_depth = z_coords_work[z_idx]
+
+            if z_idx % 10 == 0:
+                logger.info(f"Слой {z_idx+1}: глубина {z_depth:.1f} км")
+
+            resistivity_slice = resistivity_3d[z_idx, :, :]
+
+            for i, profile_point in enumerate(profile_line_points):
+
+                result = find_n_perpendicular_cells(
+                    profile_point,
+                    perpendicular_direction,
+                    x_coords,
+                    y_coords,
+                    resistivity_slice,
+                )
+
+                if (
+                    result["success"]
+                    and not np.isnan(result["avg_value"])
+                    and result["avg_value"] > 0
+                ):
+                    cell1_value = result.get("cell1_value", result["avg_value"])
+                    cell2_value = result.get("cell2_value", result["avg_value"])
+                    cell1_x = result.get("cell1_x", profile_point[0])
+                    cell1_y = result.get("cell1_y", profile_point[1])
+                    cell2_x = result.get("cell2_x", profile_point[0])
+                    cell2_y = result.get("cell2_y", profile_point[1])
+                    profile_data.append(
+                        [
+                            profile_distances[i],
+                            profile_point[0],
+                            profile_point[1],
+                            z_depth,
+                            result["avg_value"],
+                            np.log10(result["avg_value"]),
+                            cell1_value,
+                            np.log10(cell1_value),
+                            cell1_x,
+                            cell1_y,
+                            cell2_value,
+                            np.log10(cell2_value),
+                            cell2_x,
+                            cell2_y,
+                        ]
+                    )
+
+        profile_data = np.array(profile_data)
+        logger.info(f"Сформировано {len(profile_data)} точек данных")
+
+        if len(profile_data) == 0:
+            return None, "❌ Ошибка: Не удалось сформировать данные профиля"
+
+        header = "X_Distance(km) X(km) Y(km) Z(km) ResMean(Ohm*m) Log10(ResMean) ResOne(Ohm*m) Log10(ResOne) XOne YOne ResTwo(Ohm*m) Log10(ResTwo) XTwo YTwo"
+
+        np.savetxt(
+            output_file,
+            profile_data,
+            fmt="%.3f %g %g %g %.1f %.1f %.1f %.1f %g %g %.1f %.1f %g %g",
+            header=header,
+            comments="",
+        )
+
+        status_msg = f"✅ Экспорт завершен: {len(profile_data)} точек → {output_file}"
+        logger.info(status_msg)
+
+        return profile_data, status_msg
+
+    except Exception as e:
+        import traceback
+
+        error_msg = f"❌ Ошибка экспорта: {str(e)}"
+        logger.error(error_msg)
+        traceback.print_exc()
+        return None, error_msg
+
+
+def export_vertical_profile_at_station(station, output_file=None, step_format=True):
+    """
+    звлекает вертикальный профиль (Z и Rho) под станцией и сохраняет в файл
+
+    Parameters:
+    -----------
+    station : Station object
+        Объект станции с координатаи x, y
+    output_file : str, optional
+        Путь к выходному файлу. Если None, генерируется автоматически
+    step_format : bool, default=True
+        Если True, выводит в ступенчатом формате (два значения на каждую ячейку)
+    """
+
+    if cache_dataset is None:
+        return None, None, "❌ Ошибка: Модель не загружена"
+
+    dims = cache_dataset.GetDimensions()
+
+    x_coords = np.array(
+        [cache_dataset.GetXCoordinates().GetValue(i) for i in range(dims[0])]
+    )
+    y_coords = np.array(
+        [cache_dataset.GetYCoordinates().GetValue(i) for i in range(dims[1])]
+    )
+    z_coords = np.array(
+        [cache_dataset.GetZCoordinates().GetValue(i) for i in range(dims[2])]
+    )
+
+    resistivity_array = cache_dataset.GetCellData().GetScalars("resistivity")
+    if resistivity_array is None:
+        resistivity_array = cache_dataset.GetCellData().GetScalars()
+        if resistivity_array is None:
+            resistivity_array = cache_dataset.GetPointData().GetScalars()
+
+    if resistivity_array is None:
+        return None, None, "❌ Ошибка: Не найдены данные сопротивления"
+
+    resistivity_data = np.array(
+        [
+            resistivity_array.GetValue(i)
+            for i in range(resistivity_array.GetNumberOfTuples())
+        ]
+    )
+
+    n_cells_x, n_cells_y, n_cells_z = dims[0] - 1, dims[1] - 1, dims[2] - 1
+    resistivity_3d = resistivity_data.reshape(n_cells_z, n_cells_y, n_cells_x)
+
+    x_centers = (x_coords[:-1] + x_coords[1:]) / 2
+    y_centers = (y_coords[:-1] + y_coords[1:]) / 2
+
+    station_point = (station.x, station.y)
+    x_idx = np.argmin(np.abs(x_centers - station_point[0]))
+    y_idx = np.argmin(np.abs(y_centers - station_point[1]))
+    x_idx = max(0, min(x_idx, len(x_centers) - 1))
+    y_idx = max(0, min(y_idx, len(y_centers) - 1))
+
+    rho_profile = resistivity_3d[:, y_idx, x_idx]
+
+    if output_file is None:
+        output_file = f"vertical_profile_{station.name}.txt"
+
+    logger.info(f"✓ Профиль сохранен: {output_file}")
+    logger.info(f"  Станция: {station.name} ({station.x:.3f}, {station.y:.3f})")
+    logger.info(f"  Количество слоев: {len(rho_profile)}")
+    logger.info(
+        f"  Диапазон глубин: {z_coords[0]:.3f} - {z_coords[len(rho_profile)]:.3f} км"
+    )
+    logger.info(
+        f"  Диапазон сопротивлений: {np.min(rho_profile):.2f} - {np.max(rho_profile):.2f} Ом·м"
+    )
+
+    with open(output_file, "w", encoding="utf-8") as f:
+        if step_format:
+            f.write("Rho (Ом·м)\tZ (км)\n")
+
+            for i, rho in enumerate(rho_profile):
+                z_top = z_coords[i]
+                z_bottom = z_coords[i + 1]
+
+                f.write(f"{rho:.6f}\t{z_top:.6f}\n")
+                f.write(f"{rho:.6f}\t{z_bottom:.6f}\n")
+        else:
+
+            f.write("# Z_center (км)\tRho (Ом·м)\n")
+            z_centers = (z_coords[:-1] + z_coords[1:]) / 2
+
+            for z, rho in zip(z_centers, rho_profile):
+                f.write(f"{rho:.6f}\t{z:.6f}\n")

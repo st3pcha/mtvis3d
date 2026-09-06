@@ -1,0 +1,743 @@
+import numpy as np
+import pyvista as pv
+import pytest
+import vtk
+
+import mtvis.vtk_render as vtk_render
+from mtvis.vtk_render import (
+    _apply_cell_blanking,
+    _axis_extent,
+    _build_top_connected_air_mask_from_model,
+    _build_station_marker_source,
+    _characteristic_station_marker_span,
+    _characteristic_station_marker_span_from_coords,
+    _coerce_station_marker_size_percent,
+    _filter_air_cells_for_visualization,
+    _filter_resistivity_ceiling_for_visualization,
+    _format_resistivity_tick,
+    _nice_resistivity_colorbar_ticks,
+    _normalize_station_marker_shape,
+    _parse_hex_color_to_rgb,
+    _project_station_coords_to_model_surface,
+    _materialize_blanking,
+    clip_dataset_by_cells,
+    compute_auto_axes_style,
+    extract_clean_resistivity_values,
+)
+
+
+class _FakeArray:
+    def __init__(self, values):
+        self._values = values
+
+    def GetNumberOfTuples(self):
+        return len(self._values)
+
+    def GetValue(self, i):
+        return self._values[i]
+
+
+class _FakeData:
+    def __init__(self, arr=None):
+        self._arr = arr
+
+    def GetScalars(self, *_args):
+        return self._arr
+
+
+class _FakeDataset:
+    def __init__(self, arr=None):
+        self._data = _FakeData(arr)
+
+    def GetCellData(self):
+        return self._data
+
+    def GetPointData(self):
+        return self._data
+
+
+def test_extract_clean_resistivity_values_defaults_for_missing():
+    ds = _FakeDataset(arr=None)
+    values = extract_clean_resistivity_values(ds)
+    assert np.allclose(values, np.array([1.0, 10000.0]))
+
+
+def test_extract_clean_resistivity_values_filters_invalid():
+    ds = _FakeDataset(arr=_FakeArray([10.0, -1.0, float("nan"), float("inf"), 100.0]))
+    values = extract_clean_resistivity_values(ds)
+    assert np.allclose(values, np.array([10.0, 100.0]))
+
+
+def test_extract_clean_resistivity_values_excludes_fixed_air():
+    ds = _FakeDataset(arr=_FakeArray([10.0, 1.0e12, 100.0]))
+    values = extract_clean_resistivity_values(ds)
+    assert np.allclose(values, np.array([10.0, 100.0]))
+
+
+def test_extract_clean_resistivity_values_defaults_when_only_air():
+    ds = _FakeDataset(arr=_FakeArray([1.0e12]))
+    values = extract_clean_resistivity_values(ds)
+    assert np.allclose(values, np.array([1.0, 10000.0]))
+
+
+def test_nice_resistivity_colorbar_ticks_use_decades_for_wide_ranges():
+    assert _nice_resistivity_colorbar_ticks(0.079, 7740.0) == [
+        0.079,
+        1.0,
+        10.0,
+        100.0,
+        1000.0,
+        7740.0,
+    ]
+
+
+def test_nice_resistivity_colorbar_ticks_use_two_five_for_narrow_ranges():
+    assert _nice_resistivity_colorbar_ticks(30.0, 700.0) == [
+        30.0,
+        50.0,
+        100.0,
+        200.0,
+        500.0,
+        700.0,
+    ]
+
+
+def test_nice_resistivity_colorbar_ticks_keep_endpoints_for_medium_ranges():
+    assert _nice_resistivity_colorbar_ticks(400.0, 4000.0) == [
+        400.0,
+        1000.0,
+        2000.0,
+        4000.0,
+    ]
+
+
+def test_nice_resistivity_colorbar_ticks_thin_by_log_spacing():
+    assert _nice_resistivity_colorbar_ticks(3.0, 300.0) == [
+        3.0,
+        10.0,
+        20.0,
+        50.0,
+        100.0,
+        300.0,
+    ]
+
+
+def test_format_resistivity_tick_avoids_unnecessary_decimals():
+    assert _format_resistivity_tick(1000.0) == "1000"
+    assert _format_resistivity_tick(10.0) == "10"
+    assert _format_resistivity_tick(0.1) == "0.1"
+    assert _format_resistivity_tick(0.025) == "0.025"
+
+
+def test_compute_auto_axes_style_scales_with_model_size():
+    small_style = compute_auto_axes_style((0.0, 20.0, 0.0, 10.0, 0.0, 5.0))
+    large_style = compute_auto_axes_style((0.0, 2000.0, 0.0, 1000.0, 0.0, 500.0))
+
+    assert large_style["tick_length"] > small_style["tick_length"]
+    assert large_style["label_scale"] > small_style["label_scale"]
+    assert large_style["label_offset"] > small_style["label_offset"]
+
+
+def test_compute_auto_axes_style_returns_nice_steps():
+    style = compute_auto_axes_style((-12.0, 523.0, -37.0, 211.0, 0.0, 987.0))
+
+    for key in ("major_tick_spacing_x", "major_tick_spacing_y", "major_tick_spacing_z"):
+        step = float(style[key])
+        exponent = np.floor(np.log10(step))
+        mantissa = step / (10 ** exponent)
+        assert mantissa in {1.0, 2.0, 5.0, 10.0}
+
+    assert int(style["tick_number_reduction"]) >= 1
+
+
+def test_normalize_station_marker_shape_falls_back_to_sphere():
+    assert _normalize_station_marker_shape("pyramid") == "pyramid"
+    assert _normalize_station_marker_shape("weird-shape") == "sphere"
+    assert _normalize_station_marker_shape(None) == "sphere"
+
+
+def test_parse_hex_color_to_rgb_accepts_valid_hex():
+    assert np.allclose(_parse_hex_color_to_rgb("#ef4444"), [239 / 255.0, 68 / 255.0, 68 / 255.0])
+    assert np.allclose(_parse_hex_color_to_rgb("00ff80"), [0.0, 1.0, 128 / 255.0])
+
+
+def test_build_station_marker_source_for_pyramid_uses_cone_source_with_four_sides():
+    source_class, source_state = _build_station_marker_source("pyramid", 3.0)
+
+    assert source_class == "vtkConeSource"
+    assert source_state["resolution"] == 4
+    assert source_state["direction"] == [0.0, 0.0, 1.0]
+    assert source_state["center"] == [0.0, 0.0, -3.0]
+
+
+def test_station_marker_size_percent_is_clamped_to_new_range():
+    assert _coerce_station_marker_size_percent(None) == 0.35
+    assert _coerce_station_marker_size_percent(0.001) == 0.05
+    assert _coerce_station_marker_size_percent(8.0) == 3.0
+
+
+def test_characteristic_station_marker_span_uses_xy_footprint_only():
+    span = _characteristic_station_marker_span((0.0, 400.0, 0.0, 100.0, 0.0, 1000.0))
+    assert np.isclose(span, 200.0)
+
+
+def test_characteristic_station_marker_span_from_coords_uses_station_footprint():
+    coords = np.asarray(
+        [
+            [-200.0, -100.0, 0.0],
+            [300.0, 200.0, 0.0],
+            [50.0, 50.0, 0.0],
+        ],
+        dtype=float,
+    )
+
+    span = _characteristic_station_marker_span_from_coords(coords)
+
+    assert np.isclose(span, np.sqrt(500.0 * 300.0))
+
+
+def test_create_vtk_visualization_keeps_cell_scalars_flat_for_cell_data():
+    grid = vtk.vtkRectilinearGrid()
+    grid.SetDimensions(3, 2, 2)
+
+    x_coords = vtk.vtkFloatArray()
+    y_coords = vtk.vtkFloatArray()
+    z_coords = vtk.vtkFloatArray()
+    for value in (0.0, 1.0, 2.0):
+        x_coords.InsertNextValue(float(value))
+    for value in (0.0, 1.0):
+        y_coords.InsertNextValue(float(value))
+    for value in (0.0, 1.0):
+        z_coords.InsertNextValue(float(value))
+    grid.SetXCoordinates(x_coords)
+    grid.SetYCoordinates(y_coords)
+    grid.SetZCoordinates(z_coords)
+
+    resistivity_array = vtk.vtkFloatArray()
+    resistivity_array.SetName("resistivity")
+    for value in (10.0, 1000.0):
+        resistivity_array.InsertNextValue(float(value))
+    grid.GetCellData().AddArray(resistivity_array)
+    grid.GetCellData().SetActiveScalars("resistivity")
+
+    payload = vtk_render.create_vtk_visualization(
+        grid,
+        field_name="resistivity",
+        data_type="Cell",
+        show_axes=False,
+        show_stations=False,
+        invert_colors=False,
+    )
+    data_array = payload["scene_children"][0].children[0].children[0].children[0]
+
+    assert set(data_array.values) == {1.0, 3.0}
+    assert len(data_array.values) == 10
+
+
+def test_create_vtk_visualization_uses_surface_edges_and_lighting_material():
+    grid = vtk.vtkRectilinearGrid()
+    grid.SetDimensions(2, 2, 2)
+
+    x_coords = vtk.vtkFloatArray()
+    y_coords = vtk.vtkFloatArray()
+    z_coords = vtk.vtkFloatArray()
+    for value in (0.0, 1.0):
+        x_coords.InsertNextValue(float(value))
+        y_coords.InsertNextValue(float(value))
+        z_coords.InsertNextValue(float(value))
+    grid.SetXCoordinates(x_coords)
+    grid.SetYCoordinates(y_coords)
+    grid.SetZCoordinates(z_coords)
+
+    resistivity_array = vtk.vtkFloatArray()
+    resistivity_array.SetName("resistivity")
+    resistivity_array.InsertNextValue(100.0)
+    grid.GetCellData().AddArray(resistivity_array)
+    grid.GetCellData().SetActiveScalars("resistivity")
+
+    payload = vtk_render.create_vtk_visualization(
+        grid,
+        field_name="resistivity",
+        data_type="Cell",
+        show_edges=True,
+        edge_color="#ff0000",
+        lighting_enabled=True,
+        lighting_ambient=0.25,
+        lighting_diffuse=0.7,
+        show_axes=False,
+        show_stations=False,
+        invert_colors=False,
+    )
+
+    surface_rep = payload["scene_children"][0]
+
+    assert len(payload["scene_children"]) == 1
+    assert surface_rep.property["edgeVisibility"] is True
+    assert surface_rep.property["edgeColor"] == pytest.approx([1.0, 0.0, 0.0])
+    assert surface_rep.property["lighting"] is True
+    assert surface_rep.property["ambient"] == pytest.approx(0.25)
+    assert surface_rep.property["diffuse"] == pytest.approx(0.7)
+    assert surface_rep.property["specular"] == pytest.approx(0.0)
+
+
+def test_project_station_coords_to_model_surface_uses_first_non_air_cell_for_rectilinear_grid():
+    grid = vtk.vtkRectilinearGrid()
+    grid.SetDimensions(3, 2, 4)
+
+    x_coords = vtk.vtkFloatArray()
+    y_coords = vtk.vtkFloatArray()
+    z_coords = vtk.vtkFloatArray()
+    for value in (0.0, 1.0, 2.0):
+        x_coords.InsertNextValue(float(value))
+    for value in (0.0, 1.0):
+        y_coords.InsertNextValue(float(value))
+    for value in (0.0, 1.0, 2.0, 3.0):
+        z_coords.InsertNextValue(float(value))
+    grid.SetXCoordinates(x_coords)
+    grid.SetYCoordinates(y_coords)
+    grid.SetZCoordinates(z_coords)
+
+    resistivity_array = vtk.vtkFloatArray()
+    resistivity_array.SetName("resistivity")
+    # Shape (nz=3, ny=1, nx=2), east is the fastest axis.
+    for value in (
+        1e12, 100.0,
+        100.0, 100.0,
+        100.0, 100.0,
+    ):
+        resistivity_array.InsertNextValue(float(value))
+    grid.GetCellData().AddArray(resistivity_array)
+    grid.GetCellData().SetActiveScalars("resistivity")
+
+    stations = np.asarray(
+        [
+            [0.5, 0.5, 0.0],
+            [1.5, 0.5, 0.0],
+        ],
+        dtype=float,
+    )
+    projected = _project_station_coords_to_model_surface(grid, None, stations)
+
+    assert projected is not None
+    assert projected.shape == (2, 3)
+    assert projected[0, 2] == pytest.approx(1.0)
+    assert projected[1, 2] == pytest.approx(0.0)
+
+
+def test_filter_air_cells_for_visualization_removes_high_resistivity_air_cells():
+    grid = vtk.vtkRectilinearGrid()
+    grid.SetDimensions(2, 2, 3)
+
+    x_coords = vtk.vtkFloatArray()
+    y_coords = vtk.vtkFloatArray()
+    z_coords = vtk.vtkFloatArray()
+    for value in (0.0, 1.0):
+        x_coords.InsertNextValue(float(value))
+    for value in (0.0, 1.0):
+        y_coords.InsertNextValue(float(value))
+    for value in (0.0, 1.0, 2.0):
+        z_coords.InsertNextValue(float(value))
+    grid.SetXCoordinates(x_coords)
+    grid.SetYCoordinates(y_coords)
+    grid.SetZCoordinates(z_coords)
+
+    resistivity_array = vtk.vtkFloatArray()
+    resistivity_array.SetName("resistivity")
+    resistivity_array.InsertNextValue(1e12)
+    resistivity_array.InsertNextValue(100.0)
+    grid.GetCellData().AddArray(resistivity_array)
+    grid.GetCellData().SetActiveScalars("resistivity")
+
+    filtered = _filter_air_cells_for_visualization(grid)
+
+    assert filtered is not None
+    assert filtered.IsA("vtkRectilinearGrid")
+    assert filtered.GetNumberOfCells() == 2
+    ghost = filtered.GetCellData().GetArray(
+        vtk.vtkDataSetAttributes.GhostArrayName()
+    )
+    assert ghost.GetValue(0) & vtk.vtkDataSetAttributes.HIDDENCELL
+    assert not ghost.GetValue(1) & vtk.vtkDataSetAttributes.HIDDENCELL
+
+
+def test_project_station_to_unstructured_surface_uses_top_intersection():
+    cube = vtk.vtkCubeSource()
+    cube.SetBounds(-1.0, 1.0, -1.0, 1.0, 0.0, 10.0)
+    cube.Update()
+
+    projected = vtk_render._project_station_coords_to_surface_polydata(
+        cube.GetOutput(),
+        np.asarray([[0.0, 0.0, 0.0]]),
+    )
+
+    assert projected[0, 2] == pytest.approx(0.0)
+
+
+def test_project_station_to_sloped_unstructured_surface():
+    plane = vtk.vtkPlaneSource()
+    plane.SetOrigin(0.0, 0.0, 0.0)
+    plane.SetPoint1(1.0, 0.0, 0.5)
+    plane.SetPoint2(0.0, 1.0, 0.0)
+    plane.Update()
+
+    projected = vtk_render._project_station_coords_to_surface_polydata(
+        plane.GetOutput(),
+        np.asarray([[0.5, 0.5, 0.0]]),
+    )
+
+    assert projected[0, 2] == pytest.approx(0.25)
+
+
+def test_unstructured_vertical_edges_are_detected_per_model():
+    points = []
+    cells = []
+    for x0, x1, z_edges in (
+        (0.0, 1.0, (0.0, 1.0, 3.0, 6.0)),
+        (1.0, 2.0, (0.2, 1.2, 3.2, 6.2)),
+    ):
+        for z0, z1 in zip(z_edges[:-1], z_edges[1:]):
+            offset = len(points)
+            points.extend(
+                [
+                    (x0, 0.0, z0),
+                    (x1, 0.0, z0),
+                    (x1, 1.0, z0),
+                    (x0, 1.0, z0),
+                    (x0, 0.0, z1),
+                    (x1, 0.0, z1),
+                    (x1, 1.0, z1),
+                    (x0, 1.0, z1),
+                ]
+            )
+            cells.extend([8, *range(offset, offset + 8)])
+    grid = pv.UnstructuredGrid(
+        np.asarray(cells),
+        np.full(6, pv.CellType.HEXAHEDRON, dtype=np.uint8),
+        np.asarray(points),
+    )
+    grid_without_level = grid.copy()
+    grid.cell_data["Level"] = np.zeros(6, dtype=int)
+
+    edges = vtk_render.get_unstructured_vertical_edges(grid)
+    edges_without_level = vtk_render.get_unstructured_vertical_edges(grid_without_level)
+
+    assert edges == pytest.approx([0.1, 1.1, 3.1, 6.1])
+    assert edges_without_level == pytest.approx([0.1, 1.1, 3.1, 6.1])
+    assert grid.GetFieldData().GetArray("_mtvis_dhexa_vertical_edges") is not None
+
+
+def test_unstructured_vertical_clip_selects_whole_cells_by_center():
+    grid = pv.ImageData(dimensions=(2, 2, 4)).cast_to_unstructured_grid()
+    grid.cell_data["resistivity"] = np.asarray([10.0, 20.0, 30.0])
+
+    clipped = vtk_render._clip_unstructured_by_vertical_centers(
+        grid,
+        z_min=0.0,
+        z_max=1.0,
+    )
+
+    assert clipped.GetNumberOfCells() == 1
+    assert clipped.GetBounds()[5] == pytest.approx(1.0)
+    assert clipped.GetCellData().GetArray("resistivity").GetValue(0) == pytest.approx(10.0)
+
+
+def test_unstructured_air_visible_z_bounds_ignore_air_cells():
+    grid = pv.ImageData(dimensions=(2, 2, 3)).cast_to_unstructured_grid()
+    grid.cell_data["resistivity"] = np.asarray([1.0e12, 100.0])
+
+    bounds = vtk_render.get_unstructured_air_visible_z_bounds(grid)
+
+    assert bounds == pytest.approx((1.0, 2.0))
+    assert grid.GetFieldData().GetArray("_mtvis_dhexa_visible_z_bounds") is not None
+
+
+def test_station_markers_always_request_materialized_geometry(monkeypatch):
+    rectilinear_grid = pv.ImageData(dimensions=(2, 2, 2))
+    grids = (rectilinear_grid, rectilinear_grid.cast_to_unstructured_grid())
+    seen = []
+
+    monkeypatch.setattr(
+        vtk_render,
+        "_project_station_coords_to_surface_polydata",
+        lambda _surface, station_coords: np.asarray(station_coords, dtype=float),
+    )
+
+    def capture_markers(profile_points, **kwargs):
+        seen.append(
+            (
+                np.asarray(profile_points, dtype=float),
+                kwargs["materialize_geometry"],
+            )
+        )
+        return None
+
+    monkeypatch.setattr(vtk_render, "create_station_markers", capture_markers)
+
+    for grid in grids:
+        grid.cell_data["resistivity"] = np.asarray([100.0])
+        vtk_render.create_vtk_visualization(
+            grid,
+            field_name="resistivity",
+            data_type="Cell",
+            show_axes=False,
+            show_stations=True,
+            station_coords=np.asarray([[0.5, 0.5, 0.0]], dtype=float),
+            mirror_east_axis=True,
+        )
+
+    assert [materialized for _coords, materialized in seen] == [True, True]
+    assert all(coords[0, 2] == pytest.approx(0.0) for coords, _materialized in seen)
+
+
+def test_profile_clip_projects_unstructured_stations_on_original_surface(monkeypatch):
+    grid = pv.ImageData(dimensions=(2, 2, 3)).cast_to_unstructured_grid()
+    grid.cell_data["resistivity"] = np.asarray([100.0, 100.0])
+    original_surface = object()
+    seen = {}
+
+    monkeypatch.setattr(
+        vtk_render,
+        "clip_by_profile_pyvista",
+        lambda dataset, *_args, **_kwargs: dataset.extract_cells([1]),
+    )
+    monkeypatch.setattr(
+        vtk_render,
+        "_get_unstructured_station_projection_surface",
+        lambda dataset: original_surface if dataset is grid else None,
+    )
+
+    def capture_projection(dataset, surface, station_coords):
+        seen["dataset"] = dataset
+        seen["surface"] = surface
+        return np.asarray(station_coords, dtype=float)
+
+    monkeypatch.setattr(
+        vtk_render,
+        "_project_station_coords_to_model_surface",
+        capture_projection,
+    )
+    monkeypatch.setattr(vtk_render, "create_station_markers", lambda *_args, **_kwargs: None)
+
+    vtk_render.create_vtk_visualization(
+        grid,
+        use_profile=True,
+        profile_points=np.asarray([[0.0, 0.5], [1.0, 0.5]], dtype=float),
+        show_stations=True,
+        station_coords=np.asarray([[0.5, 0.5, 0.0]], dtype=float),
+        show_axes=False,
+    )
+
+    assert seen["dataset"] is grid
+    assert seen["surface"] is original_surface
+
+
+def test_materialized_station_marker_geometry_is_vertical():
+    origin = np.asarray([1.0, 2.0, 3.0], dtype=float)
+    representation = vtk_render.create_station_markers(
+        np.asarray([origin], dtype=float),
+        marker_size=0.5,
+        marker_shape="pyramid",
+        materialize_geometry=True,
+    )
+
+    points = np.asarray(representation.children[0].points, dtype=float).reshape((-1, 3))
+    z_offsets = points[:, 2] - origin[2]
+
+    assert z_offsets.min() == pytest.approx(-1.0)
+    assert z_offsets.max() == pytest.approx(0.0)
+
+
+def test_filter_resistivity_ceiling_for_visualization_removes_cells_at_or_above_threshold():
+    grid = vtk.vtkRectilinearGrid()
+    grid.SetDimensions(4, 2, 2)
+
+    x_coords = vtk.vtkFloatArray()
+    y_coords = vtk.vtkFloatArray()
+    z_coords = vtk.vtkFloatArray()
+    for value in (0.0, 1.0, 2.0, 3.0):
+        x_coords.InsertNextValue(float(value))
+    for value in (0.0, 1.0):
+        y_coords.InsertNextValue(float(value))
+    for value in (0.0, 1.0):
+        z_coords.InsertNextValue(float(value))
+    grid.SetXCoordinates(x_coords)
+    grid.SetYCoordinates(y_coords)
+    grid.SetZCoordinates(z_coords)
+
+    resistivity_array = vtk.vtkFloatArray()
+    resistivity_array.SetName("resistivity")
+    for value in (100.0, 300.0, 500.0):
+        resistivity_array.InsertNextValue(float(value))
+    grid.GetCellData().AddArray(resistivity_array)
+    grid.GetCellData().SetActiveScalars("resistivity")
+
+    filtered = _filter_resistivity_ceiling_for_visualization(grid, 300.0)
+
+    assert filtered is not None
+    assert filtered.IsA("vtkRectilinearGrid")
+    assert filtered.GetNumberOfCells() == 3
+    ghost = filtered.GetCellData().GetArray(
+        vtk.vtkDataSetAttributes.GhostArrayName()
+    )
+    assert not ghost.GetValue(0) & vtk.vtkDataSetAttributes.HIDDENCELL
+    assert ghost.GetValue(1) & vtk.vtkDataSetAttributes.HIDDENCELL
+    assert ghost.GetValue(2) & vtk.vtkDataSetAttributes.HIDDENCELL
+
+
+def test_apply_cell_blanking_preserves_existing_hidden_cells():
+    grid = vtk.vtkImageData()
+    grid.SetDimensions(4, 2, 2)
+    first = _apply_cell_blanking(grid, [True, False, False])
+    second = _apply_cell_blanking(first, [False, False, True])
+    ghost = second.GetCellData().GetArray(
+        vtk.vtkDataSetAttributes.GhostArrayName()
+    )
+
+    assert second.IsA("vtkImageData")
+    assert ghost.GetValue(0) & vtk.vtkDataSetAttributes.HIDDENCELL
+    assert not ghost.GetValue(1) & vtk.vtkDataSetAttributes.HIDDENCELL
+    assert ghost.GetValue(2) & vtk.vtkDataSetAttributes.HIDDENCELL
+
+
+def test_materialize_blanking_removes_hidden_unstructured_cells():
+    image = vtk.vtkImageData()
+    image.SetDimensions(4, 2, 2)
+    append = vtk.vtkAppendFilter()
+    append.AddInputData(image)
+    append.Update()
+    unstructured = append.GetOutput()
+    blanked = _apply_cell_blanking(unstructured, [True, False, True])
+
+    materialized = _materialize_blanking(blanked)
+
+    assert materialized.IsA("vtkUnstructuredGrid")
+    assert materialized.GetNumberOfCells() == 1
+    assert materialized.GetCellData().GetArray(
+        vtk.vtkDataSetAttributes.GhostArrayName()
+    ) is None
+
+
+def test_profile_clip_keeps_cell_ids_aligned_after_blanking():
+    grid = vtk.vtkImageData()
+    grid.SetDimensions(3, 3, 3)
+    blanked = _apply_cell_blanking(
+        grid,
+        [True, True, True, True, False, False, False, False],
+    )
+
+    clipped = vtk_render.clip_by_profile_pyvista(
+        blanked,
+        np.asarray([[0.0, 1.0, 0.0], [2.0, 1.0, 0.0]]),
+        invert_cut=False,
+        preserve_profile_order=True,
+    )
+
+    assert clipped.GetNumberOfCells() == 2
+    assert clipped.GetBounds()[4:] == pytest.approx((1.0, 2.0))
+
+
+def test_axis_extent_clamps_each_axis_independently():
+    assert _axis_extent(6, (0, 0)) == (0, 5)
+    assert _axis_extent(6, (100, 100)) == (4, 5)
+    assert _axis_extent(1, (100, 100)) == (0, 0)
+
+
+def test_clip_dataset_by_cells_keeps_valid_other_axis_trim():
+    grid = vtk.vtkImageData()
+    grid.SetDimensions(6, 6, 3)
+
+    clipped = clip_dataset_by_cells(
+        grid,
+        clip_cells_x=(100, 100),
+        clip_cells_y=(1, 2),
+        clip_cells_z=(0, 0),
+    )
+
+    assert clipped.GetDimensions() == (2, 3, 3)
+
+
+def test_create_vtk_visualization_hides_air_before_profile_clip(monkeypatch):
+    grid = vtk.vtkRectilinearGrid()
+    grid.SetDimensions(2, 2, 3)
+
+    x_coords = vtk.vtkFloatArray()
+    y_coords = vtk.vtkFloatArray()
+    z_coords = vtk.vtkFloatArray()
+    for value in (0.0, 1.0):
+        x_coords.InsertNextValue(float(value))
+    for value in (0.0, 1.0):
+        y_coords.InsertNextValue(float(value))
+    for value in (0.0, 1.0, 2.0):
+        z_coords.InsertNextValue(float(value))
+    grid.SetXCoordinates(x_coords)
+    grid.SetYCoordinates(y_coords)
+    grid.SetZCoordinates(z_coords)
+
+    resistivity_array = vtk.vtkFloatArray()
+    resistivity_array.SetName("resistivity")
+    resistivity_array.InsertNextValue(1e12)
+    resistivity_array.InsertNextValue(100.0)
+    grid.GetCellData().AddArray(resistivity_array)
+    grid.GetCellData().SetActiveScalars("resistivity")
+
+    seen = {}
+
+    def fake_profile_clip(dataset, *_args, **_kwargs):
+        seen["profile_input_cells"] = dataset.GetNumberOfCells()
+        ghost = dataset.GetCellData().GetArray(
+            vtk.vtkDataSetAttributes.GhostArrayName()
+        )
+        seen["profile_hidden_cells"] = sum(
+            bool(ghost.GetValue(index) & vtk.vtkDataSetAttributes.HIDDENCELL)
+            for index in range(ghost.GetNumberOfTuples())
+        )
+        return dataset
+
+    def fake_station_projection(dataset, _surface_data, station_coords):
+        seen["station_projection_dataset"] = dataset
+        return station_coords
+
+    monkeypatch.setattr(vtk_render, "clip_by_profile_pyvista", fake_profile_clip)
+    monkeypatch.setattr(
+        vtk_render,
+        "_project_station_coords_to_model_surface",
+        fake_station_projection,
+    )
+
+    vtk_render.create_vtk_visualization(
+        grid,
+        hide_air_cells=True,
+        use_profile=True,
+        show_stations=True,
+        station_coords=np.asarray([[0.5, 0.5, 0.0]], dtype=float),
+        profile_points=np.asarray(
+            [
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+            ],
+            dtype=float,
+        ),
+        show_axes=False,
+    )
+
+    assert seen["profile_input_cells"] == 2
+    assert seen["profile_hidden_cells"] == 1
+    assert seen["station_projection_dataset"] is grid
+
+
+def test_top_connected_air_mask_uses_air_threshold():
+    resistivity_model = np.asarray(
+        [
+            [[1.0e12]],
+            [[1.0e8]],
+            [[200.0]],
+            [[1.0e12]],
+        ],
+        dtype=float,
+    )
+
+    air_mask = _build_top_connected_air_mask_from_model(resistivity_model)
+
+    assert air_mask is not None
+    assert air_mask.shape == resistivity_model.shape
+    assert air_mask[:, 0, 0].tolist() == [True, True, False, False]
