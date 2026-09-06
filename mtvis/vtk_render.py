@@ -2609,7 +2609,6 @@ def create_vtk_visualization(
                         mapper={"scalarVisibility": True},
                         colorMapPreset=colormap,
                         colorDataRange=data_range_log,
-                        showScalarBar=False,
                         property=_surface_material_property(
                             lighting_enabled=lighting_enabled,
                             ambient=lighting_ambient,
@@ -3308,7 +3307,7 @@ def clip_by_profile_pyvista(
     result = vtk.vtkUnstructuredGrid()
     result.ShallowCopy(grid_clipped)
 
-    return result
+    return _materialize_blanking(result)
 
 
 def _materialize_station_marker_geometry(

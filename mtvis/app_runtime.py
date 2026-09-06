@@ -206,7 +206,7 @@ class AppRuntime:
         show_edges=True,
         show_axes=True,
         hide_air_cells=False,
-        colormap="jet_r",
+        colormap="jet",
         invert_colors=False,
         clip_x_start=0,
         clip_x_end=0,
