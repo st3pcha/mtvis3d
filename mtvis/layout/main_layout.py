@@ -321,51 +321,68 @@ def build_app_layout(
                                                                                         html.Label(
                                                                                             "Лево:",
                                                                                             style={
-                                                                                                "fontSize": "11px"
-                                                                                            },
-                                                                                        ),
-                                                                                        dcc.Input(
-                                                                                            id="clip-x-start",
-                                                                                            type="number",
-                                                                                            value=0,
-                                                                                            min=0,
-                                                                                            max=max_x,
-                                                                                            style={
-                                                                                                "width": "50px",
                                                                                                 "fontSize": "11px",
                                                                                             },
                                                                                         ),
+                                                                                        dmc.NumberInput(
+                                                                                            id="clip-x-start",
+                                                                                            value=0,
+                                                                                            min=0,
+                                                                                            max=max_x,
+                                                                                            step=1,
+                                                                                            allowDecimal=False,
+                                                                                            allowNegative=False,
+                                                                                            size="xs",
+                                                                                            w="100%",
+                                                                                            style={"minWidth": 0},
+                                                                                            styles={
+                                                                                                "input": {
+                                                                                                    "height": "24px",
+                                                                                                    "minHeight": "24px",
+                                                                                                    "fontSize": "11px",
+                                                                                                },
+                                                                                            },
+                                                                                        ),
                                                                                     ],
-                                                                                    style={
-                                                                                        "display": "inline-block",
-                                                                                        "marginRight": "10px",
-                                                                                    },
+                                                                                    style={"display": "contents"},
                                                                                 ),
                                                                                 html.Div(
                                                                                     [
                                                                                         html.Label(
                                                                                             "Право:",
                                                                                             style={
-                                                                                                "fontSize": "11px"
-                                                                                            },
-                                                                                        ),
-                                                                                        dcc.Input(
-                                                                                            id="clip-x-end",
-                                                                                            type="number",
-                                                                                            value=0,
-                                                                                            min=0,
-                                                                                            max=max_x,
-                                                                                            style={
-                                                                                                "width": "50px",
                                                                                                 "fontSize": "11px",
                                                                                             },
                                                                                         ),
+                                                                                        dmc.NumberInput(
+                                                                                            id="clip-x-end",
+                                                                                            value=0,
+                                                                                            min=0,
+                                                                                            max=max_x,
+                                                                                            step=1,
+                                                                                            allowDecimal=False,
+                                                                                            allowNegative=False,
+                                                                                            size="xs",
+                                                                                            w="100%",
+                                                                                            style={"minWidth": 0},
+                                                                                            styles={
+                                                                                                "input": {
+                                                                                                    "height": "24px",
+                                                                                                    "minHeight": "24px",
+                                                                                                    "fontSize": "11px",
+                                                                                                },
+                                                                                            },
+                                                                                        ),
                                                                                     ],
-                                                                                    style={
-                                                                                        "display": "inline-block"
-                                                                                    },
+                                                                                    style={"display": "contents"},
                                                                                 ),
-                                                                            ]
+                                                                            ],
+                                                                            style={
+                                                                                "display": "grid",
+                                                                                "gridTemplateColumns": "repeat(2, 36px minmax(0, 1fr))",
+                                                                                "columnGap": "4px",
+                                                                                "alignItems": "center",
+                                                                            },
                                                                         ),
                                                                     ],
                                                                     style={
@@ -387,51 +404,68 @@ def build_app_layout(
                                                                                         html.Label(
                                                                                             "Лево:",
                                                                                             style={
-                                                                                                "fontSize": "11px"
-                                                                                            },
-                                                                                        ),
-                                                                                        dcc.Input(
-                                                                                            id="clip-y-start",
-                                                                                            type="number",
-                                                                                            value=0,
-                                                                                            min=0,
-                                                                                            max=max_y,
-                                                                                            style={
-                                                                                                "width": "50px",
                                                                                                 "fontSize": "11px",
                                                                                             },
                                                                                         ),
+                                                                                        dmc.NumberInput(
+                                                                                            id="clip-y-start",
+                                                                                            value=0,
+                                                                                            min=0,
+                                                                                            max=max_y,
+                                                                                            step=1,
+                                                                                            allowDecimal=False,
+                                                                                            allowNegative=False,
+                                                                                            size="xs",
+                                                                                            w="100%",
+                                                                                            style={"minWidth": 0},
+                                                                                            styles={
+                                                                                                "input": {
+                                                                                                    "height": "24px",
+                                                                                                    "minHeight": "24px",
+                                                                                                    "fontSize": "11px",
+                                                                                                },
+                                                                                            },
+                                                                                        ),
                                                                                     ],
-                                                                                    style={
-                                                                                        "display": "inline-block",
-                                                                                        "marginRight": "10px",
-                                                                                    },
+                                                                                    style={"display": "contents"},
                                                                                 ),
                                                                                 html.Div(
                                                                                     [
                                                                                         html.Label(
                                                                                             "Право:",
                                                                                             style={
-                                                                                                "fontSize": "11px"
-                                                                                            },
-                                                                                        ),
-                                                                                        dcc.Input(
-                                                                                            id="clip-y-end",
-                                                                                            type="number",
-                                                                                            value=0,
-                                                                                            min=0,
-                                                                                            max=max_y,
-                                                                                            style={
-                                                                                                "width": "50px",
                                                                                                 "fontSize": "11px",
                                                                                             },
                                                                                         ),
+                                                                                        dmc.NumberInput(
+                                                                                            id="clip-y-end",
+                                                                                            value=0,
+                                                                                            min=0,
+                                                                                            max=max_y,
+                                                                                            step=1,
+                                                                                            allowDecimal=False,
+                                                                                            allowNegative=False,
+                                                                                            size="xs",
+                                                                                            w="100%",
+                                                                                            style={"minWidth": 0},
+                                                                                            styles={
+                                                                                                "input": {
+                                                                                                    "height": "24px",
+                                                                                                    "minHeight": "24px",
+                                                                                                    "fontSize": "11px",
+                                                                                                },
+                                                                                            },
+                                                                                        ),
                                                                                     ],
-                                                                                    style={
-                                                                                        "display": "inline-block"
-                                                                                    },
+                                                                                    style={"display": "contents"},
                                                                                 ),
-                                                                            ]
+                                                                            ],
+                                                                            style={
+                                                                                "display": "grid",
+                                                                                "gridTemplateColumns": "repeat(2, 36px minmax(0, 1fr))",
+                                                                                "columnGap": "4px",
+                                                                                "alignItems": "center",
+                                                                            },
                                                                         ),
                                                                     ],
                                                                     style={
@@ -453,51 +487,68 @@ def build_app_layout(
                                                                                         html.Label(
                                                                                             "Верх:",
                                                                                             style={
-                                                                                                "fontSize": "11px"
-                                                                                            },
-                                                                                        ),
-                                                                                        dcc.Input(
-                                                                                            id="clip-z-start",
-                                                                                            type="number",
-                                                                                            value=0,
-                                                                                            min=0,
-                                                                                            max=max_z,
-                                                                                            style={
-                                                                                                "width": "50px",
                                                                                                 "fontSize": "11px",
                                                                                             },
                                                                                         ),
+                                                                                        dmc.NumberInput(
+                                                                                            id="clip-z-start",
+                                                                                            value=0,
+                                                                                            min=0,
+                                                                                            max=max_z,
+                                                                                            step=1,
+                                                                                            allowDecimal=False,
+                                                                                            allowNegative=False,
+                                                                                            size="xs",
+                                                                                            w="100%",
+                                                                                            style={"minWidth": 0},
+                                                                                            styles={
+                                                                                                "input": {
+                                                                                                    "height": "24px",
+                                                                                                    "minHeight": "24px",
+                                                                                                    "fontSize": "11px",
+                                                                                                },
+                                                                                            },
+                                                                                        ),
                                                                                     ],
-                                                                                    style={
-                                                                                        "display": "inline-block",
-                                                                                        "marginRight": "10px",
-                                                                                    },
+                                                                                    style={"display": "contents"},
                                                                                 ),
                                                                                 html.Div(
                                                                                     [
                                                                                         html.Label(
                                                                                             "Низ:",
                                                                                             style={
-                                                                                                "fontSize": "11px"
-                                                                                            },
-                                                                                        ),
-                                                                                        dcc.Input(
-                                                                                            id="clip-z-end",
-                                                                                            type="number",
-                                                                                            value=0,
-                                                                                            min=0,
-                                                                                            max=max_z,
-                                                                                            style={
-                                                                                                "width": "50px",
                                                                                                 "fontSize": "11px",
                                                                                             },
                                                                                         ),
+                                                                                        dmc.NumberInput(
+                                                                                            id="clip-z-end",
+                                                                                            value=0,
+                                                                                            min=0,
+                                                                                            max=max_z,
+                                                                                            step=1,
+                                                                                            allowDecimal=False,
+                                                                                            allowNegative=False,
+                                                                                            size="xs",
+                                                                                            w="100%",
+                                                                                            style={"minWidth": 0},
+                                                                                            styles={
+                                                                                                "input": {
+                                                                                                    "height": "24px",
+                                                                                                    "minHeight": "24px",
+                                                                                                    "fontSize": "11px",
+                                                                                                },
+                                                                                            },
+                                                                                        ),
                                                                                     ],
-                                                                                    style={
-                                                                                        "display": "inline-block"
-                                                                                    },
+                                                                                    style={"display": "contents"},
                                                                                 ),
-                                                                            ]
+                                                                            ],
+                                                                            style={
+                                                                                "display": "grid",
+                                                                                "gridTemplateColumns": "repeat(2, 36px minmax(0, 1fr))",
+                                                                                "columnGap": "4px",
+                                                                                "alignItems": "center",
+                                                                            },
                                                                         ),
                                                                     ],
                                                                     style={
