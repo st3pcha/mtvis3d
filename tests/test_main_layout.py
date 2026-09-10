@@ -156,7 +156,7 @@ def test_relief_path_and_air_controls_exist_with_opt_in_default():
     assert air_resistivity.label == "УЭС воздуха"
 
 
-def test_model_builder_accordion_contains_all_sections_and_defaults():
+def test_model_builder_mesh_tabs_and_regular_accordion_defaults():
     layout = build_app_layout(
         field_options=[{"label": "resistivity", "value": "Cell:resistivity"}],
         max_x=0,
@@ -183,7 +183,6 @@ def test_model_builder_accordion_contains_all_sections_and_defaults():
         "dat",
         "cov",
         "export",
-        "femtic",
     }
 
     accordion = next(
@@ -193,8 +192,24 @@ def test_model_builder_accordion_contains_all_sections_and_defaults():
     )
 
     assert accordion.multiple is True
-    assert len(accordion.children) == 11
+    assert len(accordion.children) == 10
     assert {item.value for item in accordion.children} == expected_values
+    mesh_tabs = next(
+        component
+        for component in _collect_components_by_type(layout, dmc.Tabs)
+        if {
+            tab.value
+            for tab in _collect_components_by_type(component, dmc.TabsTab)
+        }
+        == {"regular", "dhexa"}
+    )
+    assert mesh_tabs.value == "regular"
+    assert _find_component_by_id(layout, "dhexa-plan-summary") is not None
+    assert _find_component_by_id(layout, "dhexa-preview-source").value == "auto"
+    assert _find_component_by_id(layout, "dhexa-mode").value == "automatic"
+    assert _find_component_by_id(layout, "dhexa-manual-cuboids-table") is not None
+    assert _find_component_by_id(layout, "obs-site-enabled").checked is False
+    assert _find_component_by_id(layout, "obs-site-custom-table") is not None
     assert _find_component_by_id(layout, "ws-air-mode").size == "sm"
     assert _find_component_by_id(layout, "cov-create-enabled").checked is True
 

@@ -5,6 +5,7 @@ import numpy as np
 import plotly.graph_objects as go
 
 from mtvis.mt_data_structures import ordered_component_names
+from mtvis.dhexa_planner import cuboid_plan_view_polygon
 
 
 def get_custom_color_map(
@@ -419,6 +420,123 @@ def _model_outline_latlon_from_model(
         core_model=core_model,
         what="вся сетка модели",
     )
+
+
+def _project_local_polygon_to_latlon(
+    east_km: np.ndarray,
+    north_km: np.ndarray,
+    core_model: Dict[str, Any],
+) -> tuple[np.ndarray, np.ndarray]:
+    projected = io_parsers.model_local_bounds_to_latlon(
+        np.asarray(east_km, dtype=float) * 1000.0,
+        np.asarray(north_km, dtype=float) * 1000.0,
+        core_model.get("center_east"),
+        core_model.get("center_north"),
+        core_model.get("projection_epsg"),
+    )
+    if projected is None:
+        return np.array([], dtype=float), np.array([], dtype=float)
+    return projected
+
+
+def _add_dhexa_map_layers(
+    fig: go.Figure,
+    *,
+    core_model: Dict[str, Any],
+    stations: list,
+    dhexa_plan: Dict[str, Any] | None,
+    obs_site_template: Dict[str, Any] | None,
+    show_initial: bool,
+    show_cuboids: bool,
+    show_obs_site: bool,
+) -> None:
+    if not isinstance(dhexa_plan, dict):
+        return
+    if show_initial:
+        initial = dhexa_plan["initial_model"]
+        origin = initial.get("origin", (0.0, 0.0, 0.0))
+        lat, lon = _outline_latlon_from_local_bounds(
+            x_min=float(origin[0]),
+            x_max=float(origin[0]) + float(sum(initial["dx"])),
+            y_min=float(origin[1]),
+            y_max=float(origin[1]) + float(sum(initial["dy"])),
+            core_model=core_model,
+            what="initial D-Hexa domain",
+        )
+        if lat.size:
+            fig.add_trace(
+                go.Scattermap(
+                    lat=lat,
+                    lon=lon,
+                    mode="lines",
+                    line={"color": "#7c3aed", "width": 3},
+                    name="D-Hexa initial domain",
+                    hovertemplate="Planned D-Hexa initial domain<extra></extra>",
+                )
+            )
+    if show_cuboids:
+        palette = ["#dc2626", "#ea580c", "#d97706", "#7c3aed", "#2563eb"]
+        cuboids = dhexa_plan["cuboids"]
+        for index, item in enumerate(cuboids["items"]):
+            east_km, north_km = cuboid_plan_view_polygon(cuboids, item)
+            lat, lon = _project_local_polygon_to_latlon(east_km, north_km, core_model)
+            if not lat.size:
+                continue
+            purpose = "core" if index == 0 else "transition"
+            fig.add_trace(
+                go.Scattermap(
+                    lat=lat,
+                    lon=lon,
+                    mode="lines",
+                    line={"color": palette[index % len(palette)], "width": 3 if index == 0 else 2},
+                    name=f"Global D-Hexa L{index}",
+                    hovertemplate=(
+                        f"<b>L{index} — {purpose}</b><br>"
+                        f"lh={item['lh_km']:.4g} km<br>a={item['a_km']:.4g} km<br>"
+                        f"b={item['b_km']:.4g} km<br>c={item['c_km']:.4g} km<br>"
+                        f"center=({cuboids['center_x_km']:.4g}, {cuboids['center_y_km']:.4g}, "
+                        f"{cuboids['center_z_km']:.4g}) km<br>rotation={cuboids['rotation_deg']:.4g}°"
+                        "<extra></extra>"
+                    ),
+                )
+            )
+    if not (show_obs_site and isinstance(obs_site_template, dict)):
+        return
+    center_east = float(core_model.get("center_east", 0.0) or 0.0)
+    center_north = float(core_model.get("center_north", 0.0) or 0.0)
+    for level, item in enumerate(obs_site_template.get("items") or []):
+        half = 0.5 * float(item["length_km"])
+        all_lat: list[float | None] = []
+        all_lon: list[float | None] = []
+        for station in stations:
+            try:
+                east = (float(station.x) - center_east) / 1000.0
+                north = (float(station.y) - center_north) / 1000.0
+            except (TypeError, ValueError):
+                continue
+            if not np.isfinite(east) or not np.isfinite(north):
+                continue
+            east_values = np.array([east - half, east + half, east + half, east - half, east - half])
+            north_values = np.array([north - half, north - half, north + half, north + half, north - half])
+            lat, lon = _project_local_polygon_to_latlon(east_values, north_values, core_model)
+            if lat.size:
+                all_lat.extend([*lat, None])
+                all_lon.extend([*lon, None])
+        if all_lat:
+            fig.add_trace(
+                go.Scattermap(
+                    lat=all_lat,
+                    lon=all_lon,
+                    mode="lines",
+                    line={"color": "rgba(13,148,136,0.8)", "width": 1 + (level == 0)},
+                    name=f"Obs-site refinement L{level}",
+                    hovertemplate=(
+                        f"Obs-site L{level}<br>length={item['length_km']:.4g} km<br>"
+                        f"lh={item['lh_km']:.4g} km<br>oblateness={item['oblateness']:.4g}"
+                        "<extra></extra>"
+                    ),
+                )
+            )
 
 
 def _topography_outline_latlon(
@@ -946,6 +1064,11 @@ def create_edi_map_figure(
     revision_token: str | None = None,
     map_style: str = DEFAULT_BASEMAP_STYLE,
     station_label_mode: str = "no_labels",
+    dhexa_plan: Dict[str, Any] | None = None,
+    obs_site_template: Dict[str, Any] | None = None,
+    show_dhexa_initial: bool = False,
+    show_dhexa_cuboids: bool = False,
+    show_obs_site: bool = False,
 ) -> go.Figure:
     basemap_style = normalize_basemap_style(map_style)
     if dataset is None or not dataset.stations:
@@ -1138,6 +1261,18 @@ def create_edi_map_figure(
                 showlegend=True,
                 hoverinfo="skip",
             )
+        )
+
+    if isinstance(core_model, dict):
+        _add_dhexa_map_layers(
+            fig,
+            core_model=core_model,
+            stations=stations,
+            dhexa_plan=dhexa_plan,
+            obs_site_template=obs_site_template,
+            show_initial=show_dhexa_initial,
+            show_cuboids=show_dhexa_cuboids,
+            show_obs_site=show_obs_site,
         )
 
     center_marker_lat = np.nan

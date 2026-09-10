@@ -1012,6 +1012,12 @@ def _serialize_preview_model(model: Dict[str, Any] | None) -> Dict[str, Any] | N
             "origin_depth": float(origin[2]),
             "core_nx": int(model.get("core_nx", 0)),
             "core_ny": int(model.get("core_ny", 0)),
+            "core_cell_size_x_m": _json_safe_optional_float(
+                model.get("core_cell_size_x_m")
+            ),
+            "core_cell_size_y_m": _json_safe_optional_float(
+                model.get("core_cell_size_y_m")
+            ),
             "topography_air_layers": int(model.get("topography_air_layers", 0) or 0),
             "model_top_elevation_m": _json_safe_optional_float(
                 model.get("model_top_elevation_m", 0.0)
@@ -1113,6 +1119,12 @@ def _deserialize_preview_model(data: Any) -> Dict[str, Any] | None:
             ),
             "core_nx": int(data.get("core_nx", 0)),
             "core_ny": int(data.get("core_ny", 0)),
+            "core_cell_size_x_m": _nan_if_missing(
+                data.get("core_cell_size_x_m")
+            ),
+            "core_cell_size_y_m": _nan_if_missing(
+                data.get("core_cell_size_y_m")
+            ),
             "topography_air_layers": int(data.get("topography_air_layers", 0) or 0),
             "model_top_elevation_m": _nan_if_missing(
                 data.get("model_top_elevation_m", 0.0)

@@ -1,4 +1,4 @@
-from dash import dcc, html
+from dash import dash_table, dcc, html
 import dash_mantine_components as dmc
 from dash_iconify import DashIconify
 import dash_vtk
@@ -3100,6 +3100,11 @@ def build_app_layout(
                                         dcc.Store(id="model-building-meta-store", data={}),
                                         dcc.Store(id="edi-recenter-target", data=None),
                                         dcc.Store(id="ws-preview-model-store", data=None),
+                                        dcc.Store(id="dhexa-plan-store", data=None),
+                                        dcc.Store(id="dhexa-active-plan-store", data=None),
+                                        dcc.Store(id="dhexa-generated-metrics-store", data=None),
+                                        dcc.Store(id="obs-site-auto-template-store", data=None),
+                                        dcc.Store(id="obs-site-active-template-store", data=None),
                                         dcc.Store(id="topography-grid-store", data=None),
                                         dcc.Store(id="topography-meta-store", data=None),
                                         dcc.Store(
@@ -3135,6 +3140,7 @@ def build_app_layout(
                                                                 style={
                                                                     "display": "flex",
                                                                     "alignItems": "center",
+                                                                    "flexWrap": "wrap",
                                                                     "gap": "8px",
                                                                     "marginTop": "6px",
                                                                     "paddingLeft": "10px",
@@ -3188,7 +3194,29 @@ def build_app_layout(
                                                                         size="sm",
                                                                         ml="md",
                                                                     ),
+                                                                    dmc.Select(
+                                                                        id="dhexa-preview-source",
+                                                                        label="Источник preview",
+                                                                        value="auto",
+                                                                        clearable=False,
+                                                                        size="sm",
+                                                                        data=[
+                                                                            {"value": "auto", "label": "Авто: активная вкладка"},
+                                                                            {"value": "regular", "label": "Regular"},
+                                                                            {"value": "dhexa_plan", "label": "D-Hexa plan"},
+                                                                            {"value": "generated", "label": "Generated D-Hexa", "disabled": True},
+                                                                        ],
+                                                                        style={"width": "190px"},
+                                                                    ),
+                                                                    dmc.Checkbox(id="dhexa-show-initial", label="Initial D-Hexa domain", checked=True, size="sm"),
+                                                                    dmc.Checkbox(id="dhexa-show-cuboids", label="Global D-Hexa cuboids", checked=True, size="sm"),
+                                                                    dmc.Checkbox(id="dhexa-show-obs-site", label="Obs-site refinement", checked=True, size="sm"),
                                                                 ],
+                                                            ),
+                                                            html.Div(
+                                                                id="dhexa-preview-label",
+                                                                children="Сейчас отображается: Regular mesh",
+                                                                style={"fontSize": "0.85rem", "color": "#4b5563", "paddingLeft": "10px"},
                                                             ),
                                                             dcc.Graph(
                                                                 id="model-building-graph",
@@ -3296,13 +3324,26 @@ def build_app_layout(
                                             radius="sm",
                                             p="md",
                                             children=[
-                                                dmc.Accordion(
+                                                dmc.Tabs(
+                                                    id="mesh-strategy-tabs",
+                                                    value="regular",
+                                                    children=[
+                                                        dmc.TabsList(
+                                                            [
+                                                                dmc.TabsTab("Regular", value="regular"),
+                                                                dmc.TabsTab("D-Hexa", value="dhexa"),
+                                                            ]
+                                                        ),
+                                                        dmc.TabsPanel(
+                                                            value="regular",
+                                                            pt="sm",
+                                                            children=dmc.Accordion(
                                                     multiple=True,
                                                     variant="contained",
                                                     styles={"item": {"backgroundColor": "#ffffff"}, "content": {"backgroundColor": "#ffffff"}},
                                                     value=[
                                                         "local", "east", "north", "z", "total",
-                                                        "start", "relief", "dat", "cov", "export", "femtic",
+                                                        "start", "relief", "dat", "cov", "export",
                                                     ],
                                                     children=[
                                                         dmc.AccordionItem(
@@ -4718,88 +4759,187 @@ def build_app_layout(
                                                                 ),
                                                             ],
                                                         ),
-                                                        dmc.AccordionItem(
-                                                            value="femtic",
-                                                            children=[
-                                                                dmc.AccordionControl("Экспорт FEMTIC mesh", icon=DashIconify(icon="tabler:hexagon", width=20), styles={"control": {"backgroundColor": "#E8F1EB"}}),
-                                                                dmc.AccordionPanel(
-                                                                    children=[
-                                                html.Div(
-                                                    "Экспорт конформной FEMTIC Hexa-сетки: входные файлы формируются, makeDHexaMesh запускается автоматически, затем скачивается один ZIP со всеми результатами. Локальное сгущение сетки пока не выполняется.",
-                                                    style={
-                                                        "color": "#6b7280",
-                                                        "fontSize": "0.9rem",
-                                                        "marginBottom": "10px",
-                                                    },
-                                                ),
-                                                html.Div(
-                                                    "Расчёт высоты сетки по точкам рельефа",
-                                                    style={"fontWeight": 600, "marginBottom": "8px"},
-                                                ),
-                                                dmc.Grid(
-                                                    [
-                                                        dmc.GridCol(
-                                                            dmc.NumberInput(
-                                                                id="femtic-topography-max-points",
-                                                                label="Точек рельефа для расчёта",
-                                                                description="Сколько ближайших точек участвует в расчёте.",
-                                                                value=3,
-                                                                min=1,
-                                                                step=1,
-                                                                allowDecimal=False,
-                                                                w="100%",
-                                                            ),
-                                                            span={"base": 12, "md": 4},
-                                                        ),
-                                                        dmc.GridCol(
-                                                            dmc.NumberInput(
-                                                                id="femtic-topography-search-radius",
-                                                                label="Радиус поиска точек, км",
-                                                                description="Максимальное расстояние до используемых точек.",
-                                                                value=3.0,
-                                                                min=0.000001,
-                                                                step=0.1,
-                                                                allowDecimal=True,
-                                                                decimalScale=6,
-                                                                w="100%",
-                                                            ),
-                                                            span={"base": 12, "md": 4},
-                                                        ),
-                                                        dmc.GridCol(
-                                                            dmc.NumberInput(
-                                                                id="femtic-topography-epsilon",
-                                                                label="Защитная поправка расстояния, км",
-                                                                description="Предотвращает деление на ноль; обычно менять не требуется.",
-                                                                value=0.001,
-                                                                min=0.000001,
-                                                                step=0.001,
-                                                                allowDecimal=True,
-                                                                decimalScale=6,
-                                                                w="100%",
-                                                            ),
-                                                            span={"base": 12, "md": 4},
-                                                        ),
                                                     ],
-                                                    gutter="md",
-                                                    mb="sm",
                                                 ),
-                                                dmc.Group(
-                                                    [
-                                                        dmc.Button(
-                                                            "Сформировать FEMTIC mesh",
-                                                            id="femtic-generate-button",
-                                                            variant="light",
                                                         ),
-                                                    ],
-                                                    align="flex-end",
-                                                ),
-                                                html.Div(
-                                                    id="femtic-generation-status",
-                                                    style={"marginTop": "8px"},
-                                                ),
-                                                                    ],
-                                                                ),
-                                                            ],
+                                                        dmc.TabsPanel(
+                                                            value="dhexa",
+                                                            pt="sm",
+                                                            children=dmc.Stack(
+                                                                gap="sm",
+                                                                children=[
+                                                                    html.Div(
+                                                                        "Shared physical recommendations (station spacing, cells between stations, depth and padding) остаются единым источником для Regular и D-Hexa.",
+                                                                        style={"color": "#6b7280", "fontSize": "0.9rem"},
+                                                                    ),
+                                                                    dmc.SegmentedControl(
+                                                                        id="dhexa-mode",
+                                                                        value="automatic",
+                                                                        data=[
+                                                                            {"value": "automatic", "label": "Automatic from recommendations"},
+                                                                            {"value": "manual", "label": "Manual / Custom"},
+                                                                        ],
+                                                                        fullWidth=True,
+                                                                    ),
+                                                                    dmc.Paper(
+                                                                        withBorder=True,
+                                                                        radius="sm",
+                                                                        p="sm",
+                                                                        children=html.Div(id="dhexa-plan-summary"),
+                                                                    ),
+                                                                    html.Div(
+                                                                        id="dhexa-actual-metrics",
+                                                                        children="Actual generated elements: — (makeDHexaMesh ещё не запускался).",
+                                                                        style={"fontWeight": 600},
+                                                                    ),
+                                                                    html.Div(
+                                                                        id="dhexa-manual-editor",
+                                                                        style={"display": "none"},
+                                                                        children=[
+                                                                            html.Div("Global CUBOID settings", style={"fontWeight": 600}),
+                                                                            dmc.Grid(
+                                                                                [
+                                                                                    dmc.GridCol(dmc.NumberInput(id="dhexa-center-x", label="Center X / North, km", decimalScale=6), span={"base": 12, "md": 3}),
+                                                                                    dmc.GridCol(dmc.NumberInput(id="dhexa-center-y", label="Center Y / East, km", decimalScale=6), span={"base": 12, "md": 3}),
+                                                                                    dmc.GridCol(dmc.NumberInput(id="dhexa-center-z", label="Center Z, km", decimalScale=6), span={"base": 12, "md": 3}),
+                                                                                    dmc.GridCol(dmc.NumberInput(id="dhexa-rotation", label="Rotation, °", decimalScale=4), span={"base": 12, "md": 3}),
+                                                                                ],
+                                                                                gutter="xs",
+                                                                            ),
+                                                                            dash_table.DataTable(
+                                                                                id="dhexa-manual-cuboids-table",
+                                                                                columns=[
+                                                                                    {"name": "a (X/N), km", "id": "a_km", "type": "numeric"},
+                                                                                    {"name": "b (Y/E), km", "id": "b_km", "type": "numeric"},
+                                                                                    {"name": "c (Z), km", "id": "c_km", "type": "numeric"},
+                                                                                    {"name": "Requested lh, km", "id": "lh_km", "type": "numeric"},
+                                                                                ],
+                                                                                data=[],
+                                                                                editable=True,
+                                                                                row_deletable=True,
+                                                                                style_table={"overflowX": "auto", "marginTop": "8px"},
+                                                                                style_cell={"padding": "6px", "fontFamily": "inherit"},
+                                                                            ),
+                                                                            dmc.Group(
+                                                                                [
+                                                                                    dmc.Button("Добавить уровень", id="dhexa-add-level", variant="light", size="xs"),
+                                                                                    dmc.Button("Copy current automatic plan", id="dhexa-copy-auto", variant="outline", size="xs"),
+                                                                                ],
+                                                                                gap="xs",
+                                                                                mt="xs",
+                                                                            ),
+                                                                        ],
+                                                                    ),
+                                                                    dmc.Divider(label="Observation-site refinement", labelPosition="left"),
+                                                                    dmc.Checkbox(
+                                                                        id="obs-site-enabled",
+                                                                        label="Уплотнение около пунктов наблюдения",
+                                                                        checked=False,
+                                                                    ),
+                                                                    dmc.Group(
+                                                                        [
+                                                                            dmc.SegmentedControl(
+                                                                                id="obs-site-mode",
+                                                                                value="automatic",
+                                                                                data=[
+                                                                                    {"value": "automatic", "label": "Automatic"},
+                                                                                    {"value": "custom", "label": "Custom template"},
+                                                                                ],
+                                                                            ),
+                                                                            html.Div([html.Strong("Stations: "), html.Span(id="obs-site-count", children="0")]),
+                                                                        ],
+                                                                        gap="md",
+                                                                    ),
+                                                                    dmc.Paper(
+                                                                        withBorder=True,
+                                                                        radius="sm",
+                                                                        p="sm",
+                                                                        children=html.Div(id="obs-site-summary"),
+                                                                    ),
+                                                                    html.Div(
+                                                                        id="obs-site-custom-editor",
+                                                                        style={"display": "none"},
+                                                                        children=[
+                                                                            dash_table.DataTable(
+                                                                                id="obs-site-custom-table",
+                                                                                columns=[
+                                                                                    {"name": "Horizontal length, km", "id": "length_km", "type": "numeric"},
+                                                                                    {"name": "Requested lh, km", "id": "lh_km", "type": "numeric"},
+                                                                                    {"name": "Oblateness (< 1)", "id": "oblateness", "type": "numeric"},
+                                                                                ],
+                                                                                data=[],
+                                                                                editable=True,
+                                                                                row_deletable=True,
+                                                                                style_table={"overflowX": "auto"},
+                                                                                style_cell={"padding": "6px", "fontFamily": "inherit"},
+                                                                            ),
+                                                                            dmc.Group(
+                                                                                [
+                                                                                    dmc.Button("Добавить уровень", id="obs-site-add-level", variant="light", size="xs"),
+                                                                                    dmc.Button("Copy automatic template", id="obs-site-copy-auto", variant="outline", size="xs"),
+                                                                                ],
+                                                                                gap="xs",
+                                                                                mt="xs",
+                                                                            ),
+                                                                        ],
+                                                                    ),
+                                                                    html.Div(
+                                                                        "Рельеф makeDHexaMesh",
+                                                                        style={"fontWeight": 600},
+                                                                    ),
+                                                                    dmc.Grid(
+                                                                        [
+                                                                            dmc.GridCol(
+                                                                                dmc.NumberInput(
+                                                                                    id="femtic-topography-max-points",
+                                                                                    label="Точек рельефа",
+                                                                                    value=3,
+                                                                                    min=1,
+                                                                                    step=1,
+                                                                                    allowDecimal=False,
+                                                                                    w="100%",
+                                                                                ),
+                                                                                span={"base": 12, "md": 4},
+                                                                            ),
+                                                                            dmc.GridCol(
+                                                                                dmc.NumberInput(
+                                                                                    id="femtic-topography-search-radius",
+                                                                                    label="Радиус, км",
+                                                                                    value=3.0,
+                                                                                    min=0.000001,
+                                                                                    step=0.1,
+                                                                                    decimalScale=6,
+                                                                                    w="100%",
+                                                                                ),
+                                                                                span={"base": 12, "md": 4},
+                                                                            ),
+                                                                            dmc.GridCol(
+                                                                                dmc.NumberInput(
+                                                                                    id="femtic-topography-epsilon",
+                                                                                    label="ε, км",
+                                                                                    value=0.001,
+                                                                                    min=0.000001,
+                                                                                    step=0.001,
+                                                                                    decimalScale=6,
+                                                                                    w="100%",
+                                                                                ),
+                                                                                span={"base": 12, "md": 4},
+                                                                            ),
+                                                                        ],
+                                                                        gutter="md",
+                                                                    ),
+                                                                    dmc.Button(
+                                                                        "Сформировать D-Hexa mesh",
+                                                                        id="femtic-generate-button",
+                                                                        variant="filled",
+                                                                        disabled=True,
+                                                                    ),
+                                                                    html.Div(
+                                                                        id="femtic-generation-status",
+                                                                        style={"marginTop": "8px"},
+                                                                    ),
+                                                                ],
+                                                            ),
                                                         ),
                                                     ],
                                                 ),
