@@ -1878,7 +1878,35 @@ Latest active note 2026-06-03 - ModEM `.dat` error-floor semantics:
 - Open risk: decide whether old consumers need the previous
   `impedance_error_floor` header key preserved as compatibility metadata.
 
-Текущая рабочая область: анализ результатов ModEM-инверсии в Dash.
+Текущая рабочая область: recommendation-driven adaptive D-Hexa mesh workflow.
+
+## Active Revision 2026-09-10 - Adaptive D-Hexa planner
+
+Implemented scope:
+- `mtvis/dhexa_planner.py`
+- `mtvis/femtic_export.py`
+- `mtvis/callbacks/model_building_callbacks.py`
+- `mtvis/layout/main_layout.py`
+- focused planner/FEMTIC/layout tests
+
+Pipeline:
+1. Existing `_recommend_ws_parameters` and Regular preview remain the physical
+   source of truth.
+2. The planner treats current `dx/dy/dz`, outer extents, and core cell size as
+   the reference resolution envelope.
+3. It creates a coarser exact-domain initial X/Y mesh and nested dyadic
+   CUBOIDS, retaining the existing Z coordinates and recommended depth.
+4. The current FEMTIC exporter serializes CUBOIDS, runs the packaged binary,
+   and reports both estimated and actual element counts.
+5. Global CUBOIDS and future local `obs_site.dat` refinement remain separate.
+
+Open checks:
+- browser acceptance of the Regular/D-Hexa subview layout;
+- real-survey comparison of the `dz <= lh` cuboid-depth rule;
+- future observation-site refinement.
+
+Do not add a second recommendation engine or tune physical depth/padding/core
+resolution solely to improve D-Hexa reduction metrics.
 
 ## Goal
 

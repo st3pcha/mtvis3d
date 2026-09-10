@@ -17,12 +17,166 @@ from mtvis.mt_data_structures import (
     effective_apparent_resistivity,
 )
 from mtvis.io_parsers import _reproject_geographic_surface_axes
+from mtvis.dhexa_planner import (
+    cuboid_plan_view_polygon,
+    evaluate_dhexa_plan,
+    plan_dhexa_mesh,
+    plan_obs_site_template,
+)
+from mtvis.femtic_export import build_femtic_obs_site
 
 
 TOPOGRAPHY_ALIGNMENT_RESIDUAL_THRESHOLD_M = 100.0
 MAKE_DHEXA_MESH_EXE = (
     Path(__file__).resolve().parents[1] / "bin" / "makeDHexaMesh.exe"
 )
+
+
+def _legacy_vtk_cell_count(path: Path) -> int | None:
+    with path.open("rb") as stream:
+        for line in stream:
+            if line.startswith(b"CELLS "):
+                try:
+                    return int(line.split()[1])
+                except (IndexError, ValueError):
+                    return None
+    return None
+
+
+def _dhexa_plan_summary(plan: dict, actual_final_elements: int | None = None):
+    metrics = plan["metrics"]
+    cuboids = plan["cuboids"]["items"]
+    rows = [
+        html.Tr(
+            [
+                html.Td(index),
+                html.Td(f"{item['lh_km']:.4g}"),
+                html.Td(f"{item['a_km']:.4g}"),
+                html.Td(f"{item['b_km']:.4g}"),
+                html.Td(f"{item['c_km']:.4g}"),
+                html.Td(
+                    f"{item.get('expected_edge_km', item['lh_km']):.4g}"
+                ),
+                html.Td("ядро" if index == 0 else "переход"),
+            ]
+        )
+        for index, item in enumerate(cuboids)
+    ]
+    metric_lines = [
+        f"Mode: {plan.get('mode', 'automatic')}; station spacing: "
+        f"{metrics.get('station_spacing_km', float('nan')):.4g} км; "
+        f"cells between stations: {metrics.get('cells_between_points', '-')}.",
+        f"Core resolution: {metrics['core_resolution_km']:.4g} км; "
+        f"достигнуто ≤ {metrics['achieved_min_edge_km']:.4g} км.",
+        f"Initial grid: {metrics['initial_nx']} × {metrics['initial_ny']} × "
+        f"{metrics['initial_nz']} ({metrics['initial_cells']:,} earth cells).",
+        f"Initial domain: {metrics.get('domain_east_km', float('nan')):.4g} × "
+        f"{metrics.get('domain_north_km', float('nan')):.4g} км; "
+        f"depth {metrics['depth_km']:.4g} км; first dz "
+        f"{metrics.get('first_vertical_cell_km', float('nan')):.4g} км.",
+        f"CUBOIDS center X/N={plan['cuboids']['center_x_km']:.4g}, "
+        f"Y/E={plan['cuboids']['center_y_km']:.4g}, Z={plan['cuboids']['center_z_km']:.4g} км; "
+        f"rotation={plan['cuboids']['rotation_deg']:.4g}°.",
+        f"Reference Regular: {metrics['reference_regular_cells']:,}; "
+        f"D-Hexa estimate: {metrics['estimated_final_cells']:,} "
+        f"({metrics['estimated_reduction_percent']:.1f}% reduction).",
+    ]
+    if actual_final_elements is not None:
+        actual_reference = metrics.get(
+            "reference_regular_cells_with_air",
+            metrics["reference_regular_cells"],
+        )
+        actual_reduction = 100.0 * (
+            1.0 - actual_final_elements / actual_reference
+        )
+        metric_lines.append(
+            f"Actual makeDHexaMesh: {actual_final_elements:,} elements "
+            f"({actual_reduction:.1f}% vs equivalent Regular FEMTIC grid)."
+        )
+    return dmc.Stack(
+        gap="xs",
+        children=[
+            *[html.Div(line) for line in metric_lines],
+            html.Div(
+                "Estimate excludes boundary balancing; each c stops where Regular dz becomes coarser than lh.",
+                style={"color": "#6b7280", "fontSize": "0.85rem"},
+            ),
+            html.Table(
+                [
+                    html.Thead(
+                        html.Tr(
+                            [
+                                html.Th("Level"),
+                                html.Th("lh, km"),
+                                html.Th("X/N, km"),
+                                html.Th("Y/E, km"),
+                                html.Th("Z, km"),
+                                html.Th("Expected edge, km"),
+                                html.Th("Purpose"),
+                            ]
+                        )
+                    ),
+                    html.Tbody(rows),
+                ],
+                style={"width": "100%", "fontSize": "0.85rem"},
+            ),
+            *[
+                dmc.Alert(warning, color="yellow", variant="light")
+                for warning in plan.get("warnings", [])
+            ],
+        ],
+    )
+
+
+def _dhexa_reference_model(model: dict) -> dict:
+    reference = dict(model)
+    dz = np.asarray(reference.get("dz", []), dtype=float)
+    air_layers = max(
+        0,
+        min(int(reference.get("topography_air_layers", 0) or 0), int(dz.size)),
+    )
+    reference["dz"] = dz[air_layers:]
+    origin = reference.get("origin", (0.0, 0.0, 0.0))
+    reference["origin"] = (
+        float(origin[0]) if len(origin) > 0 else 0.0,
+        float(origin[1]) if len(origin) > 1 else 0.0,
+        0.0,
+    )
+    return reference
+
+
+def _median_station_spacing_km(stations) -> float:
+    points = []
+    for station in stations:
+        try:
+            point = [float(station.x), float(station.y)]
+        except (TypeError, ValueError):
+            continue
+        if np.all(np.isfinite(point)):
+            points.append(point)
+    points = np.asarray(points, dtype=float)
+    if points.size == 0:
+        return np.nan
+    points = points.reshape((-1, 2))
+    points = points[np.all(np.isfinite(points), axis=1)]
+    if points.shape[0] < 2:
+        return np.nan
+    squared = np.sum((points[:, None, :] - points[None, :, :]) ** 2, axis=2)
+    np.fill_diagonal(squared, np.inf)
+    distances = np.sqrt(np.min(squared, axis=1))
+    return float(np.median(distances)) / 1000.0
+
+
+def _manual_cuboids_from_controls(
+    rows, center_x, center_y, center_z, rotation
+) -> dict:
+    return {
+        "center_x_km": center_x,
+        "center_y_km": center_y,
+        "center_z_km": center_z,
+        "rotation_deg": rotation,
+        "items": list(rows or []),
+    }
 
 
 def _run_make_dhexa_mesh_package(
@@ -87,6 +241,9 @@ def _run_make_dhexa_mesh_package(
             raise RuntimeError(
                 "makeDHexaMesh не создал ожидаемые файлы: " + ", ".join(missing)
             )
+        actual_final_elements = _legacy_vtk_cell_count(
+            work_directory / "MeshData.vtk"
+        )
 
         log_name = "makeDHexaMesh.log"
         (work_directory / log_name).write_text(
@@ -113,6 +270,7 @@ def _run_make_dhexa_mesh_package(
         },
         "file_names": archive_names,
         "elapsed_seconds": time.perf_counter() - started_at,
+        "actual_final_elements": actual_final_elements,
     }
 
 
@@ -2367,6 +2525,299 @@ def register_model_building_callbacks(
                 "build_preview_model_store: не удалось пересобрать превью-модель"
             )
             raise dash.exceptions.PreventUpdate
+
+    @app.callback(
+        Output("dhexa-plan-store", "data"),
+        [
+            Input("ws-preview-model-store", "data"),
+            Input("edi-stations-store", "data"),
+            Input("ws-cells-between-points", "value"),
+        ],
+    )
+    def update_dhexa_plan(preview_model_data, stations_payload, cells_between_points):
+        model = deserialize_preview_model(preview_model_data)
+        if model is None:
+            return None
+        try:
+            plan = plan_dhexa_mesh(_dhexa_reference_model(model))
+        except (TypeError, ValueError, KeyError) as error:
+            logger.warning("Не удалось рассчитать D-Hexa: %s", error)
+            return None
+        stations = stations_from_store_payload(stations_payload)
+        spacing_km = _median_station_spacing_km(stations)
+        plan["metrics"].update(
+            {
+                "station_spacing_km": spacing_km,
+                "cells_between_points": cells_between_points,
+                "first_vertical_cell_km": float(plan["initial_model"]["dz"][0]) / 1000.0,
+                "domain_east_km": float(sum(plan["initial_model"]["dx"])) / 1000.0,
+                "domain_north_km": float(sum(plan["initial_model"]["dy"])) / 1000.0,
+            }
+        )
+        return plan
+
+    @app.callback(
+        [
+            Output("dhexa-manual-cuboids-table", "data"),
+            Output("dhexa-center-x", "value"),
+            Output("dhexa-center-y", "value"),
+            Output("dhexa-center-z", "value"),
+            Output("dhexa-rotation", "value"),
+        ],
+        [
+            Input("dhexa-mode", "value"),
+            Input("dhexa-copy-auto", "n_clicks"),
+            Input("dhexa-add-level", "n_clicks"),
+        ],
+        [
+            State("dhexa-plan-store", "data"),
+            State("dhexa-manual-cuboids-table", "data"),
+            State("dhexa-center-x", "value"),
+            State("dhexa-center-y", "value"),
+            State("dhexa-center-z", "value"),
+            State("dhexa-rotation", "value"),
+        ],
+        prevent_initial_call=True,
+    )
+    def update_manual_dhexa_editor(
+        mode,
+        _copy_clicks,
+        _add_clicks,
+        automatic_plan,
+        current_rows,
+        center_x,
+        center_y,
+        center_z,
+        rotation,
+    ):
+        if mode != "manual" or not automatic_plan:
+            return (no_update,) * 5
+        triggered = callback_context.triggered_id
+        if triggered == "dhexa-add-level" and current_rows:
+            last = current_rows[-1]
+            added = {
+                name: 2.0 * float(last[name])
+                for name in ("a_km", "b_km", "c_km", "lh_km")
+            }
+            return [*current_rows, added], center_x, center_y, center_z, rotation
+        if current_rows and triggered != "dhexa-copy-auto":
+            return (no_update,) * 5
+        cuboids = automatic_plan["cuboids"]
+        rows = [
+            {name: item[name] for name in ("a_km", "b_km", "c_km", "lh_km")}
+            for item in cuboids["items"]
+        ]
+        return (
+            rows,
+            cuboids["center_x_km"],
+            cuboids["center_y_km"],
+            cuboids["center_z_km"],
+            cuboids["rotation_deg"],
+        )
+
+    @app.callback(
+        [
+            Output("dhexa-active-plan-store", "data"),
+            Output("dhexa-plan-summary", "children"),
+            Output("dhexa-manual-editor", "style"),
+        ],
+        [
+            Input("dhexa-mode", "value"),
+            Input("dhexa-plan-store", "data"),
+            Input("dhexa-manual-cuboids-table", "data"),
+            Input("dhexa-center-x", "value"),
+            Input("dhexa-center-y", "value"),
+            Input("dhexa-center-z", "value"),
+            Input("dhexa-rotation", "value"),
+        ],
+    )
+    def update_active_dhexa_plan(
+        mode, automatic_plan, rows, center_x, center_y, center_z, rotation
+    ):
+        editor_style = {} if mode == "manual" else {"display": "none"}
+        if not automatic_plan:
+            return None, html.Div("Импортируйте данные для расчёта D-Hexa."), editor_style
+        if mode != "manual":
+            automatic_plan["mode"] = "automatic"
+            return automatic_plan, _dhexa_plan_summary(automatic_plan), editor_style
+        try:
+            plan = evaluate_dhexa_plan(
+                automatic_plan,
+                _manual_cuboids_from_controls(
+                    rows, center_x, center_y, center_z, rotation
+                ),
+            )
+        except (TypeError, ValueError, KeyError) as error:
+            return None, dmc.Alert(str(error), color="red", variant="light"), editor_style
+        return plan, _dhexa_plan_summary(plan), editor_style
+
+    @app.callback(
+        [
+            Output("obs-site-auto-template-store", "data"),
+            Output("obs-site-count", "children"),
+        ],
+        [
+            Input("dhexa-active-plan-store", "data"),
+            Input("edi-stations-store", "data"),
+        ],
+    )
+    def update_obs_site_automatic_template(plan, stations_payload):
+        stations = stations_from_store_payload(stations_payload)
+        if not plan or not stations:
+            return None, "0"
+        spacing_km = _median_station_spacing_km(stations)
+        return plan_obs_site_template(plan, spacing_km), str(len(stations))
+
+    @app.callback(
+        Output("obs-site-custom-table", "data"),
+        [
+            Input("obs-site-mode", "value"),
+            Input("obs-site-copy-auto", "n_clicks"),
+            Input("obs-site-add-level", "n_clicks"),
+        ],
+        [
+            State("obs-site-auto-template-store", "data"),
+            State("obs-site-custom-table", "data"),
+        ],
+        prevent_initial_call=True,
+    )
+    def update_obs_site_custom_editor(
+        mode, _copy_clicks, _add_clicks, automatic_template, current_rows
+    ):
+        if mode != "custom" or not automatic_template:
+            return no_update
+        triggered = callback_context.triggered_id
+        if triggered == "obs-site-add-level" and current_rows:
+            last = current_rows[-1]
+            return [
+                *current_rows,
+                {
+                    "length_km": 2.0 * float(last["length_km"]),
+                    "lh_km": 2.0 * float(last["lh_km"]),
+                    "oblateness": float(last["oblateness"]),
+                },
+            ]
+        if current_rows and triggered != "obs-site-copy-auto":
+            return no_update
+        return [
+            {
+                name: item[name]
+                for name in ("length_km", "lh_km", "oblateness")
+            }
+            for item in automatic_template["items"]
+        ]
+
+    @app.callback(
+        [
+            Output("obs-site-active-template-store", "data"),
+            Output("obs-site-summary", "children"),
+            Output("obs-site-custom-editor", "style"),
+        ],
+        [
+            Input("obs-site-enabled", "checked"),
+            Input("obs-site-mode", "value"),
+            Input("obs-site-auto-template-store", "data"),
+            Input("obs-site-custom-table", "data"),
+            Input("edi-stations-store", "data"),
+        ],
+    )
+    def update_active_obs_site_template(
+        enabled, mode, automatic_template, custom_rows, stations_payload
+    ):
+        custom_style = {} if mode == "custom" and enabled else {"display": "none"}
+        if not enabled:
+            return None, "Уплотнение около пунктов наблюдения отключено (obs_site.dat = 0/0).", custom_style
+        template = automatic_template if mode != "custom" else {"items": list(custom_rows or [])}
+        stations = stations_from_store_payload(stations_payload)
+        try:
+            result = build_femtic_obs_site(stations=stations, template=template)
+        except (TypeError, ValueError, KeyError) as error:
+            return None, dmc.Alert(str(error), color="red", variant="light"), custom_style
+        rows = [
+            html.Tr(
+                [
+                    html.Td(index),
+                    html.Td(f"{item['length_km']:.4g}"),
+                    html.Td(f"{item['lh_km']:.4g}"),
+                    html.Td(f"{item['oblateness']:.4g}"),
+                    html.Td(f"{item.get('expected_edge_km', item['lh_km']):.4g}"),
+                ]
+            )
+            for index, item in enumerate(template["items"])
+        ]
+        summary = dmc.Stack(
+            gap="xs",
+            children=[
+                html.Div(
+                    f"{result['site_count']} stations; shared {'automatic' if mode != 'custom' else 'custom'} template."
+                ),
+                html.Table(
+                    [
+                        html.Thead(
+                            html.Tr(
+                                [
+                                    html.Th("Level"),
+                                    html.Th("Length, km"),
+                                    html.Th("lh, km"),
+                                    html.Th("Oblateness"),
+                                    html.Th("Expected edge, km"),
+                                ]
+                            )
+                        ),
+                        html.Tbody(rows),
+                    ],
+                    style={"width": "100%", "fontSize": "0.85rem"},
+                ),
+            ],
+        )
+        return template, summary, custom_style
+
+    @app.callback(
+        Output("femtic-generate-button", "disabled"),
+        [
+            Input("dhexa-active-plan-store", "data"),
+            Input("obs-site-enabled", "checked"),
+            Input("obs-site-active-template-store", "data"),
+        ],
+    )
+    def validate_dhexa_generation(plan, obs_enabled, obs_template):
+        return not bool(plan) or (bool(obs_enabled) and not bool(obs_template))
+
+    @app.callback(
+        Output("dhexa-preview-label", "children"),
+        [
+            Input("mesh-strategy-tabs", "value"),
+            Input("dhexa-preview-source", "value"),
+        ],
+    )
+    def update_dhexa_preview_label(active_tab, source):
+        effective = source
+        if source == "auto":
+            effective = "dhexa_plan" if active_tab == "dhexa" else "regular"
+        labels = {
+            "regular": "Сейчас отображается: Regular mesh",
+            "dhexa_plan": "Сейчас отображается: Planned D-Hexa refinement",
+            "generated": "Generated D-Hexa mesh не загружена в preview state",
+        }
+        return labels.get(effective, labels["regular"])
+
+    @app.callback(
+        Output("dhexa-actual-metrics", "children"),
+        [
+            Input("dhexa-generated-metrics-store", "data"),
+            Input("dhexa-active-plan-store", "data"),
+            Input("obs-site-active-template-store", "data"),
+        ],
+    )
+    def update_dhexa_actual_metrics(generated, active_plan, obs_template):
+        if not generated:
+            return "Actual generated elements: — (makeDHexaMesh ещё не запускался)."
+        current = bool(active_plan) and generated.get("cuboids") == active_plan.get("cuboids")
+        current = current and generated.get("obs_site_template") == obs_template
+        actual = generated.get("actual_final_elements")
+        value = f"{int(actual):,}" if actual is not None else "unknown"
+        suffix = "" if current else "; результат относится к предыдущему plan/template"
+        return f"Actual generated elements: {value}{suffix}."
     
     
     @app.callback(
@@ -2378,6 +2829,13 @@ def register_model_building_callbacks(
             Input("topography-meta-store", "data"),
             Input("show-topography-raster-checkbox", "checked"),
             Input("edi-station-label-mode", "value"),
+            Input("dhexa-active-plan-store", "data"),
+            Input("obs-site-active-template-store", "data"),
+            Input("dhexa-show-initial", "checked"),
+            Input("dhexa-show-cuboids", "checked"),
+            Input("dhexa-show-obs-site", "checked"),
+            Input("mesh-strategy-tabs", "value"),
+            Input("dhexa-preview-source", "value"),
         ],
         State("edi-basemap-style", "value"),
         prevent_initial_call=True,
@@ -2389,6 +2847,13 @@ def register_model_building_callbacks(
         topography_meta,
         show_topography_raster,
         station_label_mode,
+        dhexa_plan,
+        obs_site_template,
+        show_dhexa_initial,
+        show_dhexa_cuboids,
+        show_obs_site,
+        active_mesh_tab,
+        preview_source,
         basemap_style,
     ):
         stations = stations_from_store_payload(stations_payload)
@@ -2397,6 +2862,9 @@ def register_model_building_callbacks(
     
         dataset = MTDataset(stations=stations)
         model = deserialize_preview_model(preview_model_data)
+        show_plan = preview_source == "dhexa_plan" or (
+            preview_source == "auto" and active_mesh_tab == "dhexa"
+        )
         try:
             figure = create_edi_map_figure(
                 dataset,
@@ -2407,6 +2875,11 @@ def register_model_building_callbacks(
                 revision_token=f"map-preview-{time.time_ns()}",
                 map_style=basemap_style,
                 station_label_mode=station_label_mode,
+                dhexa_plan=dhexa_plan if show_plan else None,
+                obs_site_template=obs_site_template if show_plan else None,
+                show_dhexa_initial=bool(show_plan and show_dhexa_initial),
+                show_dhexa_cuboids=bool(show_plan and show_dhexa_cuboids),
+                show_obs_site=bool(show_plan and show_obs_site),
             )
         except Exception:
             logger.exception("update_model_building_map: ошибка построения карты")
@@ -2451,6 +2924,9 @@ def register_model_building_callbacks(
             Input("ws-preview-model-store", "data"),
             Input("slice-zoom-core-chip", "checked"),
             Input("edi-station-label-mode", "value"),
+            Input("dhexa-active-plan-store", "data"),
+            Input("mesh-strategy-tabs", "value"),
+            Input("dhexa-preview-source", "value"),
         ],
     )
     def update_ws_slice_figures(
@@ -2458,6 +2934,9 @@ def register_model_building_callbacks(
         preview_model_data,
         zoom_core_checked,
         station_label_mode,
+        dhexa_plan,
+        active_mesh_tab,
+        preview_source,
     ):
         stations = stations_from_store_payload(stations_payload)
         if not stations:
@@ -2901,13 +3380,57 @@ def register_model_building_callbacks(
                     if label
                 ]
                 _apply_annotations_batch(yz_fig, yz_annotations)
+        show_plan = preview_source == "dhexa_plan" or (
+            preview_source == "auto" and active_mesh_tab == "dhexa"
+        )
+        if show_plan and isinstance(dhexa_plan, dict):
+            colors = ["#dc2626", "#ea580c", "#d97706", "#7c3aed", "#2563eb"]
+            cuboids = dhexa_plan["cuboids"]
+            for index, item in enumerate(cuboids["items"]):
+                east_outline, north_outline = cuboid_plan_view_polygon(cuboids, item)
+                color = colors[index % len(colors)]
+                xy_fig.add_trace(
+                    go.Scatter(
+                        x=east_outline,
+                        y=north_outline,
+                        mode="lines",
+                        line={"color": color, "width": 3 if index == 0 else 2},
+                        name=f"Planned D-Hexa L{index}",
+                        hovertemplate=(
+                            f"L{index}: lh={item['lh_km']:.4g} km, "
+                            f"c={item['c_km']:.4g} km<extra></extra>"
+                        ),
+                    )
+                )
+                depth_min = float(cuboids["center_z_km"]) - 0.5 * float(item["c_km"])
+                depth_max = float(cuboids["center_z_km"]) + 0.5 * float(item["c_km"])
+                line = {"color": color, "width": 2, "dash": "dash"}
+                xz_fig.add_shape(
+                    type="rect",
+                    x0=float(np.min(east_outline)),
+                    x1=float(np.max(east_outline)),
+                    y0=depth_min,
+                    y1=depth_max,
+                    line=line,
+                    fillcolor="rgba(0,0,0,0)",
+                )
+                yz_fig.add_shape(
+                    type="rect",
+                    x0=float(np.min(north_outline)),
+                    x1=float(np.max(north_outline)),
+                    y0=depth_min,
+                    y1=depth_max,
+                    line=line,
+                    fillcolor="rgba(0,0,0,0)",
+                )
+        preview_label = "Planned D-Hexa" if show_plan else "Regular"
         return (
             xy_fig,
             xz_fig,
             yz_fig,
-            f"Срез Восток-Север (Глубина = {selected_depth_km:.2f} км)",
-            f"Срез Восток-Глубина (Север = {selected_north_km:.2f} км)",
-            f"Срез Север-Глубина (Восток = {selected_east_km:.2f} км)",
+            f"{preview_label}: Восток-Север (Глубина = {selected_depth_km:.2f} км)",
+            f"{preview_label}: Восток-Глубина (Север = {selected_north_km:.2f} км)",
+            f"{preview_label}: Север-Глубина (Восток = {selected_east_km:.2f} км)",
         )
 
 
@@ -3977,6 +4500,7 @@ def register_model_building_callbacks(
         [
             Output("femtic-package-download", "data"),
             Output("femtic-generation-status", "children"),
+            Output("dhexa-generated-metrics-store", "data"),
         ],
         Input("femtic-generate-button", "n_clicks"),
         [
@@ -4017,6 +4541,9 @@ def register_model_building_callbacks(
             State("femtic-topography-max-points", "value"),
             State("femtic-topography-search-radius", "value"),
             State("femtic-topography-epsilon", "value"),
+            State("dhexa-active-plan-store", "data"),
+            State("obs-site-enabled", "checked"),
+            State("obs-site-active-template-store", "data"),
         ],
         prevent_initial_call=True,
     )
@@ -4059,6 +4586,9 @@ def register_model_building_callbacks(
         topography_max_points,
         topography_search_radius,
         topography_epsilon,
+        active_dhexa_plan,
+        obs_site_enabled,
+        obs_site_template,
     ):
         if not n_clicks:
             raise dash.exceptions.PreventUpdate
@@ -4076,7 +4606,7 @@ def register_model_building_callbacks(
             return no_update, html.Div(
                 "Сначала импортируйте станции и соберите сетку.",
                 style={"color": "#92400e", "fontWeight": 500},
-            )
+            ), no_update
 
         try:
             def _num(value, default, cast):
@@ -4142,22 +4672,24 @@ def register_model_building_callbacks(
                 initial_resistivity=initial_resistivity,
                 topography=topography_grid_data if topography_enabled else None,
             )
-            model_dz = np.asarray(model.get("dz", np.array([])), dtype=float)
-            topography_layers = max(
-                0,
-                min(int(model.get("topography_air_layers", 0) or 0), int(model_dz.size)),
-            )
-            femtic_model = dict(model)
-            femtic_model["dz"] = model_dz[topography_layers:]
+            femtic_reference_model = _dhexa_reference_model(model)
+            if not active_dhexa_plan:
+                raise ValueError("Current D-Hexa plan is invalid or unavailable")
+            dhexa_plan = active_dhexa_plan
             meshgen_result = build_femtic_rectangular_meshgen(
-                model=femtic_model,
+                model=dhexa_plan["initial_model"],
                 initial_resistivity=initial_resistivity,
                 topography=topography_grid_data if topography_enabled else None,
                 topography_max_points=topography_max_points,
                 topography_search_radius_km=topography_search_radius,
                 topography_epsilon_km=topography_epsilon,
+                cuboids=dhexa_plan["cuboids"],
             )
-            obs_site_result = build_femtic_minimal_obs_site()
+            reference_nx = len(femtic_reference_model["dx"])
+            reference_ny = len(femtic_reference_model["dy"])
+            dhexa_plan["metrics"]["reference_regular_cells_with_air"] = int(
+                reference_nx * reference_ny * meshgen_result["nz"]
+            )
             prepared_modem_result = build_modem_data_from_stations(
                 stations=source_dataset.stations,
                 use_edi_periods=False,
@@ -4207,6 +4739,17 @@ def register_model_building_callbacks(
                     prepared_meta.get("impedance_units_internal", "[mV/km]/[nT]")
                 ),
             )
+            observe_station_indices = set(observe_result.get("station_indices", []))
+            observe_stations = [
+                station
+                for index, station in enumerate(prepared_dataset.stations)
+                if index in observe_station_indices
+            ]
+            obs_site_result = build_femtic_obs_site(
+                stations=observe_stations,
+                template=obs_site_template or {},
+                enabled=bool(obs_site_enabled),
+            )
             input_files = {
                 "meshgen.inp": meshgen_result["text"],
                 "obs_site.dat": obs_site_result["text"],
@@ -4221,7 +4764,7 @@ def register_model_building_callbacks(
             return no_update, html.Div(
                 f"Не удалось сформировать FEMTIC mesh-файлы: {error}",
                 style={"color": "#b91c1c", "fontWeight": 500},
-            )
+            ), no_update
 
         generated_files = package_result["file_names"]
         observe_sections = ", ".join(
@@ -4307,7 +4850,7 @@ def register_model_building_callbacks(
                 ),
                 html.Div(
                     (
-                        "Рельеф отключён; TOPO и CUBOIDS опущены."
+                        "Рельеф отключён; TOPO опущен."
                         if meshgen_result.get("topography_text") is None
                         else (
                             f"Рельеф: {meshgen_result['topography_point_count']} точек; "
@@ -4320,14 +4863,26 @@ def register_model_building_callbacks(
                     ),
                     style={"color": "#6b7280", "fontSize": "0.9rem"},
                 ),
+                _dhexa_plan_summary(
+                    dhexa_plan,
+                    package_result.get("actual_final_elements"),
+                ),
                 html.Div(
-                    "CUBOIDS опущен, obs_site.dat сформирован как минимальный 0/0.",
+                    f"Global refinement: CUBOIDS; obs_site points: {obs_site_result['site_count']}.",
                     style={"color": "#6b7280", "fontSize": "0.9rem"},
                 ),
             ],
         )
 
-        return package_result["download"], status
+        generated_metrics = {
+            "actual_final_elements": package_result.get("actual_final_elements"),
+            "elapsed_seconds": package_result["elapsed_seconds"],
+            "plan_mode": dhexa_plan.get("mode", "automatic"),
+            "obs_site_count": obs_site_result["site_count"],
+            "cuboids": dhexa_plan["cuboids"],
+            "obs_site_template": obs_site_template if obs_site_enabled else None,
+        }
+        return package_result["download"], status, generated_metrics
     
     
 

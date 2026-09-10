@@ -53,9 +53,11 @@ heatmaps, pseudo-sections, observed curves, profile/depth outputs.
 ### FEMTIC Export
 
 - `mtvis/femtic_export.py`
+- `mtvis/dhexa_planner.py`
 
 Ответственность:
-экспорт в FEMTIC-совместимые структуры.
+экспорт в FEMTIC-совместимые структуры и преобразование существующей Regular
+resolution envelope в adaptive D-Hexa initial mesh + global CUBOIDS.
 
 ## Key Stable Files
 

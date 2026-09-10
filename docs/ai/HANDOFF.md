@@ -1,5 +1,49 @@
 # HANDOFF
 
+## Checkpoint 2026-09-10 - Recommendation-driven adaptive D-Hexa workflow
+
+Implemented:
+- Added `mtvis/dhexa_planner.py`. It converts the existing Regular grid into a
+  coarse initial mesh plus nested global `CUBOIDS`; the recommendation engine
+  remains the only source of physical resolution, depth, and padding targets.
+- Attainable horizontal levels are dyadic, matching the bundled source. The
+  initial mesh keeps one outer transition level for the executable's 2:1
+  balancing, redundant geometries are omitted, and cuboid `c` stops where the
+  reference Regular `dz` becomes coarser than that level's `lh`.
+- Extended the existing `meshgen.inp` serializer with validated CUBOIDS and the
+  existing FEMTIC package callback with planner output and actual VTK cell
+  count extraction.
+- Split the Model Building settings into `Regular` and `D-Hexa` subviews while
+  retaining shared import, map, recommendations, relief state, and slices.
+  D-Hexa shows automatic metrics and a cuboid diagnostics table.
+- `obs_site.dat` remains the explicit independent local-refinement extension
+  point and is still written as `0/0`.
+
+Confirmed makeDHexaMesh behavior:
+- Default `TYPE=1` partitions only X/Y into four dyadic children; Z is not
+  subdivided. CUBOID membership is tested at element nodes, and neighbor
+  balancing may expand refinement beyond nominal boundaries.
+- `partitionMesh()` runs before topography incorporation. The current build has
+  no separate vertical edge limit; `c` selects the Z interval where horizontal
+  refinement applies.
+
+Validation:
+- Full suite: `301 passed`.
+- App import/layout/callback registration passed; encoding scan and diff check
+  passed.
+- Controlled 45-earth-layer case: initial `9 x 10 x 59`, three cuboids with
+  `lh=0.4/0.8/1.6 km`, actual `22632` elements versus `29736` for equivalent
+  Regular FEMTIC (`23.9%` reduction). The generated input was accepted by the
+  bundled executable.
+
+Remaining:
+- Browser visual acceptance of the new sub-tabs and dense diagnostics table.
+- The pre-run estimate intentionally excludes executable boundary balancing;
+  the UI distinguishes it from the actual post-run VTK count.
+- Add observation-site refinement later without changing the global planner.
+- Revisit the `dz <= lh` depth policy only with physical validation or real
+  survey evidence; do not silently tune it for a better reduction statistic.
+
 ## Checkpoint 2026-08-27 - Stable 3D station anchors across clipping
 
 Implemented:
