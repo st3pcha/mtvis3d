@@ -3098,6 +3098,7 @@ def build_app_layout(
                                         dcc.Store(id="edi-stations-store", data=[]),
                                         dcc.Store(id="model-building-source-kind", data=None),
                                         dcc.Store(id="model-building-meta-store", data={}),
+                                        dcc.Store(id="dhexa-reference-parameters-store", data=None),
                                         dcc.Store(id="edi-recenter-target", data=None),
                                         dcc.Store(id="ws-preview-model-store", data=None),
                                         dcc.Store(id="dhexa-plan-store", data=None),
@@ -3130,6 +3131,7 @@ def build_app_layout(
                                         dcc.Download(id="dat-download"),
                                         dcc.Download(id="cov-download"),
                                         dcc.Download(id="femtic-package-download"),
+                                        dcc.Download(id="dhexa-package-download"),
                                         dmc.Grid(
                                             [
                                                 dmc.GridCol(
@@ -3194,23 +3196,6 @@ def build_app_layout(
                                                                         size="sm",
                                                                         ml="md",
                                                                     ),
-                                                                    dmc.Select(
-                                                                        id="dhexa-preview-source",
-                                                                        label="Источник preview",
-                                                                        value="auto",
-                                                                        clearable=False,
-                                                                        size="sm",
-                                                                        data=[
-                                                                            {"value": "auto", "label": "Авто: активная вкладка"},
-                                                                            {"value": "regular", "label": "Regular"},
-                                                                            {"value": "dhexa_plan", "label": "D-Hexa plan"},
-                                                                            {"value": "generated", "label": "Generated D-Hexa", "disabled": True},
-                                                                        ],
-                                                                        style={"width": "190px"},
-                                                                    ),
-                                                                    dmc.Checkbox(id="dhexa-show-initial", label="Initial D-Hexa domain", checked=True, size="sm"),
-                                                                    dmc.Checkbox(id="dhexa-show-cuboids", label="Global D-Hexa cuboids", checked=True, size="sm"),
-                                                                    dmc.Checkbox(id="dhexa-show-obs-site", label="Obs-site refinement", checked=True, size="sm"),
                                                                 ],
                                                             ),
                                                             html.Div(
@@ -3343,13 +3328,12 @@ def build_app_layout(
                                                     styles={"item": {"backgroundColor": "#ffffff"}, "content": {"backgroundColor": "#ffffff"}},
                                                     value=[
                                                         "local", "east", "north", "z", "total",
-                                                        "start", "relief", "dat", "cov", "export",
                                                     ],
                                                     children=[
                                                         dmc.AccordionItem(
                                                             value="local",
                                                             children=[
-                                                                dmc.AccordionControl("Система координат и ячейки между точками", icon=DashIconify(icon="tabler:map-pin", width=20), styles={"control": {"backgroundColor": "#E7F3ED"}}),
+                                                                dmc.AccordionControl("Среднее количество ячеек между точками", icon=DashIconify(icon="tabler:grid-dots", width=20), styles={"control": {"backgroundColor": "#E7F3ED"}}),
                                                                 dmc.AccordionPanel(
                                                                     dmc.Grid(
                                                                         [
@@ -3365,78 +3349,6 @@ def build_app_layout(
                                                                 w="100%",
                                                             ),
                                                             span={"base": 12, "md": 4},
-                                                        ),
-                                                        dmc.GridCol(html.Div(), span={"base": 12, "md": 8}),
-                                                        dmc.GridCol(
-                                                            dmc.NumberInput(
-                                                                id="ws-origin-easting",
-                                                                label="Сдвиг нуля (Easting), м",
-                                                                value=0,
-                                                                step=100,
-                                                                allowDecimal=True,
-                                                                w="100%",
-                                                            ),
-                                                            span={"base": 12, "md": 4},
-                                                        ),
-                                                        dmc.GridCol(
-                                                            dmc.NumberInput(
-                                                                id="ws-origin-northing",
-                                                                label="Сдвиг нуля (Northing), м",
-                                                                value=0,
-                                                                step=100,
-                                                                allowDecimal=True,
-                                                                w="100%",
-                                                            ),
-                                                            span={"base": 12, "md": 4},
-                                                        ),
-                                                        dmc.GridCol(html.Div(), span={"base": 12, "md": 4}),
-                                                        dmc.GridCol(
-                                                            html.Div(
-                                                                [
-                                                                    html.Div(
-                                                                        "Широта центра сетки",
-                                                                        style={
-                                                                            "fontSize": "0.85rem",
-                                                                            "marginBottom": "4px",
-                                                                        },
-                                                                    ),
-                                                                    html.Div(
-                                                                        id="ws-origin-lat-info",
-                                                                        style={
-                                                                            "height": "36px",
-                                                                            "padding": "7px 10px",
-                                                                            "border": "1px solid #ced4da",
-                                                                            "borderRadius": "4px",
-                                                                            "background": "#f8f9fa",
-                                                                        },
-                                                                    ),
-                                                                ]
-                                                            ),
-                                                            span={"base": 12, "md": 3},
-                                                        ),
-                                                        dmc.GridCol(
-                                                            html.Div(
-                                                                [
-                                                                    html.Div(
-                                                                        "Долгота центра сетки",
-                                                                        style={
-                                                                            "fontSize": "0.85rem",
-                                                                            "marginBottom": "4px",
-                                                                        },
-                                                                    ),
-                                                                    html.Div(
-                                                                        id="ws-origin-lon-info",
-                                                                        style={
-                                                                            "height": "36px",
-                                                                            "padding": "7px 10px",
-                                                                            "border": "1px solid #ced4da",
-                                                                            "borderRadius": "4px",
-                                                                            "background": "#f8f9fa",
-                                                                        },
-                                                                    ),
-                                                                ]
-                                                            ),
-                                                            span={"base": 12, "md": 3},
                                                         ),
                                                                         ],
                                                                         gutter="md",
@@ -4130,6 +4042,68 @@ def build_app_layout(
                                                                 ),
                                                             ],
                                                         ),
+                                                    ],
+                                                ),
+                                            ),
+                                            dmc.Accordion(
+                                                multiple=True,
+                                                variant="contained",
+                                                styles={"item": {"backgroundColor": "#ffffff"}, "content": {"backgroundColor": "#ffffff"}},
+                                                value=["origin", "relief", "start", "dat"],
+                                                children=[
+                                                    dmc.AccordionItem(
+                                                        value="origin",
+                                                        children=[
+                                                            dmc.AccordionControl(
+                                                                "Система координат и общий origin",
+                                                                icon=DashIconify(icon="tabler:map-pin", width=20),
+                                                                styles={"control": {"backgroundColor": "#E7F3ED"}},
+                                                            ),
+                                                            dmc.AccordionPanel(
+                                                                dmc.Grid(
+                                                                    [
+                                                                        dmc.GridCol(
+                                                                            dmc.NumberInput(
+                                                                                id="ws-origin-easting",
+                                                                                label="Сдвиг нуля (Easting), м",
+                                                                                value=0,
+                                                                                step=100,
+                                                                                allowDecimal=True,
+                                                                                w="100%",
+                                                                            ),
+                                                                            span={"base": 12, "md": 4},
+                                                                        ),
+                                                                        dmc.GridCol(
+                                                                            dmc.NumberInput(
+                                                                                id="ws-origin-northing",
+                                                                                label="Сдвиг нуля (Northing), м",
+                                                                                value=0,
+                                                                                step=100,
+                                                                                allowDecimal=True,
+                                                                                w="100%",
+                                                                            ),
+                                                                            span={"base": 12, "md": 4},
+                                                                        ),
+                                                                        dmc.GridCol(
+                                                                            html.Div([
+                                                                                html.Div("Широта центра сетки", style={"fontSize": "0.85rem", "marginBottom": "4px"}),
+                                                                                html.Div(id="ws-origin-lat-info", style={"height": "36px", "padding": "7px 10px", "border": "1px solid #ced4da", "borderRadius": "4px", "background": "#f8f9fa"}),
+                                                                            ]),
+                                                                            span={"base": 12, "md": 2},
+                                                                        ),
+                                                                        dmc.GridCol(
+                                                                            html.Div([
+                                                                                html.Div("Долгота центра сетки", style={"fontSize": "0.85rem", "marginBottom": "4px"}),
+                                                                                html.Div(id="ws-origin-lon-info", style={"height": "36px", "padding": "7px 10px", "border": "1px solid #ced4da", "borderRadius": "4px", "background": "#f8f9fa"}),
+                                                                            ]),
+                                                                            span={"base": 12, "md": 2},
+                                                                        ),
+                                                                    ],
+                                                                    gutter="md",
+                                                                )
+                                                            ),
+                                                        ],
+                                                    ),
                                                         dmc.AccordionItem(
                                                             value="relief",
                                                             children=[
@@ -4650,6 +4624,16 @@ def build_app_layout(
                                                                 ),
                                                             ],
                                                         ),
+                                                    ],
+                                                ),
+                                                html.Div(
+                                                    id="regular-export-controls",
+                                                    children=dmc.Accordion(
+                                                        multiple=True,
+                                                        variant="contained",
+                                                        styles={"item": {"backgroundColor": "#ffffff"}, "content": {"backgroundColor": "#ffffff"}},
+                                                        value=["cov", "export", "femtic"],
+                                                        children=[
                                                         dmc.AccordionItem(
                                                             value="cov",
                                                             children=[
@@ -4759,6 +4743,80 @@ def build_app_layout(
                                                                 ),
                                                             ],
                                                         ),
+                                                        dmc.AccordionItem(
+                                                            value="femtic",
+                                                            children=[
+                                                                dmc.AccordionControl(
+                                                                    "Экспорт FEMTIC mesh",
+                                                                    icon=DashIconify(icon="tabler:hexagon", width=20),
+                                                                    styles={"control": {"backgroundColor": "#E8F1EB"}},
+                                                                ),
+                                                                dmc.AccordionPanel(
+                                                                    children=[
+                                                                        html.Div(
+                                                                            "Экспорт конформной FEMTIC Hexa-сетки из текущей Regular mesh. Локальное сгущение отключено.",
+                                                                            style={"color": "#6b7280", "fontSize": "0.9rem", "marginBottom": "10px"},
+                                                                        ),
+                                                                        dmc.Grid(
+                                                                            [
+                                                                                dmc.GridCol(
+                                                                                    dmc.NumberInput(
+                                                                                        id="femtic-topography-max-points",
+                                                                                        label="Точек рельефа для расчёта",
+                                                                                        description="Сколько ближайших точек участвует в расчёте.",
+                                                                                        value=3,
+                                                                                        min=1,
+                                                                                        step=1,
+                                                                                        allowDecimal=False,
+                                                                                        w="100%",
+                                                                                    ),
+                                                                                    span={"base": 12, "md": 4},
+                                                                                ),
+                                                                                dmc.GridCol(
+                                                                                    dmc.NumberInput(
+                                                                                        id="femtic-topography-search-radius",
+                                                                                        label="Радиус поиска точек, км",
+                                                                                        description="Максимальное расстояние до используемых точек.",
+                                                                                        value=3.0,
+                                                                                        min=0.000001,
+                                                                                        step=0.1,
+                                                                                        allowDecimal=True,
+                                                                                        decimalScale=6,
+                                                                                        w="100%",
+                                                                                    ),
+                                                                                    span={"base": 12, "md": 4},
+                                                                                ),
+                                                                                dmc.GridCol(
+                                                                                    dmc.NumberInput(
+                                                                                        id="femtic-topography-epsilon",
+                                                                                        label="Защитная поправка расстояния, км",
+                                                                                        description="Предотвращает деление на ноль; обычно менять не требуется.",
+                                                                                        value=0.001,
+                                                                                        min=0.000001,
+                                                                                        step=0.001,
+                                                                                        allowDecimal=True,
+                                                                                        decimalScale=6,
+                                                                                        w="100%",
+                                                                                    ),
+                                                                                    span={"base": 12, "md": 4},
+                                                                                ),
+                                                                            ],
+                                                                            gutter="md",
+                                                                            mb="sm",
+                                                                        ),
+                                                                        dmc.Button(
+                                                                            "Сформировать FEMTIC mesh",
+                                                                            id="femtic-generate-button",
+                                                                            variant="light",
+                                                                        ),
+                                                                        html.Div(
+                                                                            id="femtic-generation-status",
+                                                                            style={"marginTop": "8px"},
+                                                                        ),
+                                                                    ],
+                                                                ),
+                                                            ],
+                                                        ),
                                                     ],
                                                 ),
                                                         ),
@@ -4769,8 +4827,16 @@ def build_app_layout(
                                                                 gap="sm",
                                                                 children=[
                                                                     html.Div(
-                                                                        "Shared physical recommendations (station spacing, cells between stations, depth and padding) остаются единым источником для Regular и D-Hexa.",
+                                                                        "D-Hexa использует собственный initial grid и refinement state; настройки Regular его не изменяют.",
                                                                         style={"color": "#6b7280", "fontSize": "0.9rem"},
+                                                                    ),
+                                                                    dmc.Group(
+                                                                        [
+                                                                            dmc.Checkbox(id="dhexa-show-initial", label="Initial D-Hexa grid", checked=True, size="sm"),
+                                                                            dmc.Checkbox(id="dhexa-show-cuboids", label="Global D-Hexa cuboids", checked=True, size="sm"),
+                                                                            dmc.Checkbox(id="dhexa-show-obs-site", label="Obs-site refinement", checked=True, size="sm"),
+                                                                        ],
+                                                                        gap="md",
                                                                     ),
                                                                     dmc.SegmentedControl(
                                                                         id="dhexa-mode",
@@ -4812,7 +4878,7 @@ def build_app_layout(
                                                                                     {"name": "a (X/N), km", "id": "a_km", "type": "numeric"},
                                                                                     {"name": "b (Y/E), km", "id": "b_km", "type": "numeric"},
                                                                                     {"name": "c (Z), km", "id": "c_km", "type": "numeric"},
-                                                                                    {"name": "Requested lh, km", "id": "lh_km", "type": "numeric"},
+                                                                                    {"name": "Upper-limit lh, km", "id": "lh_km", "type": "numeric"},
                                                                                 ],
                                                                                 data=[],
                                                                                 editable=True,
@@ -4864,7 +4930,7 @@ def build_app_layout(
                                                                                 id="obs-site-custom-table",
                                                                                 columns=[
                                                                                     {"name": "Horizontal length, km", "id": "length_km", "type": "numeric"},
-                                                                                    {"name": "Requested lh, km", "id": "lh_km", "type": "numeric"},
+                                                                                    {"name": "Upper-limit lh, km", "id": "lh_km", "type": "numeric"},
                                                                                     {"name": "Oblateness (< 1)", "id": "oblateness", "type": "numeric"},
                                                                                 ],
                                                                                 data=[],
@@ -4891,7 +4957,7 @@ def build_app_layout(
                                                                         [
                                                                             dmc.GridCol(
                                                                                 dmc.NumberInput(
-                                                                                    id="femtic-topography-max-points",
+                                                                                    id="dhexa-topography-max-points",
                                                                                     label="Точек рельефа",
                                                                                     value=3,
                                                                                     min=1,
@@ -4903,7 +4969,7 @@ def build_app_layout(
                                                                             ),
                                                                             dmc.GridCol(
                                                                                 dmc.NumberInput(
-                                                                                    id="femtic-topography-search-radius",
+                                                                                    id="dhexa-topography-search-radius",
                                                                                     label="Радиус, км",
                                                                                     value=3.0,
                                                                                     min=0.000001,
@@ -4915,7 +4981,7 @@ def build_app_layout(
                                                                             ),
                                                                             dmc.GridCol(
                                                                                 dmc.NumberInput(
-                                                                                    id="femtic-topography-epsilon",
+                                                                                    id="dhexa-topography-epsilon",
                                                                                     label="ε, км",
                                                                                     value=0.001,
                                                                                     min=0.000001,
@@ -4930,12 +4996,12 @@ def build_app_layout(
                                                                     ),
                                                                     dmc.Button(
                                                                         "Сформировать D-Hexa mesh",
-                                                                        id="femtic-generate-button",
+                                                                        id="dhexa-generate-button",
                                                                         variant="filled",
                                                                         disabled=True,
                                                                     ),
                                                                     html.Div(
-                                                                        id="femtic-generation-status",
+                                                                        id="dhexa-generation-status",
                                                                         style={"marginTop": "8px"},
                                                                     ),
                                                                 ],

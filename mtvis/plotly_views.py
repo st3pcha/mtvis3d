@@ -455,11 +455,17 @@ def _add_dhexa_map_layers(
     if show_initial:
         initial = dhexa_plan["initial_model"]
         origin = initial.get("origin", (0.0, 0.0, 0.0))
+        east_edges = float(origin[0]) + np.concatenate(
+            ([0.0], np.cumsum(np.asarray(initial["dx"], dtype=float)))
+        )
+        north_edges = float(origin[1]) + np.concatenate(
+            ([0.0], np.cumsum(np.asarray(initial["dy"], dtype=float)))
+        )
         lat, lon = _outline_latlon_from_local_bounds(
-            x_min=float(origin[0]),
-            x_max=float(origin[0]) + float(sum(initial["dx"])),
-            y_min=float(origin[1]),
-            y_max=float(origin[1]) + float(sum(initial["dy"])),
+            x_min=float(east_edges[0]),
+            x_max=float(east_edges[-1]),
+            y_min=float(north_edges[0]),
+            y_max=float(north_edges[-1]),
             core_model=core_model,
             what="initial D-Hexa domain",
         )
@@ -472,6 +478,37 @@ def _add_dhexa_map_layers(
                     line={"color": "#7c3aed", "width": 3},
                     name="D-Hexa initial domain",
                     hovertemplate="Planned D-Hexa initial domain<extra></extra>",
+                )
+            )
+        grid_lat: list[float | None] = []
+        grid_lon: list[float | None] = []
+        for east in east_edges:
+            line_lat, line_lon = _project_local_polygon_to_latlon(
+                np.array([east, east]) / 1000.0,
+                np.array([north_edges[0], north_edges[-1]]) / 1000.0,
+                core_model,
+            )
+            if line_lat.size:
+                grid_lat.extend([*line_lat, None])
+                grid_lon.extend([*line_lon, None])
+        for north in north_edges:
+            line_lat, line_lon = _project_local_polygon_to_latlon(
+                np.array([east_edges[0], east_edges[-1]]) / 1000.0,
+                np.array([north, north]) / 1000.0,
+                core_model,
+            )
+            if line_lat.size:
+                grid_lat.extend([*line_lat, None])
+                grid_lon.extend([*line_lon, None])
+        if grid_lat:
+            fig.add_trace(
+                go.Scattermap(
+                    lat=grid_lat,
+                    lon=grid_lon,
+                    mode="lines",
+                    line={"color": "rgba(124,58,237,0.55)", "width": 1},
+                    name="D-Hexa initial grid",
+                    hoverinfo="skip",
                 )
             )
     if show_cuboids:
