@@ -172,13 +172,28 @@ def test_model_builder_separates_shared_regular_and_dhexa_controls():
         make_padding_block_editor_rows=lambda *_args, **_kwargs: [],
         create_empty_mesh_slice_figure=lambda *_args, **_kwargs: go.Figure(),
     )
-    accordion_values = {
-        frozenset(component.value or [])
-        for component in _collect_components_by_type(layout, dmc.Accordion)
-    }
-    assert frozenset({"local", "east", "north", "z", "total"}) in accordion_values
-    assert frozenset({"origin", "relief", "start", "dat"}) in accordion_values
+    accordions = _collect_components_by_type(layout, dmc.Accordion)
+    accordion_values = {frozenset(component.value or []) for component in accordions}
+    assert frozenset({"origin", "local", "east", "north", "z", "total"}) in accordion_values
+    assert frozenset({"relief", "start", "dat"}) in accordion_values
     assert frozenset({"cov", "export", "femtic"}) in accordion_values
+    regular_accordion = next(
+        component
+        for component in accordions
+        if frozenset(component.value or [])
+        == frozenset({"origin", "local", "east", "north", "z", "total"})
+    )
+    shared_accordion = next(
+        component
+        for component in accordions
+        if frozenset(component.value or []) == frozenset({"relief", "start", "dat"})
+    )
+    assert "ws-depth-factor" not in _collect_component_ids(regular_accordion)
+    assert "ws-depth-factor" in _collect_component_ids(shared_accordion)
+    assert (
+        _find_component_by_id(layout, "ws-depth-factor").label
+        == "Множитель рекомендуемой максимальной глубины"
+    )
     mesh_tabs = next(
         component
         for component in _collect_components_by_type(layout, dmc.Tabs)
@@ -190,7 +205,9 @@ def test_model_builder_separates_shared_regular_and_dhexa_controls():
     )
     assert mesh_tabs.value == "regular"
     assert _find_component_by_id(layout, "dhexa-plan-summary") is not None
+    assert _find_component_by_id(layout, "shared-physical-recommendations-store") is not None
     assert _find_component_by_id(layout, "dhexa-preview-source") is None
+    assert _find_component_by_id(layout, "dhexa-show-initial") is None
     assert _find_component_by_id(layout, "dhexa-mode").value == "automatic"
     assert _find_component_by_id(layout, "dhexa-manual-cuboids-table").row_deletable is True
     assert _find_component_by_id(layout, "obs-site-enabled").checked is False

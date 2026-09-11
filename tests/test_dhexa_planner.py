@@ -2,12 +2,18 @@ import numpy as np
 import pytest
 
 from mtvis.dhexa_planner import (
+    automatic_lh_interval_km,
     attainable_horizontal_edge_km,
     cuboid_plan_view_polygon,
     evaluate_dhexa_plan,
     plan_dhexa_mesh,
     plan_obs_site_template,
 )
+from mtvis.femtic_export import (
+    build_femtic_obs_site,
+    build_femtic_rectangular_meshgen,
+)
+from mtvis.mt_data_structures import StationData
 
 
 def _reference_model(core_nx=20, core_ny=12, depth_layers=45):
@@ -38,7 +44,8 @@ def test_plan_dhexa_preserves_domain_and_builds_nested_levels(core_nx, core_ny):
     assert sum(initial["dy"]) == pytest.approx(sum(reference["dy"]))
     assert sum(initial["dz"]) == pytest.approx(sum(reference["dz"]))
     assert initial["origin"] == list(reference["origin"])
-    assert cuboids[0]["lh_km"] <= 0.4
+    assert cuboids[0]["expected_edge_km"] <= 0.4
+    assert cuboids[0]["lh_km"] > cuboids[0]["expected_edge_km"]
     assert all(
         outer[key] >= inner[key]
         for inner, outer in zip(cuboids, cuboids[1:])
@@ -55,7 +62,7 @@ def test_plan_dhexa_uses_reference_vertical_spacing_for_c():
     depth_edges = np.r_[0.0, np.cumsum(reference["dz"])]
 
     for cuboid in plan["cuboids"]["items"]:
-        limit_m = cuboid["lh_km"] * 1000.0
+        limit_m = cuboid["expected_edge_km"] * 1000.0
         indices = np.flatnonzero(reference["dz"] <= limit_m * (1.0 + 1.0e-12))
         expected_depth_m = depth_edges[int(indices[-1] + 1)] if indices.size else depth_edges[1]
         assert cuboid["c_km"] == pytest.approx(2.0 * expected_depth_m / 1000.0)
@@ -124,13 +131,79 @@ def test_attainable_edge_and_rotated_plan_polygon_are_dyadic_and_correct():
     assert np.ptp(north) == pytest.approx(4.0)
 
 
+@pytest.mark.parametrize(("level", "expected_edge"), [(1, 4.0), (2, 2.0), (3, 1.0)])
+def test_automatic_lh_is_serialized_strictly_inside_dyadic_interval(
+    level, expected_edge
+):
+    initial = {"dx": [8000.0], "dy": [8000.0], "dz": [1000.0]}
+
+    lower, lh, upper = automatic_lh_interval_km(initial, level)
+    serialized_lh = float(f"{lh:.12f}")
+
+    assert lower == pytest.approx(expected_edge)
+    assert lower < serialized_lh < upper
+    assert attainable_horizontal_edge_km(8.0, serialized_lh) == pytest.approx(
+        expected_edge
+    )
+
+
+def test_automatic_lh_uses_production_like_serialized_xy_widths():
+    initial = {
+        "dx": [29163.636363636] * 11,
+        "dy": [29470.0] * 15,
+        "dz": [1000.0],
+        "origin": [-160400.0, -221025.0, 0.0],
+    }
+
+    lower, lh, upper = automatic_lh_interval_km(initial, 5)
+
+    assert lower == pytest.approx(0.9209375)
+    assert lh == pytest.approx(1.38140625)
+    assert upper == pytest.approx(1.841875)
+
+
+def test_automatic_global_and_obs_lh_remain_interior_after_export():
+    plan = plan_dhexa_mesh(_reference_model())
+    meshgen = build_femtic_rectangular_meshgen(
+        model=plan["initial_model"],
+        initial_resistivity=100.0,
+        cuboids=plan["cuboids"],
+    )
+    lines = meshgen["text"].splitlines()
+    start = lines.index("CUBOIDS") + 4
+    serialized_global_lh = [
+        float(lines[start + index].split()[3])
+        for index in range(len(plan["cuboids"]["items"]))
+    ]
+    for item, serialized_lh in zip(
+        plan["cuboids"]["items"], serialized_global_lh
+    ):
+        assert item["lh_lower_boundary_km"] < serialized_lh
+        assert serialized_lh < item["lh_upper_boundary_km"]
+
+    template = plan_obs_site_template(plan, station_spacing_km=3.0)
+    obs_site = build_femtic_obs_site(
+        stations=[StationData(name="A", lat=0.0, lon=0.0, x=0.0, y=0.0, z=0.0)],
+        template=template,
+    )
+    serialized_obs_lh = [
+        float(line.split()[1]) for line in obs_site["text"].splitlines()[3:5]
+    ]
+    for item, serialized_lh in zip(template["items"], serialized_obs_lh):
+        assert item["lh_lower_boundary_km"] < serialized_lh
+        assert serialized_lh < item["lh_upper_boundary_km"]
+
+
 def test_obs_site_automatic_template_is_local_nested_and_one_level_finer():
     plan = plan_dhexa_mesh(_reference_model())
 
     template = plan_obs_site_template(plan, station_spacing_km=3.0)
     inner, outer = template["items"]
 
-    assert inner["lh_km"] == pytest.approx(plan["metrics"]["achieved_min_edge_km"] / 2.0)
+    assert inner["expected_edge_km"] == pytest.approx(
+        plan["metrics"]["achieved_min_edge_km"] / 2.0
+    )
+    assert inner["expected_edge_km"] < inner["lh_km"]
     assert outer["length_km"] >= inner["length_km"]
     assert outer["lh_km"] >= inner["lh_km"]
     assert inner["oblateness"] == 0.0
