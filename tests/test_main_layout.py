@@ -156,7 +156,7 @@ def test_relief_path_and_air_controls_exist_with_opt_in_default():
     assert air_resistivity.label == "УЭС воздуха"
 
 
-def test_model_builder_mesh_tabs_and_regular_accordion_defaults():
+def test_model_builder_separates_shared_regular_and_dhexa_controls():
     layout = build_app_layout(
         field_options=[{"label": "resistivity", "value": "Cell:resistivity"}],
         max_x=0,
@@ -172,28 +172,13 @@ def test_model_builder_mesh_tabs_and_regular_accordion_defaults():
         make_padding_block_editor_rows=lambda *_args, **_kwargs: [],
         create_empty_mesh_slice_figure=lambda *_args, **_kwargs: go.Figure(),
     )
-    expected_values = {
-        "local",
-        "east",
-        "north",
-        "z",
-        "total",
-        "relief",
-        "start",
-        "dat",
-        "cov",
-        "export",
-    }
-
-    accordion = next(
-        component
+    accordion_values = {
+        frozenset(component.value or [])
         for component in _collect_components_by_type(layout, dmc.Accordion)
-        if set(component.value or []) == expected_values
-    )
-
-    assert accordion.multiple is True
-    assert len(accordion.children) == 10
-    assert {item.value for item in accordion.children} == expected_values
+    }
+    assert frozenset({"local", "east", "north", "z", "total"}) in accordion_values
+    assert frozenset({"origin", "relief", "start", "dat"}) in accordion_values
+    assert frozenset({"cov", "export", "femtic"}) in accordion_values
     mesh_tabs = next(
         component
         for component in _collect_components_by_type(layout, dmc.Tabs)
@@ -205,11 +190,16 @@ def test_model_builder_mesh_tabs_and_regular_accordion_defaults():
     )
     assert mesh_tabs.value == "regular"
     assert _find_component_by_id(layout, "dhexa-plan-summary") is not None
-    assert _find_component_by_id(layout, "dhexa-preview-source").value == "auto"
+    assert _find_component_by_id(layout, "dhexa-preview-source") is None
     assert _find_component_by_id(layout, "dhexa-mode").value == "automatic"
-    assert _find_component_by_id(layout, "dhexa-manual-cuboids-table") is not None
+    assert _find_component_by_id(layout, "dhexa-manual-cuboids-table").row_deletable is True
     assert _find_component_by_id(layout, "obs-site-enabled").checked is False
-    assert _find_component_by_id(layout, "obs-site-custom-table") is not None
+    assert _find_component_by_id(layout, "obs-site-custom-table").row_deletable is True
+    assert _find_component_by_id(layout, "ws-cells-between-points").value == 5
+    assert _find_component_by_id(layout, "femtic-topography-max-points").value == 3
+    assert _find_component_by_id(layout, "dhexa-topography-max-points").value == 3
+    assert _find_component_by_id(layout, "femtic-generate-button") is not None
+    assert _find_component_by_id(layout, "dhexa-generate-button") is not None
     assert _find_component_by_id(layout, "ws-air-mode").size == "sm"
     assert _find_component_by_id(layout, "cov-create-enabled").checked is True
 

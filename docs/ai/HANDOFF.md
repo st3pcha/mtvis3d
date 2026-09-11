@@ -1,48 +1,125 @@
 # HANDOFF
 
-## Checkpoint 2026-09-10 - Recommendation-driven adaptive D-Hexa workflow
+## Checkpoint 2026-09-11 - Regular / D-Hexa architecture separated
 
 Implemented:
-- Added `mtvis/dhexa_planner.py`. It converts the existing Regular grid into a
-  coarse initial mesh plus nested global `CUBOIDS`; the recommendation engine
-  remains the only source of physical resolution, depth, and padding targets.
-- Attainable horizontal levels are dyadic, matching the bundled source. The
-  initial mesh keeps one outer transition level for the executable's 2:1
-  balancing, redundant geometries are omitted, and cuboid `c` stops where the
-  reference Regular `dz` becomes coarser than that level's `lh`.
-- Extended the existing `meshgen.inp` serializer with validated CUBOIDS and the
-  existing FEMTIC package callback with planner output and actual VTK cell
-  count extraction.
-- Split the Model Building settings into `Regular` and `D-Hexa` subviews while
-  retaining shared import, map, recommendations, relief state, and slices.
-  D-Hexa shows automatic metrics and a cuboid diagnostics table.
-- `obs_site.dat` remains the explicit independent local-refinement extension
-  point and is still written as `0/0`.
-
-Confirmed makeDHexaMesh behavior:
-- Default `TYPE=1` partitions only X/Y into four dyadic children; Z is not
-  subdivided. CUBOID membership is tested at element nodes, and neighbor
-  balancing may expand refinement beyond nominal boundaries.
-- `partitionMesh()` runs before topography incorporation. The current build has
-  no separate vertical edge limit; `c` selects the Z interval where horizontal
-  refinement applies.
+- Audited from the confirmed pre-D-Hexa commit `027ce8f` and preserved the
+  Regular UI defaults, preview model, ModEM controls, and conforming FEMTIC
+  generation path.
+- Split state ownership: only stations/data, local origin, relief, initial
+  resistivity, and data-export settings are shared. D-Hexa recommendation and
+  plan state no longer read Regular cells-between, depth-factor, or preview.
+- Removed the extra preview-source selector. The strategy tab now chooses the
+  displayed model: Regular model with no D-Hexa layers, or the planned D-Hexa
+  initial grid with cuboid/obs-site overlays. Inactive-strategy updates do not
+  redraw the active preview.
+- Restored separate Regular and D-Hexa FEMTIC controls, buttons, statuses, and
+  downloads. D-Hexa plan/obs validation only controls the D-Hexa button.
+- D-Hexa map rendering now draws the exact planned initial-grid boundaries,
+  not only an outer-domain rectangle.
 
 Validation:
-- Full suite: `301 passed`.
-- App import/layout/callback registration passed; encoding scan and diff check
-  passed.
-- Controlled 45-earth-layer case: initial `9 x 10 x 59`, three cuboids with
-  `lh=0.4/0.8/1.6 km`, actual `22632` elements versus `29736` for equivalent
-  Regular FEMTIC (`23.9%` reduction). The generated input was accepted by the
-  bundled executable.
+- Python compile and app import passed.
+- Focused tests: `17 passed`; expanded relevant suite: `95 passed`.
+- No browser/runtime UI automation was performed, per task scope.
+
+## Checkpoint 2026-09-10 - Editable global/obs-site D-Hexa workflow
+
+Implemented:
+- Recovered the interrupted work from clean commit `dc2d27a`; no partial Python
+  edit was present. Automatic and Manual global plans are separate. Entering
+  Manual copies Automatic once; subsequent recommendation changes recalculate
+  the manual plan against the new initial mesh without overwriting its cuboid
+  rows or center/rotation. Copy Automatic, add, edit, and row deletion are
+  available with hard nesting/finite/positive validation and soft coverage or
+  economy warnings.
+- Observation-site refinement is independently disabled/enabled and
+  Automatic/Custom. Both modes use one shared template for the exact station
+  subset written to `observe.dat`; FEMTIC X=north/Y=east coordinates are local
+  kilometres and site Z remains flat `0`. Disabled output remains `0\n0\n`.
+- Automatic obs-site policy is deliberately small: local `lh` is one dyadic
+  level finer than the global finest `lh`; inner length is
+  `min(max(3*local_lh, station_spacing), 6*local_lh)`, outer length is
+  `max(2*inner_length, 3*global_lh)`, outer `lh=global_lh`, and oblateness is
+  zero. Controlled Silchar output confirmed one actual extra local level, so
+  no survey-specific tuning was added.
+- Map and shared slices expose deterministic Regular versus Planned D-Hexa
+  semantics and planned initial/global/obs-site overlays. Generated D-Hexa is
+  explicitly unavailable/disabled because the temporary VTK is not retained.
+  Tab changes do not reset physical state or run the executable.
+- The pre-run count is now labelled a rough direct-refinement estimate. It omits
+  node-expanded regions and makeDHexaMesh 2:1 boundary balancing; a soft warning
+  is shown when even this estimate is not smaller than Regular. Requested
+  `lh`, pre-balancing attainable dyadic side, and actual generated cell count
+  are not presented as the same quantity.
+
+Controlled Silchar validation (`cells-between-stations=5`, no topography):
+- 40 EDI stations; median nearest-neighbour spacing `4.8519 km`; Regular earth
+  grid `905784` cells, domain `2406.65 x 2285.40 km`, earth depth `1355.787 km`.
+- Planned initial FEMTIC grid including generated air: `10 x 10 x 58`; eight
+  global cuboids; finest global `lh=0.94010 km`; rough estimate `47408`.
+- Global-only executable run: exit `0`, `891622` cells, `1008012` points, and
+  `0.470 km` minimum horizontal side at the inspected station.
+- Automatic shared obs template: `2.8203 km / lh 0.47005 km` and
+  `5.6406 km / lh 0.94010 km`, oblateness `0`; serialized 40 sites, local
+  X=north/Y=east km, Z=`0`, trailing line count=`0`.
+- Global plus obs-site run: exit `0`, `964882` cells, `1094997` points, and
+  `0.235 km` minimum horizontal side at the same station. Obs refinement added
+  `73260` cells (`8.2%` over global-only) and exactly one actual dyadic level.
+- Equivalent Regular FEMTIC count including 14 generated air layers is
+  `1193988`; the final controlled mesh is `19.2%` smaller. The `47408` rough
+  estimate is therefore not an actual-count predictor.
+
+Controlled `lh` threshold isolation (flat synthetic mesh, no stations/topography):
+- Initial mesh: `7 x 7 x 2`, uniform horizontal `H=8 km`, one full-domain
+  CUBOID. For `lh = H+eps, H, H-eps, H/2+eps, H/2, H/2-eps,
+  H/4+eps, H/4, H/4-eps`, actual sides were respectively
+  `H, H, H/2, H/2, H/2, H/4, H/4, H/4, H/8`; levels were
+  `0,0,1,1,1,2,2,2,3`; totals were
+  `98,98,392,392,392,1568,1568,1568,6272`.
+- The source and binary use the strict test `edge > upperLimit`; the bundled
+  executable is byte-identical to the executable beside the inspected source
+  (`SHA-256 C3DF0525AE8A886E46E13BBF9C650208CB8774AAF6C564F77018563E6ECD904B`).
+- An equivalent localized global CUBOID, obs-site CUBOID, and both combined at
+  `lh=H/4-eps` each produced `464` cells with level histogram
+  `L0=80, L1=40, L2=56, L3=288`. Direct-only emulation matched exactly, so
+  balancing added no cells there; node-based membership created the footprint.
+- A non-decimal equality probe reproduced the old one-level-finer minimum in
+  only part of the mesh. Adding `1e-9 km` above the boundary stopped it. The
+  cause is strict comparison at a floating/serialized equality boundary, not a
+  hidden half-edge interpretation and not balancing.
+
+Silchar colleague evidence (read-only):
+- Candidate `meshgen.inp` has `18 x 15 x 118`, five global cuboids, zero
+  rotation, domain `10320 x 10200 km`, Z `-13107.15..12045.682 km`, and global
+  `lh=4.999..79.9 km`. Candidate `obs_site.dat` has 40 sites and the common
+  `4/1.249/0`, `8/2.499/0` template.
+- Root `MeshData.vtk` has `349903` points and `318243` cells. The ver3 mesh.dat
+  starts with the same `349903` nodes and first coordinates, supporting—but not
+  by itself proving—the candidate-input association. Actual finest horizontal
+  sides are `2.5 km` globally and `0.625 km` near obs sites.
+- The colleague and mtvis counts are not direct efficiency peers: their domain,
+  depth, initial grid, and requested resolution differ materially.
+
+Validation:
+- Focused planner/export/helper/layout/map/callback-state run: `76 passed`.
+- Full suite: `311 passed`; app import and changed-module compilation passed.
+- Encoding scan found no issues; diff check found no whitespace errors.
+- Threshold follow-up: bundled binary sweep completed; focused
+  planner/export/callback/layout tests `40 passed`; changed-module compilation,
+  UTF-8 scan, and diff check passed.
 
 Remaining:
-- Browser visual acceptance of the new sub-tabs and dense diagnostics table.
-- The pre-run estimate intentionally excludes executable boundary balancing;
-  the UI distinguishes it from the actual post-run VTK count.
-- Add observation-site refinement later without changing the global planner.
-- Revisit the `dz <= lh` depth policy only with physical validation or real
-  survey evidence; do not silently tune it for a better reduction statistic.
+- Manual browser visual acceptance was intentionally not run.
+- Generated VTK preview remains unavailable until output retention/loading is
+  designed; only planned overlays and the generated actual count are retained.
+- The planner's dyadic mapping is physically correct and was not changed.
+  Automatic values remain exactly on a threshold and can be numerically fragile
+  after serialization; if this matters in practice, move automatic `lh` to a
+  serializer-aware value strictly inside the same proven dyadic interval. Do
+  not apply an unexplained survey-specific factor.
+- Keep the current obs heuristic and `dz <= lh` global depth policy provisional;
+  change them only with broader survey evidence, not to optimize one cell count.
 
 ## Checkpoint 2026-08-27 - Stable 3D station anchors across clipping
 

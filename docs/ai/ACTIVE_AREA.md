@@ -1,5 +1,78 @@
 # ACTIVE_AREA
 
+## Active Revision 2026-09-11 - Regular / D-Hexa state separation
+
+Current state:
+- Commit `027ce8f` is the confirmed pre-D-Hexa Regular behavior boundary.
+- Stations/data, local origin, relief, initial resistivity, and data-export
+  settings are shared. Regular geometry, preview, FEMTIC controls, and download
+  remain Regular-owned.
+- D-Hexa now owns an independent recommendation seed, automatic/manual plan,
+  obs-site template, FEMTIC controls, download, and generation status. Its seed
+  uses stations plus shared origin and does not consume Regular cells-between,
+  depth-factor, or preview state.
+- The active tab selects presentation only. Regular renders the Regular model
+  without D-Hexa overlays; D-Hexa renders its planned initial grid plus the
+  selected cuboid/obs-site overlays. Cross-strategy store updates are ignored by
+  the inactive preview.
+- Regular FEMTIC generation follows the `027ce8f` control/model/air-layer path;
+  D-Hexa validation and generation no longer disable or replace the Regular
+  button/output.
+
+Validation:
+- Import and changed-module compilation passed.
+- Focused architecture/preview tests: `17 passed`.
+- Expanded layout, preview, planner, FEMTIC, helper, and runtime tests:
+  `95 passed`.
+
+## Active Revision 2026-09-10 - Recommendation-driven editable D-Hexa
+
+Current state:
+- Automatic global CUBOIDS derive from the shared Regular recommendation.
+  Manual rows/center/rotation persist across recommendation changes and are
+  re-evaluated against the new initial mesh; Copy Automatic is explicit.
+- Independent obs-site refinement supports disabled `0/0`, Automatic, and a
+  persistent Custom shared template. Generation serializes the current active
+  global plan and the exact selected observation-station subset with local
+  FEMTIC X=north/Y=east km and flat Z=0.
+- Map/slices show explicit Regular or Planned D-Hexa overlays. Generated D-Hexa
+  is not claimed because temporary `MeshData.vtk` output is not retained.
+
+Controlled evidence:
+- Silchar default (`cells-between=5`): Regular earth `905784`; rough global
+  estimate `47408`; actual global-only `891622`; actual global+automatic-obs
+  `964882`. The 40-site template added one actual local level (`0.470 ->
+  0.235 km`) and `73260` cells.
+- Synthetic flat `7 x 7 x 2` initial mesh with exact `H=8 km` confirms the
+  strict dyadic rule: equality stops subdivision, while any `lh` just below a
+  threshold selects the next level. Global CUBOID, equivalent obs-site CUBOID,
+  and both together produced the same localized mesh. Direct-only emulation
+  matched all counts, so 2:1 balancing did not add cells in this control.
+- The earlier one-level Silchar result is consistent with exact-threshold
+  floating-point sensitivity: independently serialized coordinates can yield
+  an edge infinitesimally greater than the serialized `lh`. A non-decimal
+  synthetic equality probe reproduced mixed extra subdivision; a positive
+  `1e-9 km` probe offset removed it. This is not a different physical `lh` rule.
+- The estimator is a rough direct-refinement estimate, not an actual predictor;
+  makeDHexaMesh node membership and 2:1 balancing dominate the difference.
+  The cells-between=7 estimate exceeding Regular is surfaced as a warning and
+  was not tuned away.
+
+Validation:
+- Focused D-Hexa/state tests: `76 passed`; full suite: `311 passed`.
+- Compile/import, UTF-8 scan, and diff check passed.
+- Threshold follow-up: bundled binary sweep completed; focused
+  planner/export/callback/layout tests `40 passed`; compile, UTF-8, and diff
+  checks passed.
+
+Remaining:
+- Manual visual acceptance of the editor and overlays.
+- Generated VTK preview/output retention is a separate future change.
+- Automatic thresholds still sit exactly on dyadic boundaries. Do not add an
+  arbitrary compensation factor; if exact-boundary sensitivity becomes a
+  practical issue, choose a serializer-aware value strictly inside the proven
+  interval for the same desired dyadic level.
+
 ## Active Revision 2026-08-27 - Stable 3D station anchors
 
 Current task:

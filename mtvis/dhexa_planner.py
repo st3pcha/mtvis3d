@@ -169,6 +169,11 @@ def evaluate_dhexa_plan(
     )
     automatic_items = automatic_plan["cuboids"]["items"]
     warnings: list[str] = []
+    if estimated >= reference_cells:
+        warnings.append(
+            "Custom direct-refinement estimate is not smaller than the Regular grid; "
+            "makeDHexaMesh balancing can increase the actual count further."
+        )
     if items[0]["expected_edge_km"] > metrics["core_resolution_km"] * (1.0 + 1.0e-12):
         warnings.append("Custom finest edge is coarser than the current core recommendation.")
     for name, label in (("a_km", "a"), ("b_km", "b"), ("c_km", "c")):
@@ -364,6 +369,10 @@ def plan_dhexa_mesh(reference_model: dict[str, Any]) -> dict[str, Any]:
 
     metadata_names = (
         "projection_epsg",
+        "center_east",
+        "center_north",
+        "center_lat",
+        "center_lon",
         "topography_center_east",
         "topography_center_north",
     )
@@ -379,6 +388,13 @@ def plan_dhexa_mesh(reference_model: dict[str, Any]) -> dict[str, Any]:
             if reference_model.get(name) is not None
         },
     }
+
+    warnings = []
+    if estimated_cells >= reference_cells:
+        warnings.append(
+            "Direct-refinement estimate is not smaller than the Regular grid; "
+            "makeDHexaMesh balancing can increase the actual count further."
+        )
 
     return {
         "initial_model": initial_model,
@@ -400,11 +416,14 @@ def plan_dhexa_mesh(reference_model: dict[str, Any]) -> dict[str, Any]:
             "initial_nz": int(dz.size),
             "initial_cells": initial_cells,
             "reference_regular_cells": reference_cells,
+            "reference_regular_nx": int(dx.size),
+            "reference_regular_ny": int(dy.size),
             "estimated_final_cells": estimated_cells,
             "estimated_reduction_percent": reduction_percent,
             "depth_km": float(np.sum(dz)) / 1000.0,
             "padding_preserved": True,
             "vertical_policy": "refine while regular dz <= horizontal lh",
-            "estimate_note": "excludes boundary balancing performed by makeDHexaMesh",
+            "estimate_note": "rough direct estimate excluding boundary balancing performed by makeDHexaMesh",
         },
+        "warnings": warnings,
     }
