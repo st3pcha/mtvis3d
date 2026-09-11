@@ -148,6 +148,10 @@ def test_read_topography_xyz_content_reads_regular_grid():
     assert topo["meta"]["spacing_y"] == pytest.approx(5.0)
     assert topo["meta"]["has_relief"] is True
     assert topo["meta"]["has_bathymetry"] is True
+    assert len(topo["meta"]["content_sha256"]) == 64
+    assert topo["meta"]["content_sha256"] == read_topography_xyz_content(
+        content, source_name="renamed.xyz"
+    )["meta"]["content_sha256"]
     np.testing.assert_allclose(
         np.asarray(topo["z_grid"], dtype=float),
         np.array([[10.0, 20.0], [-2.0, 0.0]]),

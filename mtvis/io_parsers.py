@@ -1,4 +1,5 @@
 from collections import Counter
+import hashlib
 from pathlib import Path
 import re
 from typing import Any, Dict, List, Optional, Tuple
@@ -438,6 +439,10 @@ def read_topography_xyz_content(
         "is_regular_grid": True,
         "decimation_factor": int(decimation_factor),
     }
+    digest = hashlib.sha256()
+    for values in (original_x_values, original_y_values, z_grid):
+        digest.update(np.ascontiguousarray(values, dtype="<f8").tobytes())
+    meta["content_sha256"] = digest.hexdigest()
 
     return {
         "source_name": meta["source_name"],

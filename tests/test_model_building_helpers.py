@@ -7,6 +7,10 @@ import numpy as np
 import pytest
 
 from mtvis import model_building_helpers as helpers
+from mtvis.femtic_export import (
+    build_femtic_minimal_obs_site,
+    build_femtic_rectangular_meshgen,
+)
 from mtvis.io_parsers import build_modem_ws_model_from_stations
 from mtvis.mt_data_structures import Component, ComponentData, FrequencyData, StationData
 
@@ -48,6 +52,95 @@ def test_run_make_dhexa_mesh_package(monkeypatch, tmp_path):
             "depth.vtk",
             "makeDHexaMesh.log",
         }
+    assert result["executable_seconds"] >= 0.0
+    assert result["postprocessing_seconds"] >= 0.0
+    assert result["archive_seconds"] >= 0.0
+
+
+def test_make_dhexa_mesh_synthetic_land_relief_preserves_topology_and_axes():
+    from mtvis.callbacks.model_building_callbacks import (
+        _run_make_dhexa_mesh_package,
+    )
+
+    model = {
+        "dx": [2000.0, 2000.0],
+        "dy": [2000.0, 2000.0],
+        "dz": [500.0, 1500.0],
+        "origin": (-2000.0, -2000.0, 0.0),
+        "topography_center_east": 500_000.0,
+        "topography_center_north": 6_000_000.0,
+    }
+    cuboids = {
+        "center_x_km": 0.0,
+        "center_y_km": 0.0,
+        "center_z_km": 0.0,
+        "rotation_deg": 0.0,
+        "items": [{"a_km": 4.0, "b_km": 4.0, "c_km": 4.0, "lh_km": 1.0}],
+    }
+    topography = {
+        "x_values": [498_000.0, 500_000.0, 502_000.0],
+        "y_values": [5_998_000.0, 6_000_000.0, 6_002_000.0],
+        "z_grid": [
+            [100.0, 100.0, 100.0],
+            [200.0, 200.0, 200.0],
+            [400.0, 400.0, 400.0],
+        ],
+    }
+    flat = build_femtic_rectangular_meshgen(
+        model=model,
+        initial_resistivity=100.0,
+        cuboids=cuboids,
+    )
+    relief = build_femtic_rectangular_meshgen(
+        model=model,
+        initial_resistivity=100.0,
+        cuboids=cuboids,
+        topography=topography,
+        topography_max_points=3,
+        topography_search_radius_km=10.0,
+        topography_epsilon_km=0.001,
+    )
+    obs_site = build_femtic_minimal_obs_site()["text"]
+
+    def _run(meshgen, include_topography):
+        files = {"meshgen.inp": meshgen["text"], "obs_site.dat": obs_site}
+        if include_topography:
+            files["topo.xyz"] = meshgen["topography_text"]
+        result = _run_make_dhexa_mesh_package(files, timeout_seconds=60)
+        with zipfile.ZipFile(
+            io.BytesIO(base64.b64decode(result["download"]["content"]))
+        ) as archive:
+            lines = archive.read("MeshData.vtk").decode("utf-8").splitlines()
+        points_index = next(
+            index for index, line in enumerate(lines) if line.startswith("POINTS ")
+        )
+        point_count = int(lines[points_index].split()[1])
+        cells_index = next(
+            index for index, line in enumerate(lines) if line.startswith("CELLS ")
+        )
+        point_values = np.asarray(
+            " ".join(lines[points_index + 1 : cells_index]).split(), dtype=float
+        )
+        points = point_values[: 3 * point_count].reshape((-1, 3))
+        cell_count = int(lines[cells_index].split()[1])
+        cells = [
+            tuple(int(value) for value in line.split()[1:])
+            for line in lines[cells_index + 1 : cells_index + 1 + cell_count]
+        ]
+        return points, cells
+
+    flat_points, flat_cells = _run(flat, False)
+    relief_points, relief_cells = _run(relief, True)
+
+    assert len(relief_cells) == len(flat_cells)
+    assert relief_cells == flat_cells
+    np.testing.assert_allclose(relief_points[:, :2], flat_points[:, :2])
+    surface = np.isclose(flat_points[:, 2], 0.0)
+    assert np.any(surface)
+    assert np.all(relief_points[surface, 2] < 0.0)
+    south = relief_points[surface & np.isclose(flat_points[:, 0], -2000.0), 2]
+    north = relief_points[surface & np.isclose(flat_points[:, 0], 2000.0), 2]
+    assert np.mean(north) < np.mean(south)
 
 
 def test_relief_bounds_in_station_frame_projected_and_geographic():
@@ -98,6 +191,62 @@ def test_relief_bounds_in_station_frame_projected_and_geographic():
             float(np.min(north_axis)),
             float(np.max(north_axis)),
         )
+    )
+
+
+def test_prepare_dhexa_topography_reprojects_once_to_station_crs():
+    pytest.importorskip("pyproj")
+    from mtvis.callbacks.model_building_callbacks import _prepare_dhexa_topography
+    from mtvis.io_parsers import (
+        _reproject_geographic_surface_axes,
+        project_stations_to_model_xy_m,
+        read_topography_xyz_content,
+    )
+
+    stations = [
+        StationData(name="A", lat=25.60, lon=92.00, x=0.0, y=0.0, z=0.0),
+        StationData(name="B", lat=25.70, lon=92.10, x=0.0, y=0.0, z=0.0),
+    ]
+    projection = project_stations_to_model_xy_m(stations=stations, model_epsg=32646)
+    for station, east, north in zip(
+        stations, projection["east"], projection["north"]
+    ):
+        station.x = float(east)
+        station.y = float(north)
+    topography = read_topography_xyz_content(
+        "\n".join(
+            [
+                "89.9 25.5 100",
+                "90.1 25.5 200",
+                "89.9 25.7 300",
+                "90.1 25.7 400",
+            ]
+        ),
+        source_name="zone_boundary.xyz",
+    )
+    model = {
+        "projection_epsg": 32646,
+        "center_east": projection["center_east"],
+        "center_north": projection["center_north"],
+        "topography_center_east": projection["center_east"],
+        "topography_center_north": projection["center_north"],
+    }
+
+    prepared, prepared_model = _prepare_dhexa_topography(
+        topography, model, stations, project_stations_to_model_xy_m
+    )
+    expected = _reproject_geographic_surface_axes(
+        topography["meta"], 2, 2, 32646
+    )
+
+    assert expected is not None
+    np.testing.assert_allclose(prepared["x_values"], expected[0])
+    np.testing.assert_allclose(prepared["y_values"], expected[1])
+    assert prepared_model["topography_center_east"] == pytest.approx(
+        projection["center_east"]
+    )
+    assert prepared_model["topography_center_north"] == pytest.approx(
+        projection["center_north"]
     )
 
 

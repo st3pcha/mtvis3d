@@ -16,7 +16,10 @@ from mtvis.mt_data_structures import (
     apparent_resistivity_from_component,
     effective_apparent_resistivity,
 )
-from mtvis.io_parsers import _reproject_geographic_surface_axes
+from mtvis.io_parsers import (
+    _estimate_projected_origin_from_local_station_xy,
+    _reproject_geographic_surface_axes,
+)
 from mtvis.dhexa_planner import (
     cuboid_plan_view_polygon,
     evaluate_dhexa_plan,
@@ -225,6 +228,7 @@ def _run_make_dhexa_mesh_package(
                 newline="\n",
             )
 
+        executable_started_at = time.perf_counter()
         try:
             completed = subprocess.run(
                 [str(executable_path)],
@@ -241,6 +245,7 @@ def _run_make_dhexa_mesh_package(
             raise RuntimeError(
                 f"makeDHexaMesh не завершился за {timeout_seconds} с"
             ) from error
+        executable_seconds = time.perf_counter() - executable_started_at
 
         log_text = "\n".join(
             part.strip() for part in (completed.stdout, completed.stderr) if part.strip()
@@ -251,6 +256,7 @@ def _run_make_dhexa_mesh_package(
                 f"makeDHexaMesh завершился с кодом {completed.returncode}: {log_tail}"
             )
 
+        postprocessing_started_at = time.perf_counter()
         output_names = [
             "mesh.dat",
             "resistivity_block_iter0.dat",
@@ -277,8 +283,10 @@ def _run_make_dhexa_mesh_package(
             encoding="utf-8",
             newline="\n",
         )
+        postprocessing_seconds = time.perf_counter() - postprocessing_started_at
         archive_names = [*input_files, *output_names, log_name]
         archive_buffer = io.BytesIO()
+        archive_started_at = time.perf_counter()
         with zipfile.ZipFile(
             archive_buffer,
             mode="w",
@@ -286,6 +294,7 @@ def _run_make_dhexa_mesh_package(
         ) as archive:
             for file_name in archive_names:
                 archive.write(work_directory / file_name, arcname=file_name)
+        archive_seconds = time.perf_counter() - archive_started_at
 
     return {
         "download": {
@@ -296,6 +305,9 @@ def _run_make_dhexa_mesh_package(
         },
         "file_names": archive_names,
         "elapsed_seconds": time.perf_counter() - started_at,
+        "executable_seconds": executable_seconds,
+        "postprocessing_seconds": postprocessing_seconds,
+        "archive_seconds": archive_seconds,
         "actual_final_elements": actual_final_elements,
     }
 
@@ -335,6 +347,83 @@ def _relief_bounds_in_station_frame(meta, station_epsg):
             y_min = float(np.min(north_axis))
             y_max = float(np.max(north_axis))
     return x_min, x_max, y_min, y_max
+
+
+def _prepare_dhexa_topography(
+    topography, model, stations, project_stations_to_model_xy_m
+):
+    """Express shared geographic relief in the D-Hexa model projection once."""
+    if not isinstance(topography, dict):
+        raise ValueError("Рельеф включён, но XYZ-сетка не загружена")
+    prepared_model = dict(model)
+    try:
+        projection = project_stations_to_model_xy_m(
+            stations=stations,
+            model_epsg=model.get("projection_epsg"),
+        )
+        alignment = _estimate_projected_origin_from_local_station_xy(
+            stations,
+            projection,
+            station_origin_east=model.get("center_east"),
+            station_origin_north=model.get("center_north"),
+        )
+    except (TypeError, ValueError, RuntimeError):
+        alignment = None
+    if alignment is not None:
+        prepared_model["topography_center_east"] = alignment["center_east"]
+        prepared_model["topography_center_north"] = alignment["center_north"]
+
+    meta = topography.get("meta") if isinstance(topography.get("meta"), dict) else {}
+    if str(meta.get("coordinate_system", "")).lower() != "geographic":
+        return topography, prepared_model
+    reprojected = _reproject_geographic_surface_axes(
+        meta,
+        len(topography.get("x_values") or []),
+        len(topography.get("y_values") or []),
+        model.get("projection_epsg"),
+    )
+    if reprojected is None:
+        return topography, prepared_model
+    east_axis, north_axis = reprojected
+    prepared = dict(topography)
+    prepared["x_values"] = east_axis.tolist()
+    prepared["y_values"] = north_axis.tolist()
+    return prepared, prepared_model
+
+
+def _dhexa_topography_provenance(
+    enabled, topography, meta, max_points, search_radius_km, epsilon_km
+):
+    if not bool(enabled):
+        return {"enabled": False}
+    grid_meta = (
+        topography.get("meta")
+        if isinstance(topography, dict) and isinstance(topography.get("meta"), dict)
+        else {}
+    )
+    current_meta = meta if isinstance(meta, dict) else grid_meta
+
+    def _number(value, cast):
+        try:
+            parsed = cast(value)
+        except (TypeError, ValueError):
+            return None
+        return parsed if np.isfinite(parsed) else None
+
+    return {
+        "enabled": True,
+        "source_name": current_meta.get("source_name", grid_meta.get("source_name")),
+        "content_sha256": current_meta.get(
+            "content_sha256", grid_meta.get("content_sha256")
+        ),
+        "decimation_factor": _number(
+            current_meta.get("decimation_factor", grid_meta.get("decimation_factor")),
+            int,
+        ),
+        "max_points": _number(max_points, int),
+        "search_radius_km": _number(search_radius_km, float),
+        "epsilon_km": _number(epsilon_km, float),
+    }
 
 
 def topography_alignment_warning_text(model) -> str:
@@ -2941,16 +3030,39 @@ def register_model_building_callbacks(
             Input("dhexa-active-plan-store", "data"),
             Input("obs-site-enabled", "checked"),
             Input("obs-site-active-template-store", "data"),
+            Input("use-topography-checkbox", "checked"),
+            Input("topography-meta-store", "data"),
+            Input("dhexa-topography-max-points", "value"),
+            Input("dhexa-topography-search-radius", "value"),
+            Input("dhexa-topography-epsilon", "value"),
         ],
     )
     def update_dhexa_actual_metrics(
-        generated, active_plan, obs_enabled, obs_template
+        generated,
+        active_plan,
+        obs_enabled,
+        obs_template,
+        topography_enabled,
+        topography_meta,
+        topography_max_points,
+        topography_search_radius,
+        topography_epsilon,
     ):
         if not generated:
             return "Actual generated D-Hexa total: — (makeDHexaMesh ещё не запускался)."
         current_template = obs_template if obs_enabled else None
         current = bool(active_plan) and generated.get("plan") == active_plan
         current = current and generated.get("obs_site_template") == current_template
+        current = current and generated.get("topography_provenance") == (
+            _dhexa_topography_provenance(
+                topography_enabled,
+                None,
+                topography_meta,
+                topography_max_points,
+                topography_search_radius,
+                topography_epsilon,
+            )
+        )
         actual = generated.get("actual_final_elements")
         value = f"{int(actual):,}" if actual is not None else "unknown"
         scope = (
@@ -2961,7 +3073,7 @@ def register_model_building_callbacks(
         if not current:
             return (
                 f"Previous generated D-Hexa total: {value} elements ({scope}; "
-                "stale because settings differ from the active plan/template)."
+                "stale because mesh/archive settings differ from the active configuration)."
             )
         regular_total = generated.get("equivalent_regular_total_elements")
         if actual is None or not regular_total:
@@ -4722,6 +4834,7 @@ def register_model_building_callbacks(
             State("ws-initial-resistivity", "value"),
             State("use-topography-checkbox", "checked"),
             State("topography-grid-store", "data"),
+            State("topography-meta-store", "data"),
             State("femtic-topography-max-points", "value"),
             State("femtic-topography-search-radius", "value"),
             State("femtic-topography-epsilon", "value"),
@@ -4771,6 +4884,7 @@ def register_model_building_callbacks(
         initial_resistivity,
         use_topography,
         topography_grid_data,
+        topography_meta,
         regular_topography_max_points,
         regular_topography_search_radius,
         regular_topography_epsilon,
@@ -4895,14 +5009,40 @@ def register_model_building_callbacks(
                 topography_max_points = regular_topography_max_points
                 topography_search_radius = regular_topography_search_radius
                 topography_epsilon = regular_topography_epsilon
+            femtic_topography = topography_grid_data if topography_enabled else None
+            topography_started_at = time.perf_counter()
+            if is_dhexa and topography_enabled:
+                femtic_topography, mesh_model = _prepare_dhexa_topography(
+                    topography_grid_data,
+                    mesh_model,
+                    stations,
+                    project_stations_to_model_xy_m,
+                )
             meshgen_result = build_femtic_rectangular_meshgen(
                 model=mesh_model,
                 initial_resistivity=initial_resistivity,
-                topography=topography_grid_data if topography_enabled else None,
+                topography=femtic_topography,
                 topography_max_points=topography_max_points,
                 topography_search_radius_km=topography_search_radius,
                 topography_epsilon_km=topography_epsilon,
                 cuboids=cuboids,
+            )
+            topography_preparation_seconds = (
+                time.perf_counter() - topography_started_at
+                if topography_enabled
+                else None
+            )
+            topography_provenance = (
+                _dhexa_topography_provenance(
+                    topography_enabled,
+                    topography_grid_data,
+                    topography_meta,
+                    topography_max_points,
+                    topography_search_radius,
+                    topography_epsilon,
+                )
+                if is_dhexa
+                else None
             )
             equivalent_regular_total_elements = None
             if is_dhexa:
@@ -5019,6 +5159,20 @@ def register_model_building_callbacks(
                     f"makeDHexaMesh завершён за {package_result['elapsed_seconds']:.1f} с",
                     style={"color": "#166534", "fontSize": "0.9rem"},
                 ),
+                *(
+                    [
+                        html.Div(
+                            "Timing: "
+                            f"topo preparation {topography_preparation_seconds:.3f} с; "
+                            f"makeDHexaMesh {package_result['executable_seconds']:.3f} с; "
+                            f"postprocessing {package_result['postprocessing_seconds']:.3f} с; "
+                            f"archive {package_result['archive_seconds']:.3f} с.",
+                            style={"color": "#6b7280", "fontSize": "0.9rem"},
+                        )
+                    ]
+                    if is_dhexa and topography_enabled
+                    else []
+                ),
                 html.Div(
                     f"Сетка (nx, ny, nz): {meshgen_result['nx']}, {meshgen_result['ny']}, {meshgen_result['nz']}"
                 ),
@@ -5116,6 +5270,13 @@ def register_model_building_callbacks(
                 "plan": dhexa_plan,
                 "obs_site_count": obs_site_result["site_count"],
                 "obs_site_template": obs_site_template if obs_site_enabled else None,
+                "topography_provenance": topography_provenance,
+                "timings": {
+                    "topography_preparation_seconds": topography_preparation_seconds,
+                    "make_dhexa_mesh_seconds": package_result["executable_seconds"],
+                    "postprocessing_seconds": package_result["postprocessing_seconds"],
+                    "archive_seconds": package_result["archive_seconds"],
+                },
                 "equivalent_regular_total_elements": equivalent_regular_total_elements,
             }
         return _route_result(package_result["download"], status, generated_metrics)
