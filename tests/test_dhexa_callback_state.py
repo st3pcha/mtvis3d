@@ -319,6 +319,7 @@ def test_automatic_dhexa_core_target_is_one_third_characteristic_spacing():
 def test_generation_uses_current_selected_plans_and_only_button_triggers_it():
     generation = _callback("dhexa-generated-metrics-store.data")
     dhexa_validation = _callback("dhexa-generate-button.disabled")
+    actual_metrics = _callback("dhexa-actual-metrics.children")
 
     assert _dependencies(generation, "inputs") == {
         ("femtic-generate-button", "n_clicks"),
@@ -334,6 +335,27 @@ def test_generation_uses_current_selected_plans_and_only_button_triggers_it():
     assert ("dhexa-active-plan-store", "data") in state
     assert ("obs-site-enabled", "checked") in state
     assert ("obs-site-active-template-store", "data") in state
+    assert ("topography-grid-store", "data") in state
+    assert ("topography-meta-store", "data") in state
+    actual_inputs = _dependencies(actual_metrics, "inputs")
+    assert {
+        ("use-topography-checkbox", "checked"),
+        ("topography-meta-store", "data"),
+        ("dhexa-topography-max-points", "value"),
+        ("dhexa-topography-search-radius", "value"),
+        ("dhexa-topography-epsilon", "value"),
+    } <= actual_inputs
+    assert not any(
+        component.startswith("topography-land-taper-")
+        or component in {
+            "topography-sampling-mode",
+            "topography-ocean-mode",
+            "topography-ocean-resistivity",
+            "topography-ocean-fix-threshold",
+            "topography-ocean-station-position",
+        }
+        for component, _ in actual_inputs
+    )
 
 
 def test_summary_estimate_follows_automatic_and_manual_active_plan():
@@ -396,19 +418,69 @@ def test_generated_total_is_current_only_for_the_same_plan_and_obs_state():
         "plan": old_plan,
         "obs_site_count": 40,
         "obs_site_template": obs_template,
+        "topography_provenance": {"enabled": False},
         "equivalent_regular_total_elements": 721_600,
     }
     actual_text = _callback_function("dhexa-actual-metrics.children")
 
-    current = actual_text(generated, old_plan, True, obs_template)
-    changed_plan = actual_text(generated, new_plan, True, obs_template)
-    changed_obs = actual_text(generated, old_plan, False, obs_template)
+    relief_off = (False, None, 3, 3.0, 0.001)
+    current = actual_text(generated, old_plan, True, obs_template, *relief_off)
+    changed_plan = actual_text(
+        generated, new_plan, True, obs_template, *relief_off
+    )
+    changed_obs = actual_text(
+        generated, old_plan, False, obs_template, *relief_off
+    )
 
     assert "D-Hexa is 39.5% smaller" in current
     assert "global + obs-site" in current
     assert "Previous generated D-Hexa total" in changed_plan
     assert "stale" in changed_plan
     assert "stale" in changed_obs
+
+
+def test_generated_total_provenance_tracks_enabled_relief_and_dhexa_idw_only():
+    from mtvis.callbacks.model_building_callbacks import (
+        _dhexa_topography_provenance,
+    )
+
+    topography = {
+        "source_name": "surface.xyz",
+        "meta": {
+            "source_name": "surface.xyz",
+            "content_sha256": "abc",
+            "decimation_factor": 2,
+        },
+    }
+    meta = dict(topography["meta"])
+
+    disabled = _dhexa_topography_provenance(
+        False, topography, meta, 3, 3.0, 0.001
+    )
+    disabled_changed = _dhexa_topography_provenance(
+        False, topography, meta, 8, 20.0, 0.5
+    )
+    enabled = _dhexa_topography_provenance(
+        True, topography, meta, 3, 3.0, 0.001
+    )
+
+    assert disabled == disabled_changed == {"enabled": False}
+    assert enabled == {
+        "enabled": True,
+        "source_name": "surface.xyz",
+        "content_sha256": "abc",
+        "decimation_factor": 2,
+        "max_points": 3,
+        "search_radius_km": 3.0,
+        "epsilon_km": 0.001,
+    }
+    assert enabled != _dhexa_topography_provenance(
+        True, topography, meta, 4, 3.0, 0.001
+    )
+    changed_meta = {**meta, "content_sha256": "def"}
+    assert enabled != _dhexa_topography_provenance(
+        True, topography, changed_meta, 3, 3.0, 0.001
+    )
 
 
 def test_dhexa_summary_names_the_internal_reference_unambiguously():

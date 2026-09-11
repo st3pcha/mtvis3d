@@ -57,6 +57,37 @@ def test_plan_dhexa_preserves_domain_and_builds_nested_levels(core_nx, core_ny):
     assert len(geometries) == len(set(geometries))
 
 
+def test_dhexa_plan_preserves_relief_origin_for_femtic_axis_and_z_conversion():
+    reference = _reference_model()
+    reference.update(
+        {
+            "topography_center_east": 500_000.0,
+            "topography_center_north": 6_000_000.0,
+        }
+    )
+    plan = plan_dhexa_mesh(reference)
+    topography = {
+        "x_values": [499_000.0, 501_000.0],
+        "y_values": [5_998_000.0, 6_002_000.0],
+        "z_grid": [[100.0, 200.0], [300.0, 400.0]],
+    }
+
+    result = build_femtic_rectangular_meshgen(
+        model=plan["initial_model"],
+        initial_resistivity=100.0,
+        topography=topography,
+    )
+
+    assert plan["initial_model"]["topography_center_east"] == 500_000.0
+    assert plan["initial_model"]["topography_center_north"] == 6_000_000.0
+    assert result["topography_text"].splitlines() == [
+        "-2\t-1\t-0.1",
+        "-2\t1\t-0.2",
+        "2\t-1\t-0.3",
+        "2\t1\t-0.4",
+    ]
+
+
 def test_plan_dhexa_uses_reference_vertical_spacing_for_c():
     reference = _reference_model()
 

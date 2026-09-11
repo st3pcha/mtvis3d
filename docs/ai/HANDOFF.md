@@ -1,5 +1,36 @@
 # HANDOFF
 
+## Checkpoint 2026-09-12 - D-Hexa shared land relief
+
+- Completed the missing D-Hexa relief integration around the already present
+  shared switch/XYZ store, native `TOPO` serializer, D-Hexa IDW controls, and
+  ZIP packaging.
+- Geographic relief is reprojected once to the D-Hexa station/model EPSG;
+  shared station-origin alignment then drives local FEMTIC `X=north`,
+  `Y=east`, kilometre coordinates and `Z=-elevation/1000`.
+- Added one import-time SHA-256 for the final parsed/decimated surface. D-Hexa
+  generated-state provenance now tracks relief enabled/hash/source plus IDW
+  max-points/radius/epsilon. Relief or D-Hexa IDW changes mark the previous
+  mesh/archive stale; Regular-only relief settings and all relief controls
+  while relief is off do not affect D-Hexa provenance.
+- Added separate timings for topography preparation, executable,
+  postprocessing, and archive creation without performance changes.
+- Synthetic packaged-executable OFF/ON test: 64 cells in both runs, identical
+  connectivity and X/Y node coordinates, deformed surface Z with the correct
+  land sign, and no north/east swap.
+- Relief-off production `/3` regeneration of serialized inputs is
+  byte-identical to the retained baseline: `meshgen.inp`
+  `a95dfd7e...b712`, `obs_site.dat` `a6b61366...9039`, and no `TOPO`; the
+  observe/control serializers and plan/cuboid algorithms are untouched.
+- Focused checks: `18 passed`; UTF-8 scan passed for 29 files.
+
+Remaining:
+- Real-data run is pending because the repository contains no relief input.
+- Bathymetry/sea material semantics remain out of this land-relief patch and
+  negative elevations still fail before the executable is launched.
+- No existing shared vertical-slice relief trace exists; the current shared
+  map raster was retained without inventing an exact generated-mesh preview.
+
 ## Checkpoint 2026-09-12 - D-Hexa background policy `/3`
 
 - Current automatic D-Hexa core/background resolution is characteristic

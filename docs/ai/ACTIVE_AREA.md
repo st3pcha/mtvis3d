@@ -1,5 +1,38 @@
 # ACTIVE_AREA
 
+## Active Revision 2026-09-12 - D-Hexa shared land relief completed
+
+Current state:
+- D-Hexa generation uses the existing shared relief switch and parsed XYZ
+  store. Geographic axes are reprojected once to the station/model EPSG and
+  the existing station-origin alignment is reused before native FEMTIC
+  serialization (`X=north`, `Y=east`, km, positive-down Z).
+- Final parsed/decimated relief receives one SHA-256 fingerprint at import.
+  Generated D-Hexa provenance now includes relief enabled/hash/source and the
+  three D-Hexa IDW controls. Relief/IDW changes mark the previous generated
+  mesh/archive stale; relief-off provenance ignores all relief parameters.
+- Relief runs report separate topography preparation, makeDHexaMesh,
+  postprocessing, and archive timings.
+- Bundled executable synthetic OFF/ON validation kept 64 cells and identical
+  connectivity/horizontal node coordinates; ON moved surface Z upward with
+  the correct positive-down sign and preserved north/east orientation.
+- Relief-off `/3` production inputs remain byte-identical to the retained
+  baseline: `meshgen.inp` SHA-256 `a95dfd7e...b712` and `obs_site.dat`
+  SHA-256 `a6b61366...9039`; `TOPO` is absent. Observe/control serializers and
+  the automatic plan/cuboids were not changed.
+
+Validation:
+- Focused D-Hexa/FEMTIC/parser/callback checks: `18 passed`.
+- UTF-8 scan: `29` files, no issues.
+
+Remaining:
+- D-Hexa bathymetry/ocean material handling remains intentionally separate;
+  the current supported path rejects negative elevations before execution.
+- No real relief input exists in this repository, so the requested real-data
+  D-Hexa run is pending.
+- Planned vertical slices have no existing shared relief-surface trace to
+  reuse; the shared map relief raster remains unchanged.
+
 ## Active Revision 2026-09-12 - D-Hexa background policy selected
 
 Current state:
