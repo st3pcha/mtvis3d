@@ -630,3 +630,98 @@ def test_recommend_ws_parameters_uses_depth_factor_for_vertical_count():
 
     assert rec_3["vertical_first"] == rec_5["vertical_first"]
     assert rec_5["vertical_count"] > rec_3["vertical_count"]
+
+
+def test_selected_periods_and_rho_update_shared_physical_targets():
+    stations = [
+        StationData(name="S1", lat=0.0, lon=0.0, x=0.0, y=0.0, z=0.0),
+        StationData(name="S2", lat=0.0, lon=0.0, x=5000.0, y=0.0, z=0.0),
+    ]
+    base = helpers._recommend_ws_parameters(
+        stations,
+        default_rho=100.0,
+        period_min=0.01,
+        period_max=100.0,
+        short_period_pd_q10=1.0e9,
+    )
+    lower_maximum_frequency = helpers._recommend_ws_parameters(
+        stations,
+        default_rho=100.0,
+        period_min=1.0,
+        period_max=100.0,
+        short_period_pd_q10=1.0e9,
+    )
+    lower_minimum_frequency = helpers._recommend_ws_parameters(
+        stations,
+        default_rho=100.0,
+        period_min=0.01,
+        period_max=1000.0,
+        short_period_pd_q10=1.0e9,
+    )
+    higher_rho = helpers._recommend_ws_parameters(
+        stations,
+        default_rho=400.0,
+        period_min=0.01,
+        period_max=100.0,
+        short_period_pd_q10=1.0e9,
+    )
+
+    assert lower_maximum_frequency["recommended_first_dz_m"] > base["recommended_first_dz_m"]
+    assert lower_minimum_frequency["target_depth_m"] > base["target_depth_m"]
+    assert (
+        lower_minimum_frequency["target_padding_each_side_m"]
+        > base["target_padding_each_side_m"]
+    )
+    assert higher_rho["recommended_first_dz_m"] > base["recommended_first_dz_m"]
+    assert higher_rho["target_depth_m"] > base["target_depth_m"]
+    assert higher_rho["target_padding_each_side_m"] > base["target_padding_each_side_m"]
+
+
+def test_shared_physical_payload_is_reused_without_regular_grid_state():
+    stations = [
+        StationData(name="S1", lat=0.0, lon=0.0, x=0.0, y=0.0, z=0.0),
+        StationData(name="S2", lat=0.0, lon=0.0, x=5000.0, y=0.0, z=0.0),
+    ]
+    physical = helpers._recommend_ws_parameters(
+        stations,
+        default_rho=400.0,
+        period_min=1.0,
+        period_max=1000.0,
+        short_period_pd_q10=1.0e9,
+    )
+    shared_names = (
+        "period_min",
+        "period_max",
+        "initial_resistivity",
+        "rho_ref",
+        "short_period_pd_q10",
+        "station_spacing_m",
+        "recommended_first_dz_m",
+        "target_depth_m",
+        "target_padding_each_side_m",
+    )
+    payload = {name: physical[name] for name in shared_names}
+
+    reference = helpers._recommend_ws_parameters(
+        stations,
+        default_rho=1.0,
+        cells_between_points=5.0,
+        period_min=0.001,
+        period_max=0.01,
+        physical_recommendations=payload,
+    )
+    fallback_reference = helpers._recommend_ws_parameters(
+        stations,
+        default_rho=100.0,
+        cells_between_points=5.0,
+        period_min=0.01,
+        period_max=100.0,
+    )
+
+    for name in shared_names:
+        assert reference[name] == physical[name]
+    assert reference["vertical_count"] != fallback_reference["vertical_count"]
+    assert (
+        reference["horizontal_pad_count_x"]
+        > fallback_reference["horizontal_pad_count_x"]
+    )

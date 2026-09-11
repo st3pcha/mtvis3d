@@ -163,6 +163,7 @@ def _recommend_ws_parameters(
     period_max: float | None = None,
     depth_factor: float = 4.0,
     short_period_pd_q10: float | None = None,
+    physical_recommendations: Dict[str, Any] | None = None,
 ) -> Dict[str, float]:
     defaults = {
         "cells_between_points": 5.0,
@@ -214,6 +215,7 @@ def _recommend_ws_parameters(
             return None
         return parsed
 
+    shared = physical_recommendations if isinstance(physical_recommendations, dict) else None
     projection = None
     center_lat = 0.0
     center_lon = 0.0
@@ -288,6 +290,11 @@ def _recommend_ws_parameters(
         nn_based = float(np.nanmedian(nn_dist))
     else:
         nn_based = 5000.0
+    shared_spacing_m = _optional_positive_float(
+        shared.get("station_spacing_m") if shared is not None else None
+    )
+    if shared_spacing_m is not None:
+        nn_based = float(shared_spacing_m)
 
     cells_between = float(cells_between_points) if cells_between_points is not None else 5.0
     if not np.isfinite(cells_between) or cells_between <= 0.0:
@@ -311,8 +318,12 @@ def _recommend_ws_parameters(
     core_count_x = core_count_base_x + margin_n_x + margin_s_x
     core_count_y = core_count_base_y + margin_e_y + margin_w_y
 
-    valid_period_min = _optional_positive_float(period_min)
-    valid_period_max = _optional_positive_float(period_max)
+    valid_period_min = _optional_positive_float(
+        shared.get("period_min") if shared is not None else period_min
+    )
+    valid_period_max = _optional_positive_float(
+        shared.get("period_max") if shared is not None else period_max
+    )
 
     if valid_period_min is None or valid_period_max is None:
         periods: List[float] = []
@@ -331,12 +342,25 @@ def _recommend_ws_parameters(
         valid_period_min = 0.01
         valid_period_max = 100.0
 
-    rho_ref = max(float(default_rho), 1.0)
+    shared_rho = _optional_positive_float(
+        shared.get("rho_ref") if shared is not None else default_rho
+    )
+    rho_ref = max(float(shared_rho if shared_rho is not None else default_rho), 1.0)
+    shared_initial_resistivity = _optional_positive_float(
+        shared.get("initial_resistivity") if shared is not None else default_rho
+    )
 
     penetration_depth_max_m = float(_penetration_depth_m(valid_period_max, rho_ref) or 3500.0)
 
     # Horizontal padding target (per side): keep a conservative half-space-based bound.
-    target_pad_each_side_m = 3 * penetration_depth_max_m
+    shared_padding_target = _optional_positive_float(
+        shared.get("target_padding_each_side_m") if shared is not None else None
+    )
+    target_pad_each_side_m = (
+        float(shared_padding_target)
+        if shared_padding_target is not None
+        else 3 * penetration_depth_max_m
+    )
     horizontal_pad_factor_x = 1.35
     horizontal_pad_factor_y = 1.35
     horizontal_pad_first_x = float(core_cell_size_x)
@@ -366,23 +390,41 @@ def _recommend_ws_parameters(
             np.ceil(np.log(max(ratio_y, 1.0)) / np.log(horizontal_pad_factor_y))
         )
 
-    data_q10_penetration_depth = short_period_pd_q10
+    data_q10_penetration_depth = (
+        shared.get("short_period_pd_q10")
+        if shared is not None
+        else short_period_pd_q10
+    )
     if data_q10_penetration_depth is None:
         data_q10_penetration_depth = _positive_quantile(
             _short_period_station_penetration_depths(stations), 0.10
         )
 
-    vertical_first = _recommended_vertical_first_m(
-        stations,
-        rho_ref=rho_ref,
-        period_min=valid_period_min,
-        data_q10_penetration_depth=data_q10_penetration_depth,
+    shared_first_dz = _optional_positive_float(
+        shared.get("recommended_first_dz_m") if shared is not None else None
+    )
+    vertical_first = (
+        float(shared_first_dz)
+        if shared_first_dz is not None
+        else _recommended_vertical_first_m(
+            stations,
+            rho_ref=rho_ref,
+            period_min=valid_period_min,
+            data_q10_penetration_depth=data_q10_penetration_depth,
+        )
     )
     vertical_factor = 1.2
-    z_target_depth = _recommended_target_depth_m(
-        rho_ref=rho_ref,
-        period_max=valid_period_max,
-        depth_factor=depth_factor,
+    shared_target_depth = _optional_positive_float(
+        shared.get("target_depth_m") if shared is not None else None
+    )
+    z_target_depth = (
+        float(shared_target_depth)
+        if shared_target_depth is not None
+        else _recommended_target_depth_m(
+            rho_ref=rho_ref,
+            period_max=valid_period_max,
+            depth_factor=depth_factor,
+        )
     )
     if vertical_factor <= 1.0:
         vertical_count = int(np.ceil(z_target_depth / max(vertical_first, 1.0)))
@@ -427,7 +469,18 @@ def _recommend_ws_parameters(
         "short_period_pd_q10": (
             float(data_q10_penetration_depth) if data_q10_penetration_depth is not None else None
         ),
-        "initial_resistivity": float(default_rho),
+        "period_min": float(valid_period_min),
+        "period_max": float(valid_period_max),
+        "rho_ref": float(rho_ref),
+        "station_spacing_m": float(nn_based),
+        "recommended_first_dz_m": float(vertical_first),
+        "target_depth_m": float(z_target_depth),
+        "target_padding_each_side_m": float(target_pad_each_side_m),
+        "initial_resistivity": float(
+            shared_initial_resistivity
+            if shared_initial_resistivity is not None
+            else default_rho
+        ),
     }
 
 def _recommend_dat_period_grid(stations: List[StationData]) -> Dict[str, float]:

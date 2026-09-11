@@ -50,6 +50,46 @@ def attainable_horizontal_edge_km(initial_edge_km: float, requested_lh_km: float
     return initial_edge / (2**subdivisions)
 
 
+def automatic_lh_interval_km(
+    initial_model: dict[str, Any], subdivision_level: int
+) -> tuple[float, float, float]:
+    """Return child boundary, serializer-safe ``lh``, and parent boundary."""
+    if not isinstance(subdivision_level, (int, np.integer)) or subdivision_level < 1:
+        raise ValueError("Subdivision level must be a positive integer")
+
+    origin_x, origin_y, _ = _model_origin(initial_model)
+    serialized_widths = []
+    for name, origin in (("dx", origin_x), ("dy", origin_y)):
+        widths = _positive_axis(initial_model, name)
+        edges_km = (origin + np.concatenate(([0.0], np.cumsum(widths)))) / 1000.0
+        serialized_edges = np.asarray(
+            [float(f"{value:.12f}") for value in edges_km], dtype=float
+        )
+        actual_widths = np.diff(serialized_edges)
+        if np.any(actual_widths <= 0.0):
+            raise ValueError(f"Serialized initial {name} coordinates must increase")
+        serialized_widths.append(actual_widths)
+
+    dx, dy = serialized_widths
+    lower = max(float(np.max(dx)), float(np.max(dy))) / (2**subdivision_level)
+    upper = max(float(np.min(dx)), float(np.min(dy))) / (
+        2 ** (subdivision_level - 1)
+    )
+    if not lower < upper:
+        raise ValueError("Initial X/Y cells have no common safe automatic lh interval")
+
+    interval = upper - lower
+    minimum_margin = 0.25 * interval
+    for fraction in (0.5, 0.375, 0.625):
+        serialized_lh = float(f"{lower + fraction * interval:.12f}")
+        if (
+            serialized_lh - lower >= minimum_margin
+            and upper - serialized_lh >= minimum_margin
+        ):
+            return lower, serialized_lh, upper
+    raise ValueError("FEMTIC decimal precision cannot represent a safe automatic lh")
+
+
 def cuboid_plan_view_polygon(
     cuboids: dict[str, Any], item: dict[str, Any]
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -171,7 +211,7 @@ def evaluate_dhexa_plan(
     warnings: list[str] = []
     if estimated >= reference_cells:
         warnings.append(
-            "Custom direct-refinement estimate is not smaller than the Regular grid; "
+            "Custom direct-refinement estimate is not smaller than the internal D-Hexa reference envelope; "
             "makeDHexaMesh balancing can increase the actual count further."
         )
     if items[0]["expected_edge_km"] > metrics["core_resolution_km"] * (1.0 + 1.0e-12):
@@ -205,25 +245,36 @@ def plan_obs_site_template(
         float(metrics["initial_horizontal_edge_x_km"]),
         float(metrics["initial_horizontal_edge_y_km"]),
     )
+    global_level = int(dhexa_plan["cuboids"]["items"][0]["subdivision_level"])
     local_edge = global_edge / 2.0
     spacing = float(station_spacing_km)
     if not np.isfinite(spacing) or spacing <= 0.0:
         spacing = 4.0 * global_edge
     inner_length = min(max(3.0 * local_edge, spacing), 6.0 * local_edge)
     outer_length = max(2.0 * inner_length, 3.0 * global_edge)
+    local_lower, local_lh, local_upper = automatic_lh_interval_km(
+        dhexa_plan["initial_model"], global_level + 1
+    )
+    global_lower, global_lh, global_upper = automatic_lh_interval_km(
+        dhexa_plan["initial_model"], global_level
+    )
     return {
         "items": [
             {
                 "length_km": inner_length,
-                "lh_km": local_edge,
+                "lh_km": local_lh,
                 "oblateness": 0.0,
-                "expected_edge_km": attainable_horizontal_edge_km(initial_edge, local_edge),
+                "expected_edge_km": attainable_horizontal_edge_km(initial_edge, local_lh),
+                "lh_lower_boundary_km": local_lower,
+                "lh_upper_boundary_km": local_upper,
             },
             {
                 "length_km": outer_length,
-                "lh_km": global_edge,
+                "lh_km": global_lh,
                 "oblateness": 0.0,
-                "expected_edge_km": attainable_horizontal_edge_km(initial_edge, global_edge),
+                "expected_edge_km": attainable_horizontal_edge_km(initial_edge, global_lh),
+                "lh_lower_boundary_km": global_lower,
+                "lh_upper_boundary_km": global_upper,
             },
         ],
         "station_spacing_km": spacing,
@@ -232,12 +283,12 @@ def plan_obs_site_template(
 
 
 def plan_dhexa_mesh(reference_model: dict[str, Any]) -> dict[str, Any]:
-    """Convert the current regular reference grid into a coarse D-Hexa plan.
+    """Convert an internal reference envelope into a coarse D-Hexa plan.
 
-    The current regular grid remains the physical resolution envelope.  The
-    initial horizontal mesh is uniform and coarse; nested CUBOIDS recover only
-    the dyadic horizontal levels required by that envelope.  Vertical spacing
-    and total depth are preserved unchanged.
+    The reference envelope carries the shared physical limits into the planner.
+    The initial horizontal mesh is uniform and coarse; nested CUBOIDS recover
+    only the dyadic horizontal levels required by that envelope. Vertical
+    spacing and total depth are preserved unchanged.
     """
     dx = _positive_axis(reference_model, "dx")
     dy = _positive_axis(reference_model, "dy")
@@ -330,7 +381,7 @@ def plan_dhexa_mesh(reference_model: dict[str, Any]) -> dict[str, Any]:
                 "b_km": east_length_m / 1000.0,
                 # Common center z=0 makes c/2 the refinement depth below ground.
                 "c_km": 2.0 * refinement_depth_m / 1000.0,
-                "lh_km": horizontal_limit_m / 1000.0,
+                "expected_edge_km": horizontal_limit_m / 1000.0,
                 "subdivision_level": subdivision_level,
                 "reason": "survey core" if not cuboids else "reference spacing transition",
             }
@@ -388,11 +439,22 @@ def plan_dhexa_mesh(reference_model: dict[str, Any]) -> dict[str, Any]:
             if reference_model.get(name) is not None
         },
     }
+    for cuboid in cuboids:
+        lower, safe_lh, upper = automatic_lh_interval_km(
+            initial_model, int(cuboid["subdivision_level"])
+        )
+        cuboid.update(
+            {
+                "lh_km": safe_lh,
+                "lh_lower_boundary_km": lower,
+                "lh_upper_boundary_km": upper,
+            }
+        )
 
     warnings = []
     if estimated_cells >= reference_cells:
         warnings.append(
-            "Direct-refinement estimate is not smaller than the Regular grid; "
+            "Direct-refinement estimate is not smaller than the internal D-Hexa reference envelope; "
             "makeDHexaMesh balancing can increase the actual count further."
         )
 
@@ -408,7 +470,7 @@ def plan_dhexa_mesh(reference_model: dict[str, Any]) -> dict[str, Any]:
         },
         "metrics": {
             "core_resolution_km": core_resolution_m / 1000.0,
-            "achieved_min_edge_km": cuboids[0]["lh_km"],
+            "achieved_min_edge_km": cuboids[0]["expected_edge_km"],
             "initial_horizontal_edge_x_km": initial_dx_m / 1000.0,
             "initial_horizontal_edge_y_km": initial_dy_m / 1000.0,
             "initial_nx": initial_nx,

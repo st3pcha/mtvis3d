@@ -30,6 +30,7 @@ TOPOGRAPHY_ALIGNMENT_RESIDUAL_THRESHOLD_M = 100.0
 MAKE_DHEXA_MESH_EXE = (
     Path(__file__).resolve().parents[1] / "bin" / "makeDHexaMesh.exe"
 )
+DHEXA_REFERENCE_STATION_SPACING_DIVISOR = 5.0
 
 
 def _legacy_vtk_cell_count(path: Path) -> int | None:
@@ -46,6 +47,16 @@ def _legacy_vtk_cell_count(path: Path) -> int | None:
 def _dhexa_plan_summary(plan: dict, actual_final_elements: int | None = None):
     metrics = plan["metrics"]
     cuboids = plan["cuboids"]["items"]
+    if plan.get("mode", "automatic") == "automatic":
+        threshold_note = (
+            "Automatic lh is serialized strictly inside each dyadic threshold interval. "
+            "Expected direct edge is the selected dyadic side before balancing. "
+        )
+    else:
+        threshold_note = (
+            "Manual lh is serialized literally; an exact floating-point threshold can make some cells one level finer. "
+            "Expected direct edge is the selected dyadic side before balancing. "
+        )
     rows = [
         html.Tr(
             [
@@ -65,8 +76,14 @@ def _dhexa_plan_summary(plan: dict, actual_final_elements: int | None = None):
     metric_lines = [
         f"Mode: {plan.get('mode', 'automatic')}; station spacing: "
         f"{metrics.get('station_spacing_km', float('nan')):.4g} км.",
-        f"Core target: {metrics['core_resolution_km']:.4g} км; "
-        f"planned finest upper-limit lh: {metrics['achieved_min_edge_km']:.4g} км.",
+        f"Physical core target (temporary spacing heuristic): {metrics['core_resolution_km']:.4g} км; "
+        f"expected finest actual edge: {metrics['achieved_min_edge_km']:.4g} км; "
+        f"upper-limit lh: {cuboids[0]['lh_km']:.4g} км.",
+        f"Shared physical inputs: T={metrics.get('period_min_s', float('nan')):.4g}.."
+        f"{metrics.get('period_max_s', float('nan')):.4g} s; rho="
+        f"{metrics.get('rho_ref_ohm_m', float('nan')):.4g} Ohm·m; target depth="
+        f"{metrics.get('target_depth_km', float('nan')):.4g} km; padding/side="
+        f"{metrics.get('target_padding_each_side_km', float('nan')):.4g} km.",
         f"Initial grid: {metrics['initial_nx']} × {metrics['initial_ny']} × "
         f"{metrics['initial_nz']} ({metrics['initial_cells']:,} earth cells).",
         f"Initial domain: {metrics.get('domain_east_km', float('nan')):.4g} × "
@@ -76,7 +93,7 @@ def _dhexa_plan_summary(plan: dict, actual_final_elements: int | None = None):
         f"CUBOIDS center X/N={plan['cuboids']['center_x_km']:.4g}, "
         f"Y/E={plan['cuboids']['center_y_km']:.4g}, Z={plan['cuboids']['center_z_km']:.4g} км; "
         f"rotation={plan['cuboids']['rotation_deg']:.4g}°.",
-        f"Reference Regular: {metrics['reference_regular_cells']:,}; "
+        f"Internal D-Hexa reference envelope: {metrics['reference_regular_cells']:,}; "
         f"D-Hexa rough direct-refinement estimate: {metrics['estimated_final_cells']:,} "
         f"({metrics['estimated_reduction_percent']:.1f}% reduction).",
     ]
@@ -97,9 +114,8 @@ def _dhexa_plan_summary(plan: dict, actual_final_elements: int | None = None):
         children=[
             *[html.Div(line) for line in metric_lines],
             html.Div(
-                "lh is a strict upper limit; Expected direct edge is the dyadic side selected before balancing. "
-                "At an exact threshold, serialized floating-point coordinates can make some cells one level finer. "
-                "Node membership expands the refined footprint, and balancing can add transition cells; each c stops where Regular dz becomes coarser than lh.",
+                threshold_note
+                + "Node membership expands the refined footprint, and balancing can add transition cells; each c stops where Regular dz becomes coarser than the expected actual edge.",
                 style={"color": "#6b7280", "fontSize": "0.85rem"},
             ),
             html.Table(
@@ -1385,26 +1401,88 @@ def register_model_building_callbacks(
         )
 
     @app.callback(
-        Output("dhexa-reference-parameters-store", "data"),
+        Output("shared-physical-recommendations-store", "data"),
         [
             Input("edi-stations-store", "data"),
+            Input("model-building-meta-store", "data"),
+            Input("dat-period-min", "value"),
+            Input("dat-period-max", "value"),
+            Input("ws-initial-resistivity", "value"),
+            Input("ws-depth-factor", "value"),
             Input("ws-origin-easting", "value"),
             Input("ws-origin-northing", "value"),
         ],
     )
-    def update_dhexa_reference_parameters(
-        stations_payload, origin_east, origin_north
+    def update_shared_physical_recommendations(
+        stations_payload,
+        model_building_meta,
+        period_min,
+        period_max,
+        initial_resistivity,
+        depth_factor,
+        origin_east,
+        origin_north,
     ):
         stations = stations_from_store_payload(stations_payload)
         if not stations:
             return None
-        return recommend_ws_parameters(
+        try:
+            rho_value = float(initial_resistivity)
+        except (TypeError, ValueError):
+            return None
+        if not np.isfinite(rho_value) or rho_value <= 0.0:
+            return None
+
+        meta = model_building_meta if isinstance(model_building_meta, dict) else {}
+        recommended = recommend_ws_parameters(
             stations,
-            default_rho=100.0,
-            cells_between_points=5.0,
+            default_rho=rho_value,
+            cells_between_points=DHEXA_REFERENCE_STATION_SPACING_DIVISOR,
             local_origin_east=origin_east,
             local_origin_north=origin_north,
-            depth_factor=4.0,
+            period_min=period_min,
+            period_max=period_max,
+            depth_factor=depth_factor,
+            short_period_pd_q10=meta.get("short_period_pd_q10"),
+        )
+        shared_names = (
+            "period_min",
+            "period_max",
+            "initial_resistivity",
+            "rho_ref",
+            "short_period_pd_q10",
+            "station_spacing_m",
+            "recommended_first_dz_m",
+            "target_depth_m",
+            "target_padding_each_side_m",
+            "local_origin_east",
+            "local_origin_north",
+            "center_lat",
+            "center_lon",
+        )
+        return {name: recommended.get(name) for name in shared_names}
+
+    @app.callback(
+        Output("dhexa-reference-parameters-store", "data"),
+        [
+            Input("shared-physical-recommendations-store", "data"),
+            Input("edi-stations-store", "data"),
+        ],
+    )
+    def update_dhexa_reference_parameters(physical_recommendations, stations_payload):
+        stations = stations_from_store_payload(stations_payload)
+        if not physical_recommendations or not stations:
+            return None
+        return recommend_ws_parameters(
+            stations,
+            default_rho=physical_recommendations["initial_resistivity"],
+            cells_between_points=DHEXA_REFERENCE_STATION_SPACING_DIVISOR,
+            local_origin_east=physical_recommendations["local_origin_east"],
+            local_origin_north=physical_recommendations["local_origin_north"],
+            period_min=physical_recommendations["period_min"],
+            period_max=physical_recommendations["period_max"],
+            short_period_pd_q10=physical_recommendations.get("short_period_pd_q10"),
+            physical_recommendations=physical_recommendations,
         )
 
     @app.callback(
@@ -1681,12 +1759,10 @@ def register_model_building_callbacks(
         ],
         [
             Input("ws-cells-between-points", "value"),
-            Input("ws-initial-resistivity", "value"),
-            Input("ws-depth-factor", "value"),
+            Input("shared-physical-recommendations-store", "data"),
         ],
         [
             State("edi-stations-store", "data"),
-            State("model-building-meta-store", "data"),
             State("ws-pad-blocks-x-store", "data"),
             State("ws-pad-blocks-y-store", "data"),
             State("ws-vertical-first", "value"),
@@ -1696,10 +1772,8 @@ def register_model_building_callbacks(
     )
     def recalc_rho_dependent_recommendations(
         cells_between_points,
-        initial_resistivity,
-        depth_factor_value,
+        physical_recommendations,
         stations_payload,
-        model_building_meta,
         pad_blocks_x_store,
         pad_blocks_y_store,
         current_vertical_first,
@@ -1708,32 +1782,22 @@ def register_model_building_callbacks(
         stations = stations_from_store_payload(stations_payload)
         if not stations:
             raise dash.exceptions.PreventUpdate
-        if initial_resistivity is None or cells_between_points is None:
+        if not physical_recommendations or cells_between_points is None:
             raise dash.exceptions.PreventUpdate
         try:
-            rho_value = float(initial_resistivity)
             cells_between = float(cells_between_points)
         except (TypeError, ValueError):
-            raise dash.exceptions.PreventUpdate
-        if not np.isfinite(rho_value) or rho_value <= 0.0:
             raise dash.exceptions.PreventUpdate
         if not np.isfinite(cells_between) or cells_between <= 0.0:
             raise dash.exceptions.PreventUpdate
 
         recommended = recommend_ws_parameters(
             stations=stations,
-            default_rho=rho_value,
+            default_rho=physical_recommendations["initial_resistivity"],
             cells_between_points=cells_between,
-            period_min=model_building_meta.get("period_min")
-            if isinstance(model_building_meta, dict)
-            else None,
-            period_max=model_building_meta.get("period_max")
-            if isinstance(model_building_meta, dict)
-            else None,
-            depth_factor=depth_factor_value,
-            short_period_pd_q10=model_building_meta.get("short_period_pd_q10")
-            if isinstance(model_building_meta, dict)
-            else None,
+            local_origin_east=physical_recommendations.get("local_origin_east"),
+            local_origin_north=physical_recommendations.get("local_origin_north"),
+            physical_recommendations=physical_recommendations,
         )
 
         current_x_blocks = coerce_padding_blocks(
@@ -2584,6 +2648,13 @@ def register_model_building_callbacks(
         plan["metrics"].update(
             {
                 "station_spacing_km": spacing_km,
+                "period_min_s": float(parameters["period_min"]),
+                "period_max_s": float(parameters["period_max"]),
+                "rho_ref_ohm_m": float(parameters["rho_ref"]),
+                "target_depth_km": float(parameters["target_depth_m"]) / 1000.0,
+                "target_padding_each_side_km": (
+                    float(parameters["target_padding_each_side_m"]) / 1000.0
+                ),
                 "first_vertical_cell_km": float(plan["initial_model"]["dz"][0]) / 1000.0,
                 "domain_east_km": float(sum(plan["initial_model"]["dx"])) / 1000.0,
                 "domain_north_km": float(sum(plan["initial_model"]["dy"])) / 1000.0,
@@ -2881,7 +2952,6 @@ def register_model_building_callbacks(
             Input("edi-station-label-mode", "value"),
             Input("dhexa-active-plan-store", "data"),
             Input("obs-site-active-template-store", "data"),
-            Input("dhexa-show-initial", "checked"),
             Input("dhexa-show-cuboids", "checked"),
             Input("dhexa-show-obs-site", "checked"),
             Input("mesh-strategy-tabs", "value"),
@@ -2898,7 +2968,6 @@ def register_model_building_callbacks(
         station_label_mode,
         dhexa_plan,
         obs_site_template,
-        show_dhexa_initial,
         show_dhexa_cuboids,
         show_obs_site,
         active_mesh_tab,
@@ -2908,7 +2977,6 @@ def register_model_building_callbacks(
         dhexa_inputs = {
             "dhexa-active-plan-store",
             "obs-site-active-template-store",
-            "dhexa-show-initial",
             "dhexa-show-cuboids",
             "dhexa-show-obs-site",
         }
@@ -2941,7 +3009,6 @@ def register_model_building_callbacks(
                 station_label_mode=station_label_mode,
                 dhexa_plan=dhexa_plan if show_plan else None,
                 obs_site_template=obs_site_template if show_plan else None,
-                show_dhexa_initial=bool(show_plan and show_dhexa_initial),
                 show_dhexa_cuboids=bool(show_plan and show_dhexa_cuboids),
                 show_obs_site=bool(show_plan and show_obs_site),
             )

@@ -1,5 +1,20 @@
 # ACTIVE_AREA
 
+## Active Revision 2026-09-11 - Serializer-safe automatic D-Hexa lh
+
+Current state:
+- Automatic global and obs-site `lh` values are now thresholds strictly inside
+  the serialized dyadic child/parent interval. Desired actual edge hierarchy,
+  cuboid/obs geometry, and physical targets are unchanged.
+- Manual global CUBOIDS and Custom obs-site keep literal user `lh` values.
+- Controlled production results are `411042` global-only cells and `436368`
+  global+obs cells, versus the `721600` equivalent Regular FEMTIC baseline.
+
+Remaining:
+- Do not continue automatically into Z-center/air refinement, estimator or
+  provenance changes, or final finest-target policy tuning.
+
+
 ## Active Revision 2026-09-11 - Regular / D-Hexa state separation
 
 Current state:

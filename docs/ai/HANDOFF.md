@@ -1,5 +1,66 @@
 # HANDOFF
 
+## Checkpoint 2026-09-11 - Serializer-safe automatic D-Hexa lh
+
+Implemented:
+- Automatic global CUBOIDS and automatic obs-site levels now keep the same
+  desired dyadic actual edges but serialize `lh` strictly inside the common
+  child-stop/parent-split interval derived from serialized initial X/Y edges.
+- The deterministic midpoint is accepted only after the production 12-decimal
+  serialization round-trip retains at least a quarter-interval margin.
+- Manual global and custom obs-site `lh` values remain literal and unchanged.
+- Diagnostics now distinguish the physical target, expected actual edge, and
+  upper-limit `lh`. Estimator and Z-center logic were not changed.
+
+Validation:
+- Focused planner/export tests: `38 passed`; callback-state tests: `4 passed`.
+- Synthetic executable H=8 km, desired E=4 km, automatic lh=6 km produced
+  exactly E=4 km (392 cells), not E/2.
+- Same production baseline, global-only: `411042` cells (`289506` earth,
+  `121536` air), minimum horizontal edge `0.911298828 km`, finest level L5.
+- Same production baseline, global+obs: `436368` cells (`305787` earth,
+  `130581` air), minimum horizontal edge `0.455599609 km`, finest level L6.
+- Production finest global mapping: physical target `0.97 km`, desired E
+  `0.9209375 km`, old lh `0.9209375 km`, new/serialized lh `1.38140625 km`.
+
+Remaining:
+- Z-center/air refinement, estimator/provenance mismatch, and the final D-Hexa
+  finest-target policy remain separate follow-up work.
+
+
+## Checkpoint 2026-09-11 - Shared physical recommendations wired to both mesh strategies
+
+Implemented:
+- Added one `shared-physical-recommendations-store` carrying selected Tmin/Tmax,
+  source short-period q10, station spacing, input/effective half-space
+  resistivity, recommended first dz, target depth, target padding per side, and
+  the common origin/center.
+- Existing `dat-period-min/max` now trigger physical recommendation updates.
+  Regular keeps its existing cells-between/core/padding/vertical discretization;
+  automatic D-Hexa consumes the same physical targets without reading Regular
+  preview, core controls, padding stores, or vertical stores.
+- Preserved the current D-Hexa core-target numerical behavior as a temporary
+  D-Hexa-specific station-spacing divisor. Global CUBOIDS, obs-site planning,
+  estimator, generation, strict-lh behavior, and material serialization were
+  not changed.
+- Renamed the UI metric to `Internal D-Hexa reference envelope`, returned the
+  single shared origin controls to the top of the Regular panel, and removed
+  the D-Hexa initial-grid checkbox and map drawing. Initial-grid statistics,
+  global cuboid contours, and obs-site contours remain.
+
+Validation:
+- App import passed.
+- Focused helper/callback/planner/layout/map regression suite: `57 passed`.
+- UTF-8 scan passed; `git diff --check` found no whitespace errors.
+- No browser/MCP verification was performed, per task scope.
+
+Remaining:
+- The final D-Hexa finest-target policy remains intentionally unresolved; the
+  current spacing/5 numerical heuristic is preserved but no longer owned by
+  the Regular control.
+- Existing generated-count/estimator limitations and generated-VTK preview
+  status are unchanged.
+
 ## Checkpoint 2026-09-11 - Regular / D-Hexa architecture separated
 
 Implemented:

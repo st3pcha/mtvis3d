@@ -254,18 +254,14 @@ def test_create_edi_map_figure_adds_planned_dhexa_and_obs_overlays(monkeypatch):
         core_model=model,
         dhexa_plan=plan,
         obs_site_template=template,
-        show_dhexa_initial=True,
         show_dhexa_cuboids=True,
         show_obs_site=True,
     )
 
     trace_names = {trace.name for trace in figure.data if getattr(trace, "name", None)}
-    assert {
-        "D-Hexa initial domain",
-        "D-Hexa initial grid",
-        "Global D-Hexa L0",
-        "Obs-site refinement L0",
-    } <= trace_names
+    assert {"Global D-Hexa L0", "Obs-site refinement L0"} <= trace_names
+    assert "D-Hexa initial domain" not in trace_names
+    assert "D-Hexa initial grid" not in trace_names
 
 
 def test_create_edi_map_figure_focuses_on_core_bounds_not_topography_extent():
