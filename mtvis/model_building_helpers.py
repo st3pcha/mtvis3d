@@ -472,6 +472,7 @@ def _recommend_ws_parameters(
         "period_min": float(valid_period_min),
         "period_max": float(valid_period_max),
         "rho_ref": float(rho_ref),
+        "depth_factor": float(z_target_depth / penetration_depth_max_m),
         "station_spacing_m": float(nn_based),
         "recommended_first_dz_m": float(vertical_first),
         "target_depth_m": float(z_target_depth),
@@ -507,21 +508,11 @@ def _recommend_dat_period_grid(stations: List[StationData]) -> Dict[str, float]:
         return defaults
 
     period_arr = np.asarray(all_periods, dtype=float)
-    period_min_raw = float(np.nanmin(period_arr))
-    period_max_raw = float(np.nanmax(period_arr))
-    period_min = float(10.0 ** np.floor(np.log10(period_min_raw)))
-    log_max = float(np.log10(period_max_raw))
-    rounded_log_max = float(np.round(log_max))
-    if np.isclose(log_max, rounded_log_max, rtol=0.0, atol=1e-10):
-        log_max_bound = rounded_log_max
-    else:
-        log_max_bound = float(np.ceil(log_max))
-    period_max = float(10.0 ** log_max_bound)
     periods_per_decade = 5.0
 
     return {
-        "period_min": period_min,
-        "period_max": period_max,
+        "period_min": float(np.nanmin(period_arr)),
+        "period_max": float(np.nanmax(period_arr)),
         "periods_per_decade": periods_per_decade,
     }
 

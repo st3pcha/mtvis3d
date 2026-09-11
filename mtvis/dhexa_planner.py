@@ -282,6 +282,14 @@ def plan_obs_site_template(
     }
 
 
+def _shift_automatic_cuboids_down(cuboids: list[dict[str, Any]]) -> float:
+    intended_bottoms_km = [0.5 * float(item["c_km"]) for item in cuboids]
+    center_z_km = 0.5 * min(intended_bottoms_km)
+    for item, bottom_km in zip(cuboids, intended_bottoms_km):
+        item["c_km"] = 2.0 * (bottom_km - center_z_km)
+    return center_z_km
+
+
 def plan_dhexa_mesh(reference_model: dict[str, Any]) -> dict[str, Any]:
     """Convert an internal reference envelope into a coarse D-Hexa plan.
 
@@ -345,8 +353,6 @@ def plan_dhexa_mesh(reference_model: dict[str, Any]) -> dict[str, Any]:
     )
 
     depth_edges_m = np.concatenate(([0.0], np.cumsum(dz)))
-    center_z_m = 0.0
-
     cuboids: list[dict[str, Any]] = []
     previous_geometry: tuple[float, float] | None = None
     for subdivision_level in range(subdivision_count, 0, -1):
@@ -379,7 +385,8 @@ def plan_dhexa_mesh(reference_model: dict[str, Any]) -> dict[str, Any]:
             {
                 "a_km": north_length_m / 1000.0,
                 "b_km": east_length_m / 1000.0,
-                # Common center z=0 makes c/2 the refinement depth below ground.
+                # c/2 is the intended refinement depth below ground.  The
+                # common automatic center is shifted after the earth estimate.
                 "c_km": 2.0 * refinement_depth_m / 1000.0,
                 "expected_edge_km": horizontal_limit_m / 1000.0,
                 "subdivision_level": subdivision_level,
@@ -412,6 +419,8 @@ def plan_dhexa_mesh(reference_model: dict[str, Any]) -> dict[str, Any]:
                         subdivision_level = int(cuboid["subdivision_level"])
                         break
                 estimated_cells += 4**subdivision_level
+
+    center_z_km = _shift_automatic_cuboids_down(cuboids)
 
     reference_cells = int(dx.size * dy.size * dz.size)
     initial_cells = int(initial_nx * initial_ny * dz.size)
@@ -464,7 +473,7 @@ def plan_dhexa_mesh(reference_model: dict[str, Any]) -> dict[str, Any]:
             # FEMTIC axes: X=north, Y=east.
             "center_x_km": center_north_m / 1000.0,
             "center_y_km": center_east_m / 1000.0,
-            "center_z_km": center_z_m / 1000.0,
+            "center_z_km": center_z_km,
             "rotation_deg": rotation_deg,
             "items": cuboids,
         },

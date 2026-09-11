@@ -30,7 +30,7 @@ TOPOGRAPHY_ALIGNMENT_RESIDUAL_THRESHOLD_M = 100.0
 MAKE_DHEXA_MESH_EXE = (
     Path(__file__).resolve().parents[1] / "bin" / "makeDHexaMesh.exe"
 )
-DHEXA_REFERENCE_STATION_SPACING_DIVISOR = 5.0
+DHEXA_BACKGROUND_RESOLUTION_SPACING_DIVISOR = 3.0
 
 
 def _legacy_vtk_cell_count(path: Path) -> int | None:
@@ -44,7 +44,11 @@ def _legacy_vtk_cell_count(path: Path) -> int | None:
     return None
 
 
-def _dhexa_plan_summary(plan: dict, actual_final_elements: int | None = None):
+def _dhexa_plan_summary(
+    plan: dict,
+    actual_final_elements: int | None = None,
+    equivalent_regular_total_elements: int | None = None,
+):
     metrics = plan["metrics"]
     cuboids = plan["cuboids"]["items"]
     if plan.get("mode", "automatic") == "automatic":
@@ -74,9 +78,10 @@ def _dhexa_plan_summary(plan: dict, actual_final_elements: int | None = None):
         for index, item in enumerate(cuboids)
     ]
     metric_lines = [
-        f"Mode: {plan.get('mode', 'automatic')}; station spacing: "
+        f"Mode: {plan.get('mode', 'automatic')}; stations: "
+        f"{metrics.get('station_count', 'unknown')}; characteristic station spacing: "
         f"{metrics.get('station_spacing_km', float('nan')):.4g} км.",
-        f"Physical core target (temporary spacing heuristic): {metrics['core_resolution_km']:.4g} км; "
+        f"Automatic D-Hexa core/background target: {metrics['core_resolution_km']:.4g} км; "
         f"expected finest actual edge: {metrics['achieved_min_edge_km']:.4g} км; "
         f"upper-limit lh: {cuboids[0]['lh_km']:.4g} км.",
         f"Shared physical inputs: T={metrics.get('period_min_s', float('nan')):.4g}.."
@@ -93,22 +98,26 @@ def _dhexa_plan_summary(plan: dict, actual_final_elements: int | None = None):
         f"CUBOIDS center X/N={plan['cuboids']['center_x_km']:.4g}, "
         f"Y/E={plan['cuboids']['center_y_km']:.4g}, Z={plan['cuboids']['center_z_km']:.4g} км; "
         f"rotation={plan['cuboids']['rotation_deg']:.4g}°.",
-        f"Internal D-Hexa reference envelope: {metrics['reference_regular_cells']:,}; "
-        f"D-Hexa rough direct-refinement estimate: {metrics['estimated_final_cells']:,} "
-        f"({metrics['estimated_reduction_percent']:.1f}% reduction).",
+        f"Internal D-Hexa reference envelope: {metrics['reference_regular_cells']:,} earth cells "
+        "(no obs-site or balancing).",
+        f"Rough D-Hexa earth-cell estimate: {metrics['estimated_final_cells']:,} "
+        "(global CUBOIDS only; no obs-site or balancing).",
     ]
     if actual_final_elements is not None:
-        actual_reference = metrics.get(
-            "reference_regular_cells_with_air",
-            metrics["reference_regular_cells"],
-        )
-        actual_reduction = 100.0 * (
-            1.0 - actual_final_elements / actual_reference
-        )
         metric_lines.append(
-            f"Actual makeDHexaMesh: {actual_final_elements:,} elements "
-            f"({actual_reduction:.1f}% vs equivalent Regular FEMTIC grid)."
+            f"Actual generated D-Hexa total: {actual_final_elements:,} elements "
+            "(air and makeDHexaMesh balancing included)."
         )
+        if equivalent_regular_total_elements:
+            reduction = 100.0 * (
+                1.0 - actual_final_elements / equivalent_regular_total_elements
+            )
+            comparison = "smaller" if reduction >= 0.0 else "larger"
+            metric_lines.append(
+                "Equivalent Regular FEMTIC total: "
+                f"{equivalent_regular_total_elements:,} elements (air included); "
+                f"generated D-Hexa is {abs(reduction):.1f}% {comparison}."
+            )
     return dmc.Stack(
         gap="xs",
         children=[
@@ -1437,7 +1446,7 @@ def register_model_building_callbacks(
         recommended = recommend_ws_parameters(
             stations,
             default_rho=rho_value,
-            cells_between_points=DHEXA_REFERENCE_STATION_SPACING_DIVISOR,
+            cells_between_points=DHEXA_BACKGROUND_RESOLUTION_SPACING_DIVISOR,
             local_origin_east=origin_east,
             local_origin_north=origin_north,
             period_min=period_min,
@@ -1450,6 +1459,7 @@ def register_model_building_callbacks(
             "period_max",
             "initial_resistivity",
             "rho_ref",
+            "depth_factor",
             "short_period_pd_q10",
             "station_spacing_m",
             "recommended_first_dz_m",
@@ -1476,7 +1486,7 @@ def register_model_building_callbacks(
         return recommend_ws_parameters(
             stations,
             default_rho=physical_recommendations["initial_resistivity"],
-            cells_between_points=DHEXA_REFERENCE_STATION_SPACING_DIVISOR,
+            cells_between_points=DHEXA_BACKGROUND_RESOLUTION_SPACING_DIVISOR,
             local_origin_east=physical_recommendations["local_origin_east"],
             local_origin_north=physical_recommendations["local_origin_north"],
             period_min=physical_recommendations["period_min"],
@@ -2651,6 +2661,8 @@ def register_model_building_callbacks(
                 "period_min_s": float(parameters["period_min"]),
                 "period_max_s": float(parameters["period_max"]),
                 "rho_ref_ohm_m": float(parameters["rho_ref"]),
+                "depth_factor": float(parameters["depth_factor"]),
+                "station_count": len(stations),
                 "target_depth_km": float(parameters["target_depth_m"]) / 1000.0,
                 "target_padding_each_side_km": (
                     float(parameters["target_padding_each_side_m"]) / 1000.0
@@ -2927,18 +2939,40 @@ def register_model_building_callbacks(
         [
             Input("dhexa-generated-metrics-store", "data"),
             Input("dhexa-active-plan-store", "data"),
+            Input("obs-site-enabled", "checked"),
             Input("obs-site-active-template-store", "data"),
         ],
     )
-    def update_dhexa_actual_metrics(generated, active_plan, obs_template):
+    def update_dhexa_actual_metrics(
+        generated, active_plan, obs_enabled, obs_template
+    ):
         if not generated:
-            return "Actual generated elements: — (makeDHexaMesh ещё не запускался)."
-        current = bool(active_plan) and generated.get("cuboids") == active_plan.get("cuboids")
-        current = current and generated.get("obs_site_template") == obs_template
+            return "Actual generated D-Hexa total: — (makeDHexaMesh ещё не запускался)."
+        current_template = obs_template if obs_enabled else None
+        current = bool(active_plan) and generated.get("plan") == active_plan
+        current = current and generated.get("obs_site_template") == current_template
         actual = generated.get("actual_final_elements")
         value = f"{int(actual):,}" if actual is not None else "unknown"
-        suffix = "" if current else "; результат относится к предыдущему plan/template"
-        return f"Actual generated elements: {value}{suffix}."
+        scope = (
+            "global + obs-site"
+            if int(generated.get("obs_site_count", 0) or 0) > 0
+            else "global-only"
+        )
+        if not current:
+            return (
+                f"Previous generated D-Hexa total: {value} elements ({scope}; "
+                "stale because settings differ from the active plan/template)."
+            )
+        regular_total = generated.get("equivalent_regular_total_elements")
+        if actual is None or not regular_total:
+            return f"Actual generated D-Hexa total: {value} elements ({scope})."
+        reduction = 100.0 * (1.0 - int(actual) / int(regular_total))
+        comparison = "smaller" if reduction >= 0.0 else "larger"
+        return (
+            f"Actual generated D-Hexa total: {value} elements ({scope}); "
+            f"Equivalent Regular FEMTIC total: {int(regular_total):,} elements; "
+            f"D-Hexa is {abs(reduction):.1f}% {comparison}."
+        )
     
     
     @app.callback(
@@ -3067,10 +3101,14 @@ def register_model_building_callbacks(
         dhexa_plan,
         active_mesh_tab,
     ):
-        triggered = callback_context.triggered_id
-        if active_mesh_tab == "dhexa" and triggered == "ws-preview-model-store":
+        triggered_ids = {
+            item["prop_id"].rsplit(".", 1)[0]
+            for item in callback_context.triggered
+            if item.get("prop_id")
+        }
+        if active_mesh_tab == "dhexa" and triggered_ids == {"ws-preview-model-store"}:
             raise dash.exceptions.PreventUpdate
-        if active_mesh_tab != "dhexa" and triggered == "dhexa-active-plan-store":
+        if active_mesh_tab != "dhexa" and triggered_ids == {"dhexa-active-plan-store"}:
             raise dash.exceptions.PreventUpdate
 
         stations = stations_from_store_payload(stations_payload)
@@ -4866,9 +4904,10 @@ def register_model_building_callbacks(
                 topography_epsilon_km=topography_epsilon,
                 cuboids=cuboids,
             )
+            equivalent_regular_total_elements = None
             if is_dhexa:
                 metrics = dhexa_plan["metrics"]
-                metrics["reference_regular_cells_with_air"] = int(
+                equivalent_regular_total_elements = int(
                     metrics["reference_regular_nx"]
                     * metrics["reference_regular_ny"]
                     * meshgen_result["nz"]
@@ -5056,6 +5095,7 @@ def register_model_building_callbacks(
                         _dhexa_plan_summary(
                             dhexa_plan,
                             package_result.get("actual_final_elements"),
+                            equivalent_regular_total_elements,
                         ),
                         html.Div(
                             f"Global refinement: CUBOIDS; obs_site points: {obs_site_result['site_count']}.",
@@ -5073,10 +5113,10 @@ def register_model_building_callbacks(
             generated_metrics = {
                 "actual_final_elements": package_result.get("actual_final_elements"),
                 "elapsed_seconds": package_result["elapsed_seconds"],
-                "plan_mode": dhexa_plan.get("mode", "automatic"),
+                "plan": dhexa_plan,
                 "obs_site_count": obs_site_result["site_count"],
-                "cuboids": dhexa_plan["cuboids"],
                 "obs_site_template": obs_site_template if obs_site_enabled else None,
+                "equivalent_regular_total_elements": equivalent_regular_total_elements,
             }
         return _route_result(package_result["download"], status, generated_metrics)
     

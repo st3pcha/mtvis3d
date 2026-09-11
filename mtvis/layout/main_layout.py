@@ -4855,7 +4855,7 @@ def build_app_layout(
                                                                     ),
                                                                     html.Div(
                                                                         id="dhexa-actual-metrics",
-                                                                        children="Actual generated elements: — (makeDHexaMesh ещё не запускался).",
+                                                                        children="Actual generated D-Hexa total: — (makeDHexaMesh ещё не запускался).",
                                                                         style={"fontWeight": 600},
                                                                     ),
                                                                     html.Div(
