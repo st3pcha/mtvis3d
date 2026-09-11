@@ -1,5 +1,95 @@
 # ACTIVE_AREA
 
+## Active Revision 2026-09-12 - D-Hexa background policy selected
+
+Current state:
+- The automatic D-Hexa core/background target is now the characteristic
+  station spacing divided by `3`. This is an internal D-Hexa engineering
+  default, not a FEMTIC requirement or a Regular-style user control.
+- Production-relevant `global + automatic obs_site`, topography-off runs were
+  completed for the three unique new Silchar plans `/4`, `/3`, and `/2`.
+  The existing post-Z-center `/5` combined result remains the baseline.
+- Total/earth/air results are `/5 383536/303644/79892`, `/4
+  301509/239874/61635`, `/3 251839/199487/52352`, and `/2
+  172909/138485/34424`.
+- Actual nearest-neighbour path coverage favors `/3` as the coarsest balanced
+  candidate: all representative paths retain at least six surface cells;
+  `/2` drops the closest representative pair to four cells despite its larger
+  obs-site zone.
+- `/3` was selected because representative paths retain at least six actual
+  surface cells while total cells are `34.34%` below `/5`; `/2` dropped the
+  shortest representative path to four cells. Full report and retained
+  per-ratio inputs/VTKs are in `tmp/diagnostics/dhexa_ratio_sensitivity/`.
+- The earlier `/5` baseline VTK was not retained, so its actual path-cell
+  counts were not fabricated or replaced with an analytical proxy.
+
+## Active Revision 2026-09-11 - Automatic global CUBOID Z-center
+
+Current state:
+- The current 40-EDI Silchar callback plan was regenerated from raw periods
+  `0.06309148264984227..6309.148264984227 s`: `10 x 10 x 44` earth cells,
+  eight global cuboids, station spacing `4.851922810 km`, and rough earth
+  estimate `47408`.
+- The planner's previous `c = 2 * refinement_depth` at common `Z=0` meant that
+  `c/2` was the intended earth bottom and the same thickness was mirrored into
+  air. Automatic plans now use `Z = min(intended_bottom / 2)` and
+  `c = 2 * (intended_bottom - Z)`. Every old earth bottom, surface inclusion,
+  horizontal geometry, `lh`, and subdivision level is preserved.
+- Manual global center/c and custom obs-site settings remain literal. The
+  estimator, `station_spacing / 5`, and final finest-target policy were not
+  changed.
+
+Controlled executable evidence (flat/no topography, same serialized inputs):
+- Current global: `406948` total, `292052` earth, `114896` air; candidate:
+  `349384 / 287900 / 61484` (`-14.15%` total, `-46.49%` air).
+- Current global+obs: `432532 / 307796 / 124736`; candidate:
+  `383536 / 303644 / 79892` (`-11.33%` total, `-35.95%` air).
+- Minimum horizontal edges stayed `0.892690429688 km` global and
+  `0.446298828125 km` with obs. Actual refinement reached every previous
+  intended earth bottom; all global/obs horizontal levels were unchanged.
+- Exact serialized inputs and full metrics are in
+  `tmp/diagnostics/current_dhexa_z_center/`.
+
+Validation:
+- Focused planner tests: `18 passed`; changed files compile; diff check passed.
+
+Remaining:
+- The unchanged rough estimate `47408` still materially underestimates the new
+  same-provenance actual global earth count `287900`.
+- Do not continue automatically into estimator work or final finest-target
+  policy.
+
+## Active Revision 2026-09-11 - D-Hexa estimator/provenance contract
+
+Current state:
+- A fresh 40-EDI Silchar production callback chain with raw periods
+  `0.06309148264984227..6309.148264984227 s`, rho `100 Ohm m`, and depth
+  factor `4` produces an automatic `10 x 10 x 44` earth plan with eight global
+  cuboids and a rough estimate of `47408` earth cells.
+- The rough estimate is global-CUBOIDS-only and excludes air, obs-site
+  refinement, node-expanded membership, and 2:1 balancing. The UI no longer
+  presents it as a total or computes savings against a total Regular grid.
+- Generated counts are total element counts. They retain the complete active
+  plan, normalized obs enabled/template state, and the same-generation
+  equivalent Regular total. A changed plan or obs state marks the old result
+  as previous/stale and suppresses its percentage comparison.
+- The saved post-lh actuals (`411042` global-only / `436368` global+obs) belong
+  to the older serialized `15 x 11 x 33` earth plan, not the current raw-period
+  UI plan. Its exact-input earth estimate is reproducibly `444879`; the older
+  displayed `366687` is not reproducible from that serialized input.
+- Same-plan old-baseline comparison: `444879` estimated earth cells versus
+  `289506` actual earth cells, an overestimate of `155373` (`53.7%`). The
+  estimator was not expanded into a makeDHexaMesh simulation.
+
+Validation:
+- Focused planner/callback-state tests: `27 passed`.
+- Changed modules compile; UTF-8 scan passed.
+
+Remaining:
+- The current `47408` live-plan estimate has no same-provenance generated
+  actual yet. Regenerate before judging its accuracy.
+- Do not continue into Z-center or finest-target policy changes.
+
 ## Active Revision 2026-09-11 - Serializer-safe automatic D-Hexa lh
 
 Current state:

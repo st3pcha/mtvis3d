@@ -2,6 +2,8 @@ import numpy as np
 import pytest
 
 from mtvis.dhexa_planner import (
+    _estimate_cells,
+    _shift_automatic_cuboids_down,
     automatic_lh_interval_km,
     attainable_horizontal_edge_km,
     cuboid_plan_view_polygon,
@@ -60,12 +62,42 @@ def test_plan_dhexa_uses_reference_vertical_spacing_for_c():
 
     plan = plan_dhexa_mesh(reference)
     depth_edges = np.r_[0.0, np.cumsum(reference["dz"])]
+    center_z_km = plan["cuboids"]["center_z_km"]
+    expected_bottoms_km = []
 
     for cuboid in plan["cuboids"]["items"]:
         limit_m = cuboid["expected_edge_km"] * 1000.0
         indices = np.flatnonzero(reference["dz"] <= limit_m * (1.0 + 1.0e-12))
         expected_depth_m = depth_edges[int(indices[-1] + 1)] if indices.size else depth_edges[1]
-        assert cuboid["c_km"] == pytest.approx(2.0 * expected_depth_m / 1000.0)
+        expected_bottom_km = expected_depth_m / 1000.0
+        expected_bottoms_km.append(expected_bottom_km)
+        assert center_z_km + cuboid["c_km"] / 2.0 == pytest.approx(
+            expected_bottom_km
+        )
+        assert center_z_km - cuboid["c_km"] / 2.0 <= 0.0
+        assert cuboid["c_km"] > 0.0
+
+    assert center_z_km == pytest.approx(min(expected_bottoms_km) / 2.0)
+
+
+def test_automatic_vertical_shift_changes_only_center_and_c():
+    cuboids = [
+        {"a_km": 1.0, "b_km": 2.0, "c_km": 8.0, "lh_km": 0.5, "subdivision_level": 3},
+        {"a_km": 3.0, "b_km": 4.0, "c_km": 20.0, "lh_km": 1.0, "subdivision_level": 2},
+    ]
+    horizontal = [
+        {name: item[name] for name in ("a_km", "b_km", "lh_km", "subdivision_level")}
+        for item in cuboids
+    ]
+
+    center_z_km = _shift_automatic_cuboids_down(cuboids)
+
+    assert center_z_km == pytest.approx(2.0)
+    assert [item["c_km"] for item in cuboids] == pytest.approx([4.0, 16.0])
+    assert [
+        {name: item[name] for name in ("a_km", "b_km", "lh_km", "subdivision_level")}
+        for item in cuboids
+    ] == horizontal
 
 
 def test_plan_dhexa_is_deterministic_and_economical_for_deep_profile():
@@ -96,11 +128,12 @@ def test_manual_plan_reports_attainable_edge_and_keeps_custom_values():
     cuboids = automatic["cuboids"]
     custom = {
         **cuboids,
+        "center_z_km": 12.345,
         "items": [
             {
                 "a_km": item["a_km"],
                 "b_km": item["b_km"],
-                "c_km": item["c_km"],
+                "c_km": item["c_km"] + 0.125,
                 "lh_km": item["lh_km"] * 1.1,
             }
             for item in cuboids["items"]
@@ -110,6 +143,10 @@ def test_manual_plan_reports_attainable_edge_and_keeps_custom_values():
     manual = evaluate_dhexa_plan(automatic, custom)
 
     assert manual["mode"] == "manual"
+    assert manual["cuboids"]["center_z_km"] == pytest.approx(12.345)
+    assert [item["c_km"] for item in manual["cuboids"]["items"]] == pytest.approx(
+        [item["c_km"] for item in custom["items"]]
+    )
     assert manual["cuboids"]["items"][0]["lh_km"] == pytest.approx(
         custom["items"][0]["lh_km"]
     )
@@ -192,6 +229,33 @@ def test_automatic_global_and_obs_lh_remain_interior_after_export():
     for item, serialized_lh in zip(template["items"], serialized_obs_lh):
         assert item["lh_lower_boundary_km"] < serialized_lh
         assert serialized_lh < item["lh_upper_boundary_km"]
+
+
+def test_rough_estimator_uses_the_safe_lh_desired_dyadic_level():
+    automatic = plan_dhexa_mesh(_reference_model())
+    cuboids = automatic["cuboids"]
+    manual_input = {
+        **cuboids,
+        "items": [
+            {
+                name: item[name]
+                for name in ("a_km", "b_km", "c_km", "lh_km")
+            }
+            for item in cuboids["items"]
+        ],
+    }
+
+    manual = evaluate_dhexa_plan(automatic, manual_input)
+
+    assert automatic["metrics"]["estimated_final_cells"] == _estimate_cells(
+        automatic["initial_model"], automatic["cuboids"]
+    )
+    assert manual["metrics"]["estimated_final_cells"] == automatic["metrics"][
+        "estimated_final_cells"
+    ]
+    assert manual["cuboids"]["items"][0]["expected_edge_km"] == pytest.approx(
+        automatic["cuboids"]["items"][0]["expected_edge_km"]
+    )
 
 
 def test_obs_site_automatic_template_is_local_nested_and_one_level_finer():

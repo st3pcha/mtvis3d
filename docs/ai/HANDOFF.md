@@ -1,5 +1,133 @@
 # HANDOFF
 
+## Checkpoint 2026-09-12 - D-Hexa background policy `/3`
+
+- Current automatic D-Hexa core/background resolution is characteristic
+  station spacing divided by `3`. It is an internal engineering default, not
+  a FEMTIC requirement, not a Regular-style user control, and has no dependency
+  on `ws-cells-between-points`.
+- Ran only the three new unique production-relevant combined cases `/4`, `/3`,
+  and `/2`; reused the post-Z-center `/5` baseline metrics. Topography remained
+  off and production planner/safe-lh/Z-center/obs-site logic was unchanged.
+- Retained separate inputs, logs, `MeshData.vtk`, plans, and results under
+  `tmp/diagnostics/dhexa_ratio_sensitivity/ratio_{4,3,2}/`.
+- Total active-cell reductions versus `/5` are `/4 -21.39%`, `/3 -34.34%`,
+  and `/2 -54.92%`.
+- Actual representative NN-path coverage supports `/3`, not `/2`, as the
+  coarsest balanced candidate: `/3` retains 6/9/9/8 intersected surface cells
+  for min/Q25/median/Q75, while `/2` retains 4/6/7/6. Larger `/2` obs zones
+  increase geometric coverage but do not compensate for its coarser local edge.
+- `/3` was selected: it retained at least six actual cells on representative
+  NN paths while reducing total cells by `34.34%` versus `/5`; `/2` dropped the
+  shortest representative path to four cells and was considered too coarse. See
+  `tmp/diagnostics/dhexa_ratio_sensitivity/REPORT.md` for the complete report.
+- The patched production Silchar callback chain serializes byte-for-byte to the
+  saved `/3` candidate: `meshgen.inp` SHA-256 `a95dfd7e446c96925611c7a39868f5e63d931e1b66e7f67672a33b4277b6b712`
+  and `obs_site.dat` SHA-256 `a6b613668a1dcf75ce8eb9df8720453cfd742f9495cae07d4eab4f754ff97039`.
+- Focused validation: planner `18 passed`; D-Hexa callback/dependency tests
+  `11 passed`.
+
+## Checkpoint 2026-09-11 - Automatic global CUBOID shifted below surface
+
+Implemented:
+- Confirmed from planner code that the old automatic `c/2` was each level's
+  intended earth bottom at common `Z=0`.
+- Automatic global CUBOIDS now derive the maximal safe common downward center,
+  `Z = min(bottom/2)`, and shorten each `c` to preserve its old bottom and keep
+  the surface inside. No arbitrary offset is used.
+- Manual center/c, custom obs-site, `a/b/lh/levels`, the rough estimator,
+  `station_spacing / 5`, and finest-target policy are unchanged.
+
+Current versus candidate Silchar executable results:
+- Global: `406948 / 292052 / 114896` total/earth/air versus
+  `349384 / 287900 / 61484`.
+- Global+obs: `432532 / 307796 / 124736` versus
+  `383536 / 303644 / 79892`.
+- Air fell by `53412` (`46.49%`) global and `44844` (`35.95%`) combined;
+  totals fell by `57564` (`14.15%`) and `48996` (`11.33%`).
+- Minimum horizontal edges stayed `0.892690429688 km` global and
+  `0.446298828125 km` combined. Executable coverage checks reached every old
+  intended earth bottom.
+
+Validation:
+- Focused planner tests: `18 passed`; changed files compile; diff check passed.
+- Full inputs/results: `tmp/diagnostics/current_dhexa_z_center/`.
+
+Remaining:
+- The unchanged `47408` rough earth estimate remains inaccurate versus the new
+  same-provenance actual global earth count `287900`.
+- Estimator and final finest-target policy remain separate follow-up stages.
+
+## Checkpoint 2026-09-11 - D-Hexa estimator/provenance contract fixed
+
+Implemented:
+- Reproduced the current Silchar automatic plan through production callbacks:
+  raw Tmin/Tmax `0.06309148264984227/6309.148264984227 s`, rho `100 Ohm m`,
+  depth factor `4`, station spacing `4.851922810 km`, initial `10 x 10 x 44`,
+  eight cuboids, safe finest `lh=1.410146484375 km`, 40 stations, and rough
+  estimate `47408` earth cells.
+- Made the preview contract explicit: the internal reference envelope and
+  rough estimate are earth-only; the estimate is global-only and excludes
+  obs-site and balancing. Removed its ambiguous savings percentage.
+- Generated metrics now retain the complete active plan, normalized obs state,
+  and same-generation equivalent Regular total. Plan or obs changes mark the
+  old actual as stale; total-vs-total savings are shown only for a match.
+- Confirmed the saved `411042/436368` actuals came from an older
+  `15 x 11 x 33` earth plan. Its serialized input reproduces `444879` estimated
+  earth cells, not the historical displayed `366687`.
+
+Validation:
+- Focused planner/callback-state tests: `27 passed`.
+- Changed modules compile; UTF-8 scan passed.
+
+Accuracy/provenance:
+- Old same-plan global comparison: estimate `444879` earth versus actual
+  `289506` earth, `+155373` / `+53.7%`.
+- Old generated combined total `436368` versus equivalent Regular total
+  `721600` is `39.5%` smaller.
+- Current live-plan estimate `47408` cannot be compared to those actuals; a new
+  generation is required. Estimator internals, Z-center, and finest-target
+  policy were not changed.
+
+## Checkpoint 2026-09-11 - Live D-Hexa slice redraw fixed
+
+Implemented:
+- Confirmed through the real Dash update endpoint that rho/Tmax changes already
+  produced new automatic and active/evaluated D-Hexa plans.
+- Fixed the slice trigger guard that inspected only `ctx.triggered_id`. When
+  Regular preview and active D-Hexa plan updates were coalesced, the preview ID
+  appeared first and incorrectly caused `PreventUpdate` with a new plan present.
+- Preview-only updates are still ignored while D-Hexa is active; D-Hexa-only
+  updates are still ignored while Regular is active. Manual cuboids remain
+  literal while their evaluated domain and slices follow shared physical state.
+
+Validation:
+- Live callback regression covers rho, Tmax, background Regular isolation,
+  latest-plan tab switching, and manual-plan reevaluation without a tab switch.
+- Focused callback-state tests: `8 passed`.
+
+## Checkpoint 2026-09-11 - Raw import period bounds verified
+
+Implemented:
+- EDI import now populates `dat-period-min/max` with the exact global raw
+  impedance-period bounds instead of expanding them to decade boundaries.
+- The selected period controls remain the only input range for shared physical
+  recommendations; there is no shared-store-to-controls callback cycle.
+- Planned slices consume `dhexa-active-plan-store` and use its current initial
+  model and evaluated automatic/manual cuboids; the later checkpoint records
+  the coalesced-trigger gate fix required for reliable live redraw.
+- The completed automatic `lh`, cuboid, obs-site, estimator, and Z-center logic
+  was not changed.
+
+Silchar verification:
+- 40 stations; raw `fmin=0.0001585 Hz`, `fmax=15.85 Hz`, hence
+  `Tmin=0.06309148264984227 s`, `Tmax=6309.148264984227 s`.
+- Production callback invocation confirmed that physically effective Tmin,
+  Tmax, and rho changes alter the automatic plan and D-Hexa slice figures;
+  D-Hexa-only plan events leave Regular unchanged.
+- Focused helper/callback tests: `32 passed`; changed helper compilation and
+  `mtvis.app` import passed.
+
 ## Checkpoint 2026-09-11 - Serializer-safe automatic D-Hexa lh
 
 Implemented:

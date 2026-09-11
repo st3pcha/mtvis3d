@@ -459,7 +459,7 @@ def test_station_store_payload_roundtrip_supports_east_north_aliases():
     assert restored[0].y == -250.0
 
 
-def test_recommend_dat_period_grid_keeps_exact_decade_maximum():
+def test_recommend_dat_period_grid_keeps_raw_data_bounds():
     station = StationData(
         name="ST01",
         lat=0.0,
@@ -469,19 +469,19 @@ def test_recommend_dat_period_grid_keeps_exact_decade_maximum():
         z=0.0,
         frequencies=[
             FrequencyData(
-                period=10.0,
-                zxy=ComponentData(10.0, Component.ZXY, 1.0, 0.0, 0.1),
+                period=12.5,
+                zxy=ComponentData(12.5, Component.ZXY, 1.0, 0.0, 0.1),
             ),
             FrequencyData(
-                period=10000.0,
-                zxy=ComponentData(10000.0, Component.ZXY, 1.0, 0.0, 0.1),
+                period=9876.5,
+                zxy=ComponentData(9876.5, Component.ZXY, 1.0, 0.0, 0.1),
             ),
         ],
     )
 
     result = helpers._recommend_dat_period_grid([station])
-    assert result["period_min"] == 10.0
-    assert result["period_max"] == 10000.0
+    assert result["period_min"] == 12.5
+    assert result["period_max"] == 9876.5
     assert result["periods_per_decade"] == 5.0
 
 

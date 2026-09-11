@@ -1,4 +1,9 @@
+import pytest
+
 from mtvis.app import app
+from mtvis.io_parsers import project_stations_to_model_xy_m
+from mtvis.model_building_helpers import _recommend_ws_parameters, stations_to_store_payload
+from mtvis.mt_data_structures import Component, ComponentData, FrequencyData, StationData
 
 
 def _callback(output_fragment):
@@ -14,6 +19,106 @@ def _dependencies(callback, kind):
         (item["id"], item["property"])
         for item in callback[kind]
     }
+
+
+def _callback_function(output_fragment):
+    return _callback(output_fragment)["callback"].__wrapped__
+
+
+def _live_chain_fixture():
+    stations = []
+    for index, (east, north) in enumerate(
+        ((0.0, 0.0), (5000.0, 0.0), (0.0, 5000.0), (5000.0, 5000.0))
+    ):
+        frequencies = [
+            FrequencyData(
+                period=period,
+                zxy=ComponentData(period, Component.ZXY, 1.0, 0.0, 0.1),
+            )
+            for period in (1.0, 1000.0)
+        ]
+        stations.append(
+            StationData(
+                name=f"S{index}",
+                lat=24.8 + north / 1_000_000.0,
+                lon=92.8 + east / 1_000_000.0,
+                x=east,
+                y=north,
+                z=0.0,
+                frequencies=frequencies,
+            )
+        )
+
+    projection = project_stations_to_model_xy_m(stations=stations, model_epsg=None)
+    for station, east, north in zip(
+        stations, projection["east"], projection["north"]
+    ):
+        station.x = float(east)
+        station.y = float(north)
+
+    parameters = _recommend_ws_parameters(
+        stations,
+        default_rho=100.0,
+        cells_between_points=5.0,
+    )
+    return (
+        stations_to_store_payload(stations),
+        {"short_period_pd_q10": parameters["short_period_pd_q10"]},
+        parameters,
+    )
+
+
+def _run_automatic_plan_chain(payload, meta, parameters, *, rho, period_max):
+    shared = _callback_function("shared-physical-recommendations-store.data")(
+        payload,
+        meta,
+        1.0,
+        period_max,
+        rho,
+        2.0,
+        parameters["local_origin_east"],
+        parameters["local_origin_north"],
+    )
+    reference = _callback_function("dhexa-reference-parameters-store.data")(
+        shared, payload
+    )
+    automatic = _callback_function("dhexa-plan-store.data")(reference, payload)
+    active = _callback_function("dhexa-active-plan-store.data")(
+        "automatic", automatic, [], 0.0, 0.0, 0.0, 0.0
+    )[0]
+    return automatic, active
+
+
+def _post_slice_update(client, payload, plan, active_tab, changed_properties):
+    output = next(
+        key for key in app.callback_map if "ws-slice-xy-title.children" in key
+    )
+    outputs = [
+        {"id": "ws-slice-xy-graph", "property": "figure"},
+        {"id": "ws-slice-xz-graph", "property": "figure"},
+        {"id": "ws-slice-yz-graph", "property": "figure"},
+        {"id": "ws-slice-xy-title", "property": "children"},
+        {"id": "ws-slice-xz-title", "property": "children"},
+        {"id": "ws-slice-yz-title", "property": "children"},
+    ]
+    inputs = [
+        {"id": "edi-stations-store", "property": "data", "value": payload},
+        {"id": "ws-preview-model-store", "property": "data", "value": None},
+        {"id": "slice-zoom-core-chip", "property": "checked", "value": False},
+        {"id": "edi-station-label-mode", "property": "value", "value": "no_labels"},
+        {"id": "dhexa-active-plan-store", "property": "data", "value": plan},
+        {"id": "mesh-strategy-tabs", "property": "value", "value": active_tab},
+    ]
+    return client.post(
+        "/_dash-update-component",
+        json={
+            "output": output,
+            "outputs": outputs,
+            "inputs": inputs,
+            "state": [],
+            "changedPropIds": changed_properties,
+        },
+    )
 
 
 def _component_text(value):
@@ -36,6 +141,126 @@ def test_strategy_tab_only_drives_explicit_preview_callbacks():
     assert "regular-export-controls.style" in affected_outputs
     assert any(output.startswith("model-building-graph.figure@") for output in affected_outputs)
     assert any("ws-slice-xy-graph.figure" in output for output in affected_outputs)
+
+    slices = _callback("ws-slice-xy-graph.figure")
+    assert ("dhexa-active-plan-store", "data") in _dependencies(slices, "inputs")
+
+
+@pytest.mark.parametrize(
+    ("new_rho", "new_period_max"),
+    ((400.0, 1000.0), (100.0, 250.0)),
+)
+def test_live_dhexa_plan_change_redraws_slices_without_tab_switch(
+    new_rho, new_period_max
+):
+    payload, meta, parameters = _live_chain_fixture()
+    old_automatic, old_active = _run_automatic_plan_chain(
+        payload, meta, parameters, rho=100.0, period_max=1000.0
+    )
+    new_automatic, new_active = _run_automatic_plan_chain(
+        payload, meta, parameters, rho=new_rho, period_max=new_period_max
+    )
+
+    assert new_automatic != old_automatic
+    assert new_active != old_active
+    assert (
+        new_active["metrics"]["estimated_final_cells"]
+        != old_active["metrics"]["estimated_final_cells"]
+    )
+
+    client = app.server.test_client()
+    old_slices = _post_slice_update(
+        client,
+        payload,
+        old_active,
+        "dhexa",
+        ["dhexa-active-plan-store.data"],
+    )
+    live_slices = _post_slice_update(
+        client,
+        payload,
+        new_active,
+        "dhexa",
+        ["ws-preview-model-store.data", "dhexa-active-plan-store.data"],
+    )
+    switched_slices = _post_slice_update(
+        client,
+        payload,
+        new_active,
+        "dhexa",
+        ["mesh-strategy-tabs.value"],
+    )
+
+    assert old_slices.status_code == 200
+    assert live_slices.status_code == 200
+    assert live_slices.data != old_slices.data
+    assert switched_slices.status_code == 200
+    assert switched_slices.get_json()["response"] == live_slices.get_json()["response"]
+
+
+def test_regular_ignores_dhexa_only_slice_update():
+    payload, meta, parameters = _live_chain_fixture()
+    _, active = _run_automatic_plan_chain(
+        payload, meta, parameters, rho=400.0, period_max=1000.0
+    )
+
+    response = _post_slice_update(
+        app.server.test_client(),
+        payload,
+        active,
+        "regular",
+        ["dhexa-active-plan-store.data"],
+    )
+
+    assert response.status_code == 204
+
+
+def test_manual_dhexa_keeps_cuboids_but_redraws_evaluated_domain():
+    payload, meta, parameters = _live_chain_fixture()
+    old_automatic, _ = _run_automatic_plan_chain(
+        payload, meta, parameters, rho=100.0, period_max=1000.0
+    )
+    new_automatic, _ = _run_automatic_plan_chain(
+        payload, meta, parameters, rho=400.0, period_max=1000.0
+    )
+    cuboids = old_automatic["cuboids"]
+    rows = [
+        {name: item[name] for name in ("a_km", "b_km", "c_km", "lh_km")}
+        for item in cuboids["items"]
+    ]
+    evaluate = _callback_function("dhexa-active-plan-store.data")
+    controls = (
+        rows,
+        cuboids["center_x_km"],
+        cuboids["center_y_km"],
+        cuboids["center_z_km"],
+        cuboids["rotation_deg"],
+    )
+    old_active = evaluate("manual", old_automatic, *controls)[0]
+    new_active = evaluate("manual", new_automatic, *controls)[0]
+
+    assert [
+        {name: item[name] for name in ("a_km", "b_km", "c_km", "lh_km")}
+        for item in new_active["cuboids"]["items"]
+    ] == rows
+    assert new_active["initial_model"] != old_active["initial_model"]
+
+    old_slices = _post_slice_update(
+        app.server.test_client(),
+        payload,
+        old_active,
+        "dhexa",
+        ["dhexa-active-plan-store.data"],
+    )
+    new_slices = _post_slice_update(
+        app.server.test_client(),
+        payload,
+        new_active,
+        "dhexa",
+        ["ws-preview-model-store.data", "dhexa-active-plan-store.data"],
+    )
+    assert new_slices.status_code == 200
+    assert new_slices.data != old_slices.data
 
 
 def test_recommendations_do_not_overwrite_manual_global_or_custom_obs_rows():
@@ -77,6 +302,20 @@ def test_recommendations_do_not_overwrite_manual_global_or_custom_obs_rows():
     assert ("obs-site-auto-template-store", "data") not in _dependencies(custom_obs, "inputs")
 
 
+def test_automatic_dhexa_core_target_is_one_third_characteristic_spacing():
+    payload, meta, parameters = _live_chain_fixture()
+
+    automatic, _ = _run_automatic_plan_chain(
+        payload, meta, parameters, rho=100.0, period_max=1000.0
+    )
+
+    spacing_km = automatic["metrics"]["station_spacing_km"]
+    expected_target_km = round(100.0 * spacing_km / 3.0) / 100.0
+    assert automatic["metrics"]["core_resolution_km"] == pytest.approx(
+        expected_target_km
+    )
+
+
 def test_generation_uses_current_selected_plans_and_only_button_triggers_it():
     generation = _callback("dhexa-generated-metrics-store.data")
     dhexa_validation = _callback("dhexa-generate-button.disabled")
@@ -95,6 +334,81 @@ def test_generation_uses_current_selected_plans_and_only_button_triggers_it():
     assert ("dhexa-active-plan-store", "data") in state
     assert ("obs-site-enabled", "checked") in state
     assert ("obs-site-active-template-store", "data") in state
+
+
+def test_summary_estimate_follows_automatic_and_manual_active_plan():
+    payload, meta, parameters = _live_chain_fixture()
+    automatic, active = _run_automatic_plan_chain(
+        payload, meta, parameters, rho=100.0, period_max=1000.0
+    )
+    summary = _callback_function("dhexa-active-plan-store.data")
+
+    automatic_text = _component_text(
+        summary("automatic", automatic, [], 0.0, 0.0, 0.0, 0.0)[1]
+    )
+    assert (
+        f"Rough D-Hexa earth-cell estimate: "
+        f"{active['metrics']['estimated_final_cells']:,}"
+    ) in automatic_text
+
+    cuboids = automatic["cuboids"]
+    rows = [
+        {
+            "a_km": item["a_km"],
+            "b_km": item["b_km"],
+            "c_km": item["c_km"],
+            "lh_km": item["lh_km"] * 1.5,
+        }
+        for item in cuboids["items"]
+    ]
+    manual, manual_summary, _ = summary(
+        "manual",
+        automatic,
+        rows,
+        cuboids["center_x_km"],
+        cuboids["center_y_km"],
+        cuboids["center_z_km"],
+        cuboids["rotation_deg"],
+    )
+    manual_text = _component_text(manual_summary)
+    assert manual["metrics"]["estimated_final_cells"] != active["metrics"][
+        "estimated_final_cells"
+    ]
+    assert (
+        f"Rough D-Hexa earth-cell estimate: "
+        f"{manual['metrics']['estimated_final_cells']:,}"
+    ) in manual_text
+
+
+def test_generated_total_is_current_only_for_the_same_plan_and_obs_state():
+    payload, meta, parameters = _live_chain_fixture()
+    _, old_plan = _run_automatic_plan_chain(
+        payload, meta, parameters, rho=100.0, period_max=1000.0
+    )
+    _, new_plan = _run_automatic_plan_chain(
+        payload, meta, parameters, rho=400.0, period_max=1000.0
+    )
+    obs_template = _callback_function("obs-site-auto-template-store.data")(
+        old_plan, payload
+    )[0]
+    generated = {
+        "actual_final_elements": 436_368,
+        "plan": old_plan,
+        "obs_site_count": 40,
+        "obs_site_template": obs_template,
+        "equivalent_regular_total_elements": 721_600,
+    }
+    actual_text = _callback_function("dhexa-actual-metrics.children")
+
+    current = actual_text(generated, old_plan, True, obs_template)
+    changed_plan = actual_text(generated, new_plan, True, obs_template)
+    changed_obs = actual_text(generated, old_plan, False, obs_template)
+
+    assert "D-Hexa is 39.5% smaller" in current
+    assert "global + obs-site" in current
+    assert "Previous generated D-Hexa total" in changed_plan
+    assert "stale" in changed_plan
+    assert "stale" in changed_obs
 
 
 def test_dhexa_summary_names_the_internal_reference_unambiguously():
@@ -137,5 +451,10 @@ def test_dhexa_summary_names_the_internal_reference_unambiguously():
     }
 
     text = _component_text(_dhexa_plan_summary(plan))
-    assert "Internal D-Hexa reference envelope: 100" in text
+    assert "characteristic station spacing" in text
+    assert "Automatic D-Hexa core/background target" in text
+    assert "temporary spacing heuristic" not in text
+    assert "Internal D-Hexa reference envelope: 100 earth cells" in text
+    assert "Rough D-Hexa earth-cell estimate: 80" in text
+    assert "%" not in text
     assert "Reference Regular" not in text
