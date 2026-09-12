@@ -1,5 +1,90 @@
 # HANDOFF
 
+## Checkpoint 2026-09-12 - Regular geographic relief exact-point sampling
+
+- Regular geographic relief now projects every retained lon/lat source node to
+  the station/model EPSG and samples the actual Regular cell centers from that
+  scattered surface. The rectilinear Regular mesh itself is unchanged.
+- One `matplotlib.tri` triangulation is shared by elevation and water-depth
+  sampling. SciPy 1.15.3 is installed locally but is not declared in
+  `requirements.txt`, so no new production dependency was added. Outside the
+  convex hull, the nearest boundary edge is continued linearly and never
+  returns NaN. Adaptive mode still replaces a center value when at least four
+  exact projected source points fall inside the actual model cell.
+- Projected topography, relief-off Regular generation, taper/ocean/air rules,
+  station XY placement, and the D-Hexa preparation/serialization path remain
+  on their existing branches.
+- Silchar (`rho=500`, `T=0.1..6309.148 s`, depth factor 4, cells-between 5,
+  adaptive, taper 0, sea) retained identical `223 x 98 x 48` Regular
+  X/Y/earth geometry. OLD/NEW exact-reference core RMS is
+  `32.764/3.455 m`; median `4.949/~0 m`; P95 `74.799/~0 m`; max
+  `241.724/171.288 m`. Station-cell RMS is `25.789/0.833 m`, max
+  `129.396/3.057 m`. The rare core maximum is a triangulation/fallback
+  definition residual; SciPy `LinearNDInterpolator` and matplotlib choose a
+  different diagonal at a small number of cells.
+- Occupancy changed in 19674 columns and 38/40 station-owning columns; maximum
+  top-layer index change is 18. Air cells changed `498776 -> 467719`; the
+  land-only source has zero ocean cells before and after. Production station-Z
+  calculation changed all 40 stations, median `67.596 m`, max `110.404 m`,
+  while horizontal cell assignment remained identical.
+- Validation: full changed Regular/D-Hexa helper suites `109 passed`; compile,
+  UTF-8 scan, and `git diff --check` passed (line-ending warnings only).
+
+## Checkpoint 2026-09-12 - D-Hexa performance audit and safe optimization
+
+- Added exact serialized-geometry fingerprinting and one-entry process-local
+  reuse of the last successful D-Hexa outputs. Identical geometry, error-floor
+  changes, control/export-only changes, and Regular-only state now avoid an
+  executable rerun; geometry/topo/obs/executable changes invalidate.
+- Candidate generation is isolated and atomic with respect to cache state:
+  failures preserve the previous successful directory, successful misses
+  replace it, and old artifacts are cleaned.
+- D-Hexa ZIP now uses deflate level 3 after exact pointwise Silchar measurement:
+  4.648 s / 23.023 MB at level 6, 1.914 s / 26.349 MB at level 3, and
+  0.562 s / 159.211 MB stored. Regular compression is unchanged.
+- One controlled `/3` cold run plus warm reuse measured 20.269 s versus
+  1.750 s; warm skipped the 18.306 s executable and repeat VTK parse. All
+  archive members and retained geometry outputs were byte-identical; both
+  paths reported 251839 cells.
+- Bundled binary is 64-bit MinGW GCC 13.2 C++, serial by import/symbol evidence,
+  and contains optimization artifacts. Source/build files are absent, so no
+  binary replacement or parallel rewrite was attempted.
+- Full report: `docs/ai/DHEXA_PERFORMANCE_AUDIT.md`.
+
+## Checkpoint 2026-09-12 - Current completed D-Hexa state
+
+- `/3 D-Hexa background policy`: the automatic core/background target is the
+  characteristic station spacing divided by three; the production serializer
+  reproduces the retained `/3` candidate byte-for-byte.
+- `safe lh`: automatic global and `obs_site` levels serialize a deterministic
+  value safely inside the strict child-stop/parent-split interval while manual
+  values remain literal.
+- `automatic Z-center`: automatic global cuboids are shifted downward to the
+  maximal safe common center, preserving their intended earth bottoms while
+  reducing unnecessary air refinement.
+- `obs_site`: disabled, automatic, and custom refinement paths, shared station
+  selection, local FEMTIC coordinates, serialization, planning, and provenance
+  handling are complete.
+- `D-Hexa point-by-point geographic relief projection`: every geographic
+  relief point is projected into the D-Hexa EPSG before serialization; the
+  real Silchar exact-point horizontal residual is now approximately zero.
+- `corrected rough estimator`: the estimate now counts the generated air and
+  node-touching quadtree partitions for the global cuboids. It is explicitly a
+  rough global total; `obs_site` and residual makeDHexaMesh balancing remain
+  excluded.
+- `current Regular vs actual D-Hexa comparison`: for the current pointwise
+  relief run, D-Hexa versus colleague RMS is `79.15 m` on the station bbox,
+  `61.73 m` at 40 station positions, `166.60 m` on the source-topography bbox,
+  and `261.14 m` over the full overlap. The remaining mismatch is consistent
+  with different relief density, IDW settings, coverage, and mesh geometry.
+
+## NEXT TASKS
+
+A. D-Hexa generation/export performance audit
+B. Regular geographic-relief approximation audit
+C. Final mtvis vs colleague comparison
+D. Final stabilization/merge
+
 ## Checkpoint 2026-09-12 - D-Hexa geographic topography point projection
 
 - Fixed the confirmed D-Hexa geographic-relief positioning defect. The shared

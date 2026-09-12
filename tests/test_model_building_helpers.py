@@ -57,6 +57,174 @@ def test_run_make_dhexa_mesh_package(monkeypatch, tmp_path):
     assert result["archive_seconds"] >= 0.0
 
 
+@pytest.fixture
+def cached_dhexa_runner(monkeypatch, tmp_path):
+    from mtvis.callbacks.model_building_callbacks import (
+        _clear_dhexa_geometry_cache,
+        _run_make_dhexa_mesh_package,
+    )
+
+    _clear_dhexa_geometry_cache()
+    executable_path = tmp_path / "makeDHexaMesh.exe"
+    executable_path.write_bytes(b"test executable")
+    calls = []
+    failures = set()
+
+    def fake_run(command, *, cwd, **kwargs):
+        meshgen = (cwd / "meshgen.inp").read_text(encoding="utf-8")
+        calls.append(meshgen)
+        if meshgen in failures:
+            return subprocess.CompletedProcess(command, 1, stdout="", stderr="failed")
+        for file_name in ("mesh.dat", "resistivity_block_iter0.dat"):
+            (cwd / file_name).write_text(
+                f"{file_name}:{meshgen}", encoding="utf-8"
+            )
+        (cwd / "MeshData.vtk").write_text(
+            "# vtk DataFile Version 2.0\nCELLS 7 0\n", encoding="utf-8"
+        )
+        if (cwd / "topo.xyz").is_file():
+            (cwd / "depth.vtk").write_text("depth", encoding="utf-8")
+        return subprocess.CompletedProcess(command, 0, stdout="completed", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    def run(files):
+        return _run_make_dhexa_mesh_package(
+            files,
+            executable_path=executable_path,
+            reuse_geometry=True,
+        )
+
+    run.executable_path = executable_path
+    yield run, calls, failures
+    _clear_dhexa_geometry_cache()
+
+
+def _cached_dhexa_inputs(**changes):
+    files = {
+        "meshgen.inp": "geometry A\n",
+        "obs_site.dat": "site A\n",
+        "observe.dat": "observe A\n",
+        "control.dat": "control A\n",
+    }
+    files.update(changes)
+    return files
+
+
+def test_dhexa_geometry_reuse_calls_executable_once_for_identical_input(
+    cached_dhexa_runner,
+):
+    run, calls, _ = cached_dhexa_runner
+
+    cold = run(_cached_dhexa_inputs())
+    warm = run(_cached_dhexa_inputs())
+
+    assert len(calls) == 1
+    assert cold["geometry_reused"] is False
+    assert warm["geometry_reused"] is True
+    assert warm["executable_seconds"] == 0.0
+
+
+def test_dhexa_geometry_reuse_rebuilds_export_only_files(cached_dhexa_runner):
+    run, calls, _ = cached_dhexa_runner
+    run(_cached_dhexa_inputs())
+
+    warm = run(_cached_dhexa_inputs(**{"observe.dat": "observe B\n"}))
+
+    with zipfile.ZipFile(
+        io.BytesIO(base64.b64decode(warm["download"]["content"]))
+    ) as archive:
+        assert archive.read("observe.dat") == b"observe B\n"
+    assert len(calls) == 1
+    assert warm["geometry_reused"] is True
+
+
+def test_dhexa_geometry_reuse_ignores_control_and_regular_only_changes(
+    cached_dhexa_runner,
+):
+    run, calls, _ = cached_dhexa_runner
+    run(_cached_dhexa_inputs())
+
+    # Regular-only state never enters the D-Hexa package inputs.
+    warm = run(_cached_dhexa_inputs(**{"control.dat": "control B\n"}))
+
+    assert len(calls) == 1
+    assert warm["geometry_reused"] is True
+
+
+def test_dhexa_geometry_reuse_invalidates_for_meshgen_change(cached_dhexa_runner):
+    run, calls, _ = cached_dhexa_runner
+    run(_cached_dhexa_inputs())
+
+    changed = run(_cached_dhexa_inputs(**{"meshgen.inp": "geometry B\n"}))
+
+    assert len(calls) == 2
+    assert changed["geometry_reused"] is False
+
+
+def test_dhexa_geometry_reuse_invalidates_for_topography_hash_change(
+    cached_dhexa_runner,
+):
+    run, calls, _ = cached_dhexa_runner
+    run(_cached_dhexa_inputs(**{"topo.xyz": "0 0 1\n"}))
+
+    changed = run(_cached_dhexa_inputs(**{"topo.xyz": "0 0 2\n"}))
+
+    assert len(calls) == 2
+    assert changed["geometry_reused"] is False
+
+
+def test_dhexa_geometry_reuse_invalidates_for_obs_site_change(cached_dhexa_runner):
+    run, calls, _ = cached_dhexa_runner
+    run(_cached_dhexa_inputs())
+
+    changed = run(_cached_dhexa_inputs(**{"obs_site.dat": "site B\n"}))
+
+    assert len(calls) == 2
+    assert changed["geometry_reused"] is False
+
+
+def test_dhexa_geometry_reuse_invalidates_for_executable_change(
+    cached_dhexa_runner,
+):
+    run, calls, _ = cached_dhexa_runner
+    run(_cached_dhexa_inputs())
+    run.executable_path.write_bytes(b"changed executable")
+    changed = run(_cached_dhexa_inputs())
+
+    assert len(calls) == 2
+    assert changed["geometry_reused"] is False
+
+
+def test_failed_dhexa_generation_does_not_replace_reusable_geometry(
+    cached_dhexa_runner,
+):
+    run, calls, failures = cached_dhexa_runner
+    run(_cached_dhexa_inputs())
+    failures.add("geometry B\n")
+
+    with pytest.raises(RuntimeError, match="failed"):
+        run(_cached_dhexa_inputs(**{"meshgen.inp": "geometry B\n"}))
+    recovered = run(_cached_dhexa_inputs())
+
+    assert len(calls) == 2
+    assert recovered["geometry_reused"] is True
+
+
+def test_successful_dhexa_generation_replaces_previous_reusable_geometry(
+    cached_dhexa_runner,
+):
+    run, calls, _ = cached_dhexa_runner
+    run(_cached_dhexa_inputs())
+    replacement = run(_cached_dhexa_inputs(**{"meshgen.inp": "geometry B\n"}))
+
+    old_again = run(_cached_dhexa_inputs())
+
+    assert replacement["geometry_reused"] is False
+    assert old_again["geometry_reused"] is False
+    assert calls == ["geometry A\n", "geometry B\n", "geometry A\n"]
+
+
 def test_make_dhexa_mesh_synthetic_land_relief_preserves_topology_and_axes():
     from mtvis.callbacks.model_building_callbacks import (
         _run_make_dhexa_mesh_package,

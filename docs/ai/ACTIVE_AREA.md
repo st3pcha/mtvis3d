@@ -1,5 +1,48 @@
 # ACTIVE_AREA
 
+## Active Revision 2026-09-12 - Regular geographic relief exact-point sampling
+
+Current state:
+- Geographic Regular relief uses exact pointwise EPSG projection followed by
+  direct scattered sampling on actual Regular cell centers. Adaptive cell means
+  use exact projected point containment; elevation and water depth share one
+  triangulation. Projected input and D-Hexa remain unchanged.
+- The existing matplotlib dependency supplies triangulation because SciPy is
+  installed locally but is not a declared production dependency. Outside-hull
+  queries continue the nearest boundary edge linearly without NaNs.
+- Silchar X/Y/earth geometry is identical at `223 x 98 x 48`. Exact-reference
+  RMS improved `32.764 -> 3.455 m` in the core and `25.789 -> 0.833 m` at
+  station cells; station-cell max improved `129.396 -> 3.057 m`.
+- Silchar occupancy changed in 19674 columns and 38/40 station columns; air
+  cells changed `498776 -> 467719`. All 40 station Z values changed (median
+  `67.596 m`, max `110.404 m`) with identical horizontal cell assignment.
+- Focused Regular/D-Hexa helper suites: `109 passed`; compile, UTF-8, and diff
+  checks passed.
+
+## Active Revision 2026-09-12 - D-Hexa performance audit and reuse
+
+Current state:
+- D-Hexa generation fingerprints exact `meshgen.inp`, `obs_site.dat`, optional
+  `topo.xyz`, and bundled executable bytes. Matching last-successful geometry
+  skips `makeDHexaMesh` and the repeat VTK cell-count read while rebuilding
+  current observe/control/archive outputs.
+- Cache is process-local, single-entry, locked, and backed by one managed
+  `TemporaryDirectory`. Failed candidates do not replace the last successful
+  state; successful misses replace and clean the previous state.
+- D-Hexa ZIP uses measured deflate level 3; Regular keeps its prior default.
+  Exact pointwise benchmark: 4.648 s / 23.023 MB at level 6 versus 1.914 s /
+  26.349 MB at level 3.
+- Controlled `/3` cold/warm: 20.269 s / 1.750 s, with 18.306 s executable time
+  cold and zero warm. All geometry/export members were byte-identical, with
+  251839 cells in both.
+- Full pipeline, duplicate-work, executable, archive, invalidation, identity,
+  and risk report: `docs/ai/DHEXA_PERFORMANCE_AUDIT.md`.
+
+Remaining:
+- Cold generation remains dominated by the serial bundled executable. Its
+  source/build files are absent, so no rebuild, parallel algorithm, or mesh
+  geometry/default change was attempted.
+
 ## Active Revision 2026-09-12 - D-Hexa shared land relief completed
 
 Current state:
