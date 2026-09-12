@@ -19,6 +19,7 @@ from mtvis.mt_data_structures import (
 from mtvis.io_parsers import (
     _estimate_projected_origin_from_local_station_xy,
     _reproject_geographic_surface_axes,
+    _reproject_geographic_surface_points,
 )
 from mtvis.dhexa_planner import (
     cuboid_plan_view_polygon,
@@ -376,7 +377,7 @@ def _prepare_dhexa_topography(
     meta = topography.get("meta") if isinstance(topography.get("meta"), dict) else {}
     if str(meta.get("coordinate_system", "")).lower() != "geographic":
         return topography, prepared_model
-    reprojected = _reproject_geographic_surface_axes(
+    reprojected = _reproject_geographic_surface_points(
         meta,
         len(topography.get("x_values") or []),
         len(topography.get("y_values") or []),
@@ -384,10 +385,10 @@ def _prepare_dhexa_topography(
     )
     if reprojected is None:
         return topography, prepared_model
-    east_axis, north_axis = reprojected
+    east_grid, north_grid = reprojected
     prepared = dict(topography)
-    prepared["x_values"] = east_axis.tolist()
-    prepared["y_values"] = north_axis.tolist()
+    prepared["east_grid"] = east_grid.tolist()
+    prepared["north_grid"] = north_grid.tolist()
     return prepared, prepared_model
 
 

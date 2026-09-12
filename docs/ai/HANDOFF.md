@@ -1,5 +1,43 @@
 # HANDOFF
 
+## Checkpoint 2026-09-12 - D-Hexa geographic topography point projection
+
+- Fixed the confirmed D-Hexa geographic-relief positioning defect. The shared
+  Regular representation remains rectilinear, while `_prepare_dhexa_topography`
+  now projects every geographic `(lon, lat)` pair to a 2D East/North grid and
+  `build_femtic_rectangular_meshgen` serializes those scattered points as
+  FEMTIC `X=north`, `Y=east`, `Z=-elevation` relative to the existing origin.
+- Projected-input topography, relief values/count/decimation, relief-off output,
+  planner/cuboids/obs-site, observe export, and production defaults were not
+  changed. Existing content SHA-256 provenance continues to cover the original
+  axes and elevations; D-Hexa IDW provenance behavior remains unchanged.
+- Wide-grid regression recovers exact EPSG point coordinates from serialized
+  local FEMTIC coordinates and covers axis order, Z sign, common origin, and
+  the unchanged projected-input path.
+- Real Silchar regenerated separately at
+  `B:\Work\GEMRC\Projects\Silchar\Silchar_3D_DHexa\test_mtvis_pointwise` with
+  rho 500 ohm m, T=0.1..6309.148264984227 s, EPSG:32646, and unchanged
+  N/radius/epsilon `3 / 3 km / 0.001 km`. `meshgen.inp`, `obs_site.dat`,
+  `observe.dat`, and `control.dat` match the retained comparison inputs; the
+  current obs-site serializer differs from the retained file only by up to
+  0.000499 mm of additional decimal precision.
+- Source exact-point UTM versus serialized D-Hexa residual improved from
+  459.397 m RMS / 1440.154 m max to 3.00e-8 m RMS / 5.74e-8 m max. All 6174
+  elevations remained equal within 5.01e-10 m.
+- Actual mtvis-versus-colleague RMS changed: station bbox +10 km
+  80.33 -> 79.15 m; 40 station positions 63.83 -> 61.73 m; source-topo bbox
+  167.81 -> 166.60 m; full overlap 261.16 -> 261.14 m. Best tested horizontal
+  shift remains 0/0 km. Remaining mismatch is consistent with the already
+  confirmed different topo density, IDW settings, coverage, and mesh geometry.
+- Focused checks: 65 D-Hexa/export/callback tests and 11 Regular-topography
+  tests passed; changed modules compile; UTF-8 scan and `git diff --check`
+  passed.
+
+Remaining:
+- Regular still consumes the existing rectified-axis geographic representation.
+  This is only a potential approximation issue for wide DEMs and needs a
+  separate Regular comparison/audit before being classified as a bug.
+
 ## Checkpoint 2026-09-12 - D-Hexa shared land relief
 
 - Completed the missing D-Hexa relief integration around the already present
