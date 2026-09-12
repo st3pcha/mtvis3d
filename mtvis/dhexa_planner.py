@@ -6,6 +6,11 @@ from typing import Any
 
 import numpy as np
 
+from mtvis.femtic_export import (
+    DEFAULT_FEMTIC_AIR_GROWTH_FACTOR,
+    _make_air_edges_km,
+)
+
 
 def _positive_axis(model: dict[str, Any], name: str) -> np.ndarray:
     values = np.asarray(model.get(name, []), dtype=float)
@@ -112,45 +117,95 @@ def cuboid_plan_view_polygon(
     return east, north
 
 
+def _dyadic_edges(edges: np.ndarray, subdivision_level: int) -> np.ndarray:
+    factor = 2 ** (subdivision_level - 1)
+    fractions = np.arange(factor, dtype=float) / factor
+    refined = edges[:-1, None] + np.diff(edges)[:, None] * fractions
+    return np.concatenate((refined.ravel(), edges[-1:]))
+
+
+def _horizontal_cells_touching_cuboid_nodes(
+    east_edges: np.ndarray,
+    north_edges: np.ndarray,
+    cuboids: dict[str, Any],
+    item: dict[str, Any],
+) -> int:
+    level = int(item["subdivision_level"])
+    east_nodes = _dyadic_edges(east_edges, level)
+    north_nodes = _dyadic_edges(north_edges, level)
+    center_east = float(cuboids["center_y_km"])
+    center_north = float(cuboids["center_x_km"])
+    half_east = 0.5 * float(item["b_km"])
+    half_north = 0.5 * float(item["a_km"])
+    angle = math.radians(float(cuboids.get("rotation_deg", 0.0)))
+    bbox_east = abs(math.cos(angle)) * half_east + abs(math.sin(angle)) * half_north
+    bbox_north = abs(math.sin(angle)) * half_east + abs(math.cos(angle)) * half_north
+
+    east_start = max(0, int(np.searchsorted(east_nodes, center_east - bbox_east)) - 1)
+    east_stop = min(
+        east_nodes.size,
+        int(np.searchsorted(east_nodes, center_east + bbox_east, side="right")) + 1,
+    )
+    north_start = max(0, int(np.searchsorted(north_nodes, center_north - bbox_north)) - 1)
+    north_stop = min(
+        north_nodes.size,
+        int(np.searchsorted(north_nodes, center_north + bbox_north, side="right")) + 1,
+    )
+    east_grid, north_grid = np.meshgrid(
+        east_nodes[east_start:east_stop],
+        north_nodes[north_start:north_stop],
+    )
+    delta_east = east_grid - center_east
+    delta_north = north_grid - center_north
+    local_north = delta_north * math.cos(angle) + delta_east * math.sin(angle)
+    local_east = -delta_north * math.sin(angle) + delta_east * math.cos(angle)
+    inside = (np.abs(local_north) <= half_north * (1.0 + 1.0e-12)) & (
+        np.abs(local_east) <= half_east * (1.0 + 1.0e-12)
+    )
+    touching = inside[:-1, :-1] | inside[1:, :-1] | inside[:-1, 1:] | inside[1:, 1:]
+    return int(np.count_nonzero(touching))
+
+
 def _estimate_cells(initial_model: dict[str, Any], cuboids: dict[str, Any]) -> int:
+    """Estimate active global elements, including air but excluding obs-site."""
     dx = _positive_axis(initial_model, "dx")
     dy = _positive_axis(initial_model, "dy")
     dz = _positive_axis(initial_model, "dz")
     origin_x, origin_y, _ = _model_origin(initial_model)
-    east_edges = origin_x + np.concatenate(([0.0], np.cumsum(dx)))
-    north_edges = origin_y + np.concatenate(([0.0], np.cumsum(dy)))
-    depth_edges = np.concatenate(([0.0], np.cumsum(dz)))
-    east_centers = 0.5 * (east_edges[:-1] + east_edges[1:]) / 1000.0
-    north_centers = 0.5 * (north_edges[:-1] + north_edges[1:]) / 1000.0
-    depth_centers = 0.5 * (depth_edges[:-1] + depth_edges[1:]) / 1000.0
-    center_north = float(cuboids["center_x_km"])
-    center_east = float(cuboids["center_y_km"])
+    east_edges = (origin_x + np.concatenate(([0.0], np.cumsum(dx)))) / 1000.0
+    north_edges = (origin_y + np.concatenate(([0.0], np.cumsum(dy)))) / 1000.0
+    earth_depth_edges = np.concatenate(([0.0], np.cumsum(dz))) / 1000.0
+    air_edges = _make_air_edges_km(
+        min_earth_thickness_km=float(np.min(dz)) / 1000.0,
+        target_air_thickness_km=float(np.sum(dz)) / 1000.0,
+        air_growth_factor=DEFAULT_FEMTIC_AIR_GROWTH_FACTOR,
+    )
+    depth_edges = np.concatenate((air_edges[:-1], earth_depth_edges))
     center_z = float(cuboids["center_z_km"])
-    angle = math.radians(float(cuboids.get("rotation_deg", 0.0)))
-    initial_edge = max(float(np.max(dx)), float(np.max(dy))) / 1000.0
+    items = list(cuboids["items"])
+    max_level = max(int(item["subdivision_level"]) for item in items)
+    partitions = 0
+    for level in range(1, max_level + 1):
+        item = next(
+            item
+            for item in reversed(items)
+            if int(item["subdivision_level"]) >= level
+        )
+        level_item = {**item, "subdivision_level": level}
+        lower_z = center_z - 0.5 * float(item["c_km"])
+        upper_z = center_z + 0.5 * float(item["c_km"])
+        inside_z = (depth_edges >= lower_z) & (depth_edges <= upper_z)
+        vertical_cells = int(np.count_nonzero(inside_z[:-1] | inside_z[1:]))
+        horizontal_cells = _horizontal_cells_touching_cuboid_nodes(
+            east_edges, north_edges, cuboids, level_item
+        )
+        partitions += horizontal_cells * vertical_cells
 
-    estimated = 0
-    for depth in depth_centers:
-        for north in north_centers:
-            for east in east_centers:
-                delta_north = north - center_north
-                delta_east = east - center_east
-                local_north = delta_north * math.cos(-angle) - delta_east * math.sin(-angle)
-                local_east = delta_north * math.sin(-angle) + delta_east * math.cos(-angle)
-                subdivision_level = 0
-                for item in cuboids["items"]:
-                    if (
-                        abs(local_north) <= 0.5 * float(item["a_km"])
-                        and abs(local_east) <= 0.5 * float(item["b_km"])
-                        and abs(depth - center_z) <= 0.5 * float(item["c_km"])
-                    ):
-                        expected = attainable_horizontal_edge_km(
-                            initial_edge, float(item["lh_km"])
-                        )
-                        subdivision_level = int(round(math.log2(initial_edge / expected)))
-                        break
-                estimated += 4**subdivision_level
-    return int(estimated)
+    initial_cells = (east_edges.size - 1) * (north_edges.size - 1) * (
+        depth_edges.size - 1
+    )
+    # Each direct quadtree partition replaces one active parent with four children.
+    return int(initial_cells + 3 * partitions)
 
 
 def evaluate_dhexa_plan(
@@ -199,21 +254,14 @@ def evaluate_dhexa_plan(
     }
     estimated = _estimate_cells(initial, evaluated_cuboids)
     metrics = plan["metrics"]
-    reference_cells = int(metrics["reference_regular_cells"])
     metrics.update(
         {
             "achieved_min_edge_km": items[0]["expected_edge_km"],
-            "estimated_final_cells": estimated,
-            "estimated_reduction_percent": 100.0 * (1.0 - estimated / reference_cells),
+            "estimated_global_total_cells": estimated,
         }
     )
     automatic_items = automatic_plan["cuboids"]["items"]
     warnings: list[str] = []
-    if estimated >= reference_cells:
-        warnings.append(
-            "Custom direct-refinement estimate is not smaller than the internal D-Hexa reference envelope; "
-            "makeDHexaMesh balancing can increase the actual count further."
-        )
     if items[0]["expected_edge_km"] > metrics["core_resolution_km"] * (1.0 + 1.0e-12):
         warnings.append("Custom finest edge is coarser than the current core recommendation.")
     for name, label in (("a_km", "a"), ("b_km", "b"), ("c_km", "c")):
@@ -402,31 +450,10 @@ def plan_dhexa_mesh(reference_model: dict[str, Any]) -> dict[str, Any]:
     if not np.isfinite(rotation_deg):
         rotation_deg = 0.0
 
-    initial_centers_east = 0.5 * (initial_east_edges[:-1] + initial_east_edges[1:])
-    initial_centers_north = 0.5 * (initial_north_edges[:-1] + initial_north_edges[1:])
-    estimated_cells = 0
-    depth_centers_m = 0.5 * (depth_edges_m[:-1] + depth_edges_m[1:])
-    for depth_m in depth_centers_m:
-        for north_m in initial_centers_north:
-            for east_m in initial_centers_east:
-                subdivision_level = 0
-                for cuboid in cuboids:
-                    if (
-                        abs(north_m - center_north_m) <= 500.0 * cuboid["a_km"]
-                        and abs(east_m - center_east_m) <= 500.0 * cuboid["b_km"]
-                        and depth_m <= 500.0 * cuboid["c_km"]
-                    ):
-                        subdivision_level = int(cuboid["subdivision_level"])
-                        break
-                estimated_cells += 4**subdivision_level
-
     center_z_km = _shift_automatic_cuboids_down(cuboids)
 
     reference_cells = int(dx.size * dy.size * dz.size)
     initial_cells = int(initial_nx * initial_ny * dz.size)
-    estimated_cells = int(estimated_cells)
-    reduction_percent = 100.0 * (1.0 - estimated_cells / reference_cells)
-
     metadata_names = (
         "projection_epsg",
         "center_east",
@@ -460,23 +487,19 @@ def plan_dhexa_mesh(reference_model: dict[str, Any]) -> dict[str, Any]:
             }
         )
 
-    warnings = []
-    if estimated_cells >= reference_cells:
-        warnings.append(
-            "Direct-refinement estimate is not smaller than the internal D-Hexa reference envelope; "
-            "makeDHexaMesh balancing can increase the actual count further."
-        )
+    cuboid_plan = {
+        # FEMTIC axes: X=north, Y=east.
+        "center_x_km": center_north_m / 1000.0,
+        "center_y_km": center_east_m / 1000.0,
+        "center_z_km": center_z_km,
+        "rotation_deg": rotation_deg,
+        "items": cuboids,
+    }
+    estimated_cells = _estimate_cells(initial_model, cuboid_plan)
 
     return {
         "initial_model": initial_model,
-        "cuboids": {
-            # FEMTIC axes: X=north, Y=east.
-            "center_x_km": center_north_m / 1000.0,
-            "center_y_km": center_east_m / 1000.0,
-            "center_z_km": center_z_km,
-            "rotation_deg": rotation_deg,
-            "items": cuboids,
-        },
+        "cuboids": cuboid_plan,
         "metrics": {
             "core_resolution_km": core_resolution_m / 1000.0,
             "achieved_min_edge_km": cuboids[0]["expected_edge_km"],
@@ -489,12 +512,11 @@ def plan_dhexa_mesh(reference_model: dict[str, Any]) -> dict[str, Any]:
             "reference_regular_cells": reference_cells,
             "reference_regular_nx": int(dx.size),
             "reference_regular_ny": int(dy.size),
-            "estimated_final_cells": estimated_cells,
-            "estimated_reduction_percent": reduction_percent,
+            "estimated_global_total_cells": estimated_cells,
             "depth_km": float(np.sum(dz)) / 1000.0,
             "padding_preserved": True,
             "vertical_policy": "refine while regular dz <= horizontal lh",
-            "estimate_note": "rough direct estimate excluding boundary balancing performed by makeDHexaMesh",
+            "estimate_note": "rough global total including air; obs-site and residual balancing excluded",
         },
-        "warnings": warnings,
+        "warnings": [],
     }

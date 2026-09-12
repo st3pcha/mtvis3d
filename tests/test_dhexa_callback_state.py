@@ -129,6 +129,16 @@ def _component_text(value):
     return _component_text(getattr(value, "children", None)) if value is not None else ""
 
 
+def _regular_preview(nx=223, ny=98):
+    return {
+        "dx": [1000.0] * nx,
+        "dy": [1000.0] * ny,
+        "dz": [1.0] + [700.0] * 47,
+        "origin": [0.0, 0.0, 0.0],
+        "topography_air_layers": 0,
+    }
+
+
 def test_strategy_tab_only_drives_explicit_preview_callbacks():
     affected_outputs = {
         output
@@ -164,8 +174,8 @@ def test_live_dhexa_plan_change_redraws_slices_without_tab_switch(
     assert new_automatic != old_automatic
     assert new_active != old_active
     assert (
-        new_active["metrics"]["estimated_final_cells"]
-        != old_active["metrics"]["estimated_final_cells"]
+        new_active["metrics"]["estimated_global_total_cells"]
+        != old_active["metrics"]["estimated_global_total_cells"]
     )
 
     client = app.server.test_client()
@@ -275,6 +285,7 @@ def test_recommendations_do_not_overwrite_manual_global_or_custom_obs_rows():
         ("dhexa-reference-parameters-store", "data"),
         ("edi-stations-store", "data"),
     }
+    assert ("ws-preview-model-store", "data") not in automatic_inputs
 
     reference_inputs = _dependencies(reference, "inputs")
     assert reference_inputs == {
@@ -338,6 +349,7 @@ def test_generation_uses_current_selected_plans_and_only_button_triggers_it():
     assert ("topography-grid-store", "data") in state
     assert ("topography-meta-store", "data") in state
     actual_inputs = _dependencies(actual_metrics, "inputs")
+    assert ("ws-preview-model-store", "data") in actual_inputs
     assert {
         ("use-topography-checkbox", "checked"),
         ("topography-meta-store", "data"),
@@ -369,8 +381,8 @@ def test_summary_estimate_follows_automatic_and_manual_active_plan():
         summary("automatic", automatic, [], 0.0, 0.0, 0.0, 0.0)[1]
     )
     assert (
-        f"Rough D-Hexa earth-cell estimate: "
-        f"{active['metrics']['estimated_final_cells']:,}"
+        f"Rough D-Hexa global total estimate: "
+        f"{active['metrics']['estimated_global_total_cells']:,}"
     ) in automatic_text
 
     cuboids = automatic["cuboids"]
@@ -393,12 +405,12 @@ def test_summary_estimate_follows_automatic_and_manual_active_plan():
         cuboids["rotation_deg"],
     )
     manual_text = _component_text(manual_summary)
-    assert manual["metrics"]["estimated_final_cells"] != active["metrics"][
-        "estimated_final_cells"
+    assert manual["metrics"]["estimated_global_total_cells"] != active["metrics"][
+        "estimated_global_total_cells"
     ]
     assert (
-        f"Rough D-Hexa earth-cell estimate: "
-        f"{manual['metrics']['estimated_final_cells']:,}"
+        f"Rough D-Hexa global total estimate: "
+        f"{manual['metrics']['estimated_global_total_cells']:,}"
     ) in manual_text
 
 
@@ -414,26 +426,52 @@ def test_generated_total_is_current_only_for_the_same_plan_and_obs_state():
         old_plan, payload
     )[0]
     generated = {
-        "actual_final_elements": 436_368,
+        "actual_final_elements": 267_360,
         "plan": old_plan,
         "obs_site_count": 40,
         "obs_site_template": obs_template,
         "topography_provenance": {"enabled": False},
-        "equivalent_regular_total_elements": 721_600,
+        "internal_reference_total_elements": 766_458,
     }
     actual_text = _callback_function("dhexa-actual-metrics.children")
 
     relief_off = (False, None, 3, 3.0, 0.001)
-    current = actual_text(generated, old_plan, True, obs_template, *relief_off)
+    regular_preview = _regular_preview()
+    changed_regular_preview = _regular_preview(nx=224)
+    regular_info = _callback_function("femtic-total-cells-info.children")(
+        regular_preview
+    )[8]
+    current = actual_text(
+        generated, regular_preview, old_plan, True, obs_template, *relief_off
+    )
+    changed_regular = actual_text(
+        generated,
+        changed_regular_preview,
+        old_plan,
+        True,
+        obs_template,
+        *relief_off,
+    )
     changed_plan = actual_text(
-        generated, new_plan, True, obs_template, *relief_off
+        generated, regular_preview, new_plan, True, obs_template, *relief_off
     )
     changed_obs = actual_text(
-        generated, old_plan, False, obs_template, *relief_off
+        generated, regular_preview, old_plan, False, obs_template, *relief_off
     )
 
-    assert "D-Hexa is 39.5% smaller" in current
+    assert "Current Regular FEMTIC mesh total: 1,376,802 elements" in current
+    assert "earth 1,048,992 + air 327,810" in current
+    assert "D-Hexa is 80.6% smaller than current Regular FEMTIC mesh" in current
+    assert "Current Regular FEMTIC mesh" in _component_text(regular_info)
+    assert "1 376 802" in _component_text(regular_info)
     assert "global + obs-site" in current
+    assert "766,458" not in current
+    assert changed_regular != current
+    assert "Current Regular FEMTIC mesh total: 1,382,976 elements" in changed_regular
+    assert "D-Hexa is 80.7% smaller than current Regular FEMTIC mesh" in changed_regular
+    assert "Previous generated D-Hexa" not in changed_regular
+    assert "stale" not in changed_regular
+    assert generated["plan"] == old_plan
     assert "Previous generated D-Hexa total" in changed_plan
     assert "stale" in changed_plan
     assert "stale" in changed_obs
@@ -501,8 +539,7 @@ def test_dhexa_summary_names_the_internal_reference_unambiguously():
             "depth_km": 5.0,
             "first_vertical_cell_km": 0.1,
             "reference_regular_cells": 100,
-            "estimated_final_cells": 80,
-            "estimated_reduction_percent": 20.0,
+            "estimated_global_total_cells": 80,
         },
         "cuboids": {
             "center_x_km": 0.0,
@@ -522,11 +559,15 @@ def test_dhexa_summary_names_the_internal_reference_unambiguously():
         "warnings": [],
     }
 
-    text = _component_text(_dhexa_plan_summary(plan))
+    text = _component_text(_dhexa_plan_summary(plan, 267_360, 766_458))
     assert "characteristic station spacing" in text
     assert "Automatic D-Hexa core/background target" in text
     assert "temporary spacing heuristic" not in text
     assert "Internal D-Hexa reference envelope: 100 earth cells" in text
-    assert "Rough D-Hexa earth-cell estimate: 80" in text
+    assert "Internal D-Hexa reference envelope total: 766,458 elements" in text
+    assert "Actual generated D-Hexa total: 267,360 elements" in text
+    assert "Rough D-Hexa global total estimate: 80" in text
+    assert "air included; obs-site and residual balancing excluded" in text
     assert "%" not in text
     assert "Reference Regular" not in text
+    assert "Current Regular" not in text
