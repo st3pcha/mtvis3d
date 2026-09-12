@@ -1910,6 +1910,44 @@ def _reproject_geographic_surface_axes(
     return easting_axis, northing_axis
 
 
+def _reproject_geographic_surface_points(
+    meta: Dict[str, Any],
+    nx: int,
+    ny: int,
+    target_epsg: Optional[int],
+) -> Optional[Tuple[np.ndarray, np.ndarray]]:
+    """Project every geographic relief point into the station CRS."""
+    if str(meta.get("coordinate_system", "")).lower() != "geographic":
+        return None
+    if target_epsg is None or CRS is None or Transformer is None:
+        return None
+    if nx < 2 or ny < 2:
+        return None
+
+    try:
+        lon_axis = np.linspace(
+            float(meta["input_x_min"]), float(meta["input_x_max"]), int(nx)
+        )
+        lat_axis = np.linspace(
+            float(meta["input_y_min"]), float(meta["input_y_max"]), int(ny)
+        )
+        lon_grid, lat_grid = np.meshgrid(lon_axis, lat_axis)
+        transformer = Transformer.from_crs(
+            CRS.from_epsg(4326),
+            CRS.from_user_input(int(target_epsg)),
+            always_xy=True,
+        )
+        east_grid, north_grid = transformer.transform(lon_grid, lat_grid)
+    except (KeyError, TypeError, ValueError, RuntimeError):
+        return None
+
+    east_grid = np.asarray(east_grid, dtype=float)
+    north_grid = np.asarray(north_grid, dtype=float)
+    if not (np.all(np.isfinite(east_grid)) and np.all(np.isfinite(north_grid))):
+        return None
+    return east_grid, north_grid
+
+
 def model_local_bounds_to_latlon(
     local_east: np.ndarray,
     local_north: np.ndarray,

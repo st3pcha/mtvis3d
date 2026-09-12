@@ -310,9 +310,19 @@ def build_femtic_rectangular_meshgen(
             or surface_north_m.size == 0
         ):
             raise ValueError("Topography must contain matching x_values, y_values, and z_grid")
+        east_grid_m = np.asarray(topography.get("east_grid", []), dtype=float)
+        north_grid_m = np.asarray(topography.get("north_grid", []), dtype=float)
+        if east_grid_m.size or north_grid_m.size:
+            if (
+                east_grid_m.shape != elevation_m.shape
+                or north_grid_m.shape != elevation_m.shape
+            ):
+                raise ValueError("Topography point coordinates must match z_grid")
+        else:
+            east_grid_m, north_grid_m = np.meshgrid(surface_east_m, surface_north_m)
         if not (
-            np.all(np.isfinite(surface_east_m))
-            and np.all(np.isfinite(surface_north_m))
+            np.all(np.isfinite(east_grid_m))
+            and np.all(np.isfinite(north_grid_m))
             and np.all(np.isfinite(elevation_m))
         ):
             raise ValueError("Topography contains non-finite coordinates")
@@ -332,8 +342,8 @@ def build_femtic_rectangular_meshgen(
             topography_search_radius_km, "topography_search_radius_km"
         )
         epsilon_km = _positive_float(topography_epsilon_km, "topography_epsilon_km")
-        surface_east_km = (surface_east_m - center_east_m) / 1000.0
-        surface_north_km = (surface_north_m - center_north_m) / 1000.0
+        surface_east_km = (east_grid_m - center_east_m) / 1000.0
+        surface_north_km = (north_grid_m - center_north_m) / 1000.0
         surface_z_km = -elevation_m / 1000.0
 
         if float(np.min(surface_z_km)) < float(np.min(depth_edges_km)) - 1.0e-12:
@@ -344,11 +354,14 @@ def build_femtic_rectangular_meshgen(
                 (
                     _format_decimal(north_km),
                     _format_decimal(east_km),
-                    _format_decimal(surface_z_km[i_north, i_east]),
+                    _format_decimal(z_km),
                 )
             )
-            for i_north, north_km in enumerate(surface_north_km)
-            for i_east, east_km in enumerate(surface_east_km)
+            for north_km, east_km, z_km in zip(
+                surface_north_km.ravel(),
+                surface_east_km.ravel(),
+                surface_z_km.ravel(),
+            )
         ]
         topography_result = {
             "text": "\n".join(topography_lines) + "\n",

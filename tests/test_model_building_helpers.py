@@ -194,11 +194,10 @@ def test_relief_bounds_in_station_frame_projected_and_geographic():
     )
 
 
-def test_prepare_dhexa_topography_reprojects_once_to_station_crs():
-    pytest.importorskip("pyproj")
+def test_prepare_dhexa_topography_projects_each_geographic_point_once():
+    pyproj = pytest.importorskip("pyproj")
     from mtvis.callbacks.model_building_callbacks import _prepare_dhexa_topography
     from mtvis.io_parsers import (
-        _reproject_geographic_surface_axes,
         project_stations_to_model_xy_m,
         read_topography_xyz_content,
     )
@@ -216,13 +215,16 @@ def test_prepare_dhexa_topography_reprojects_once_to_station_crs():
     topography = read_topography_xyz_content(
         "\n".join(
             [
-                "89.9 25.5 100",
-                "90.1 25.5 200",
-                "89.9 25.7 300",
-                "90.1 25.7 400",
+                f"{lon} {lat} {elevation}"
+                for lat, elevations in (
+                    (23.0, (100, 200, 300)),
+                    (25.0, (400, 500, 600)),
+                    (27.0, (700, 800, 900)),
+                )
+                for lon, elevation in zip((89.0, 92.0, 95.0), elevations)
             ]
         ),
-        source_name="zone_boundary.xyz",
+        source_name="wide_geographic.xyz",
     )
     model = {
         "projection_epsg": 32646,
@@ -235,19 +237,68 @@ def test_prepare_dhexa_topography_reprojects_once_to_station_crs():
     prepared, prepared_model = _prepare_dhexa_topography(
         topography, model, stations, project_stations_to_model_xy_m
     )
-    expected = _reproject_geographic_surface_axes(
-        topography["meta"], 2, 2, 32646
+    result = build_femtic_rectangular_meshgen(
+        model={
+            "dx": [1000.0],
+            "dy": [1000.0],
+            "dz": [1000.0],
+            "origin": (0.0, 0.0, 0.0),
+            **prepared_model,
+        },
+        initial_resistivity=500.0,
+        topography=prepared,
+    )
+    serialized = np.asarray(
+        [
+            [float(value) for value in line.split()]
+            for line in result["topography_text"].splitlines()
+        ]
+    )
+    lon_grid, lat_grid = np.meshgrid((89.0, 92.0, 95.0), (23.0, 25.0, 27.0))
+    transformer = pyproj.Transformer.from_crs(4326, 32646, always_xy=True)
+    expected_east, expected_north = transformer.transform(lon_grid, lat_grid)
+    recovered_east = (
+        serialized[:, 1] * 1000.0 + prepared_model["topography_center_east"]
+    )
+    recovered_north = (
+        serialized[:, 0] * 1000.0 + prepared_model["topography_center_north"]
     )
 
-    assert expected is not None
-    np.testing.assert_allclose(prepared["x_values"], expected[0])
-    np.testing.assert_allclose(prepared["y_values"], expected[1])
+    np.testing.assert_allclose(
+        recovered_east, np.asarray(expected_east).ravel(), atol=1e-6
+    )
+    np.testing.assert_allclose(
+        recovered_north, np.asarray(expected_north).ravel(), atol=1e-6
+    )
+    np.testing.assert_allclose(
+        serialized[:, 2], -np.arange(100.0, 1000.0, 100.0) / 1000.0
+    )
     assert prepared_model["topography_center_east"] == pytest.approx(
         projection["center_east"]
     )
     assert prepared_model["topography_center_north"] == pytest.approx(
         projection["center_north"]
     )
+
+
+def test_prepare_dhexa_topography_keeps_projected_input_unchanged():
+    from mtvis.callbacks.model_building_callbacks import _prepare_dhexa_topography
+
+    topography = {
+        "x_values": [499_000.0, 501_000.0],
+        "y_values": [5_999_000.0, 6_001_000.0],
+        "z_grid": [[100.0, 200.0], [300.0, 400.0]],
+        "meta": {"coordinate_system": "projected"},
+    }
+    model = {
+        "projection_epsg": 32646,
+        "center_east": 500_000.0,
+        "center_north": 6_000_000.0,
+    }
+
+    prepared, _ = _prepare_dhexa_topography(topography, model, [], lambda **_: {})
+
+    assert prepared is topography
 
 
 def test_topography_alignment_warning_text_thresholds():
