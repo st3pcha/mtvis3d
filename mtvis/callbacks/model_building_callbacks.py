@@ -1,7 +1,9 @@
 import base64
+import hashlib
 import io
 import subprocess
 import tempfile
+import threading
 import time
 import zipfile
 from pathlib import Path
@@ -35,6 +37,9 @@ MAKE_DHEXA_MESH_EXE = (
     Path(__file__).resolve().parents[1] / "bin" / "makeDHexaMesh.exe"
 )
 DHEXA_BACKGROUND_RESOLUTION_SPACING_DIVISOR = 3.0
+_DHEXA_GEOMETRY_INPUT_NAMES = ("meshgen.inp", "obs_site.dat", "topo.xyz")
+_DHEXA_GEOMETRY_CACHE_LOCK = threading.Lock()
+_DHEXA_GEOMETRY_CACHE = {}
 
 
 def _legacy_vtk_cell_count(path: Path) -> int | None:
@@ -46,6 +51,30 @@ def _legacy_vtk_cell_count(path: Path) -> int | None:
                 except (IndexError, ValueError):
                     return None
     return None
+
+
+def _dhexa_geometry_fingerprint(
+    input_files: dict[str, str], executable_path: Path
+) -> str:
+    digest = hashlib.sha256()
+    for file_name in _DHEXA_GEOMETRY_INPUT_NAMES:
+        if file_name not in input_files:
+            continue
+        content = input_files[file_name].encode("utf-8")
+        digest.update(file_name.encode("utf-8"))
+        digest.update(len(content).to_bytes(8, "big"))
+        digest.update(content)
+    with executable_path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _clear_dhexa_geometry_cache() -> None:
+    cached_directory = _DHEXA_GEOMETRY_CACHE.pop("temporary_directory", None)
+    _DHEXA_GEOMETRY_CACHE.clear()
+    if cached_directory is not None:
+        cached_directory.cleanup()
 
 
 def _dhexa_plan_summary(
@@ -209,104 +238,196 @@ def _run_make_dhexa_mesh_package(
     input_files: dict[str, str],
     executable_path: Path = MAKE_DHEXA_MESH_EXE,
     timeout_seconds: int = 1800,
+    reuse_geometry: bool = False,
+    compression_level: int | None = None,
 ) -> dict:
     """Run makeDHexaMesh in an isolated directory and return one ZIP download."""
     executable_path = Path(executable_path)
     if not executable_path.is_file():
         raise RuntimeError(f"makeDHexaMesh.exe не найден: {executable_path}")
 
+    if reuse_geometry:
+        with _DHEXA_GEOMETRY_CACHE_LOCK:
+            fingerprint_started_at = time.perf_counter()
+            geometry_fingerprint = _dhexa_geometry_fingerprint(
+                input_files, executable_path
+            )
+            fingerprint_seconds = time.perf_counter() - fingerprint_started_at
+            result = _run_make_dhexa_mesh_package_once(
+                input_files,
+                executable_path,
+                timeout_seconds,
+                geometry_fingerprint=geometry_fingerprint,
+                compression_level=compression_level,
+            )
+            result["fingerprint_seconds"] = fingerprint_seconds
+            return result
+    return _run_make_dhexa_mesh_package_once(
+        input_files,
+        executable_path,
+        timeout_seconds,
+        geometry_fingerprint=None,
+        compression_level=compression_level,
+    )
+
+
+def _run_make_dhexa_mesh_package_once(
+    input_files: dict[str, str],
+    executable_path: Path,
+    timeout_seconds: int,
+    *,
+    geometry_fingerprint: str | None,
+    compression_level: int | None,
+) -> dict:
+    """Run or reuse geometry, then rebuild the current export archive."""
+
     started_at = time.perf_counter()
-    with tempfile.TemporaryDirectory(prefix="mtvis_femtic_") as temp_directory:
-        work_directory = Path(temp_directory)
+    expected_output_names = [
+        "mesh.dat",
+        "resistivity_block_iter0.dat",
+        "MeshData.vtk",
+    ]
+    if "topo.xyz" in input_files:
+        expected_output_names.append("depth.vtk")
+    cached_directory = _DHEXA_GEOMETRY_CACHE.get("temporary_directory")
+    work_directory = (
+        Path(cached_directory.name) if cached_directory is not None else None
+    )
+    geometry_reused = bool(
+        geometry_fingerprint
+        and _DHEXA_GEOMETRY_CACHE.get("fingerprint") == geometry_fingerprint
+        and work_directory is not None
+        and all((work_directory / name).is_file() for name in expected_output_names)
+        and (work_directory / "makeDHexaMesh.log").is_file()
+    )
+    candidate_directory = None
+    if not geometry_reused:
+        candidate_directory = tempfile.TemporaryDirectory(prefix="mtvis_femtic_")
+        work_directory = Path(candidate_directory.name)
+
+    try:
+        input_write_started_at = time.perf_counter()
         for file_name, content in input_files.items():
             (work_directory / file_name).write_text(
                 content,
                 encoding="utf-8",
                 newline="\n",
             )
+        input_write_seconds = time.perf_counter() - input_write_started_at
 
-        executable_started_at = time.perf_counter()
-        try:
-            completed = subprocess.run(
-                [str(executable_path)],
-                cwd=work_directory,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=timeout_seconds,
-                check=False,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        executable_seconds = 0.0
+        log_name = "makeDHexaMesh.log"
+        if not geometry_reused:
+            executable_started_at = time.perf_counter()
+            try:
+                completed = subprocess.run(
+                    [str(executable_path)],
+                    cwd=work_directory,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=timeout_seconds,
+                    check=False,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+            except subprocess.TimeoutExpired as error:
+                raise RuntimeError(
+                    f"makeDHexaMesh не завершился за {timeout_seconds} с"
+                ) from error
+            executable_seconds = time.perf_counter() - executable_started_at
+
+            log_text = "\n".join(
+                part.strip()
+                for part in (completed.stdout, completed.stderr)
+                if part.strip()
             )
-        except subprocess.TimeoutExpired as error:
-            raise RuntimeError(
-                f"makeDHexaMesh не завершился за {timeout_seconds} с"
-            ) from error
-        executable_seconds = time.perf_counter() - executable_started_at
-
-        log_text = "\n".join(
-            part.strip() for part in (completed.stdout, completed.stderr) if part.strip()
-        )
-        if completed.returncode != 0:
-            log_tail = log_text[-2000:] or "вывод программы отсутствует"
-            raise RuntimeError(
-                f"makeDHexaMesh завершился с кодом {completed.returncode}: {log_tail}"
+            if completed.returncode != 0:
+                log_tail = log_text[-2000:] or "вывод программы отсутствует"
+                raise RuntimeError(
+                    f"makeDHexaMesh завершился с кодом {completed.returncode}: {log_tail}"
+                )
+            (work_directory / log_name).write_text(
+                log_text + ("\n" if log_text else ""),
+                encoding="utf-8",
+                newline="\n",
             )
 
         postprocessing_started_at = time.perf_counter()
-        output_names = [
-            "mesh.dat",
-            "resistivity_block_iter0.dat",
-            "MeshData.vtk",
-        ]
-        if "topo.xyz" in input_files:
-            output_names.append("depth.vtk")
         missing = [
             file_name
-            for file_name in output_names
+            for file_name in expected_output_names
             if not (work_directory / file_name).is_file()
         ]
         if missing:
             raise RuntimeError(
                 "makeDHexaMesh не создал ожидаемые файлы: " + ", ".join(missing)
             )
-        actual_final_elements = _legacy_vtk_cell_count(
-            work_directory / "MeshData.vtk"
-        )
-
-        log_name = "makeDHexaMesh.log"
-        (work_directory / log_name).write_text(
-            log_text + ("\n" if log_text else ""),
-            encoding="utf-8",
-            newline="\n",
+        actual_final_elements = (
+            _DHEXA_GEOMETRY_CACHE.get("actual_final_elements")
+            if geometry_reused
+            else _legacy_vtk_cell_count(work_directory / "MeshData.vtk")
         )
         postprocessing_seconds = time.perf_counter() - postprocessing_started_at
-        archive_names = [*input_files, *output_names, log_name]
+        archive_names = [*input_files, *expected_output_names, log_name]
         archive_buffer = io.BytesIO()
         archive_started_at = time.perf_counter()
         with zipfile.ZipFile(
             archive_buffer,
             mode="w",
             compression=zipfile.ZIP_DEFLATED,
+            compresslevel=compression_level,
         ) as archive:
             for file_name in archive_names:
                 archive.write(work_directory / file_name, arcname=file_name)
         archive_seconds = time.perf_counter() - archive_started_at
-
-    return {
-        "download": {
-            "content": base64.b64encode(archive_buffer.getvalue()).decode("ascii"),
+        response_started_at = time.perf_counter()
+        archive_bytes = archive_buffer.getvalue()
+        download = {
+            "content": base64.b64encode(archive_bytes).decode("ascii"),
             "filename": "femtic_model.zip",
             "type": "application/zip",
             "base64": True,
-        },
-        "file_names": archive_names,
-        "elapsed_seconds": time.perf_counter() - started_at,
-        "executable_seconds": executable_seconds,
-        "postprocessing_seconds": postprocessing_seconds,
-        "archive_seconds": archive_seconds,
-        "actual_final_elements": actual_final_elements,
-    }
+        }
+        response_preparation_seconds = time.perf_counter() - response_started_at
+
+        if geometry_fingerprint and not geometry_reused:
+            previous_directory = _DHEXA_GEOMETRY_CACHE.get("temporary_directory")
+            _DHEXA_GEOMETRY_CACHE.clear()
+            _DHEXA_GEOMETRY_CACHE.update(
+                fingerprint=geometry_fingerprint,
+                temporary_directory=candidate_directory,
+                actual_final_elements=actual_final_elements,
+            )
+            candidate_directory = None
+            if previous_directory is not None:
+                previous_directory.cleanup()
+
+        return {
+            "download": download,
+            "file_names": archive_names,
+            "elapsed_seconds": time.perf_counter() - started_at,
+            "input_write_seconds": input_write_seconds,
+            "executable_seconds": executable_seconds,
+            "postprocessing_seconds": postprocessing_seconds,
+            "archive_seconds": archive_seconds,
+            "response_preparation_seconds": response_preparation_seconds,
+            "geometry_reused": geometry_reused,
+            "geometry_fingerprint": geometry_fingerprint,
+            "input_sizes": {
+                name: len(content.encode("utf-8"))
+                for name, content in input_files.items()
+            },
+            "output_sizes": {
+                name: (work_directory / name).stat().st_size
+                for name in expected_output_names
+            },
+            "archive_size": len(archive_bytes),
+            "actual_final_elements": actual_final_elements,
+        }
+    finally:
+        if candidate_directory is not None:
+            candidate_directory.cleanup()
 
 
 def _read_topography_disk_path(raw_path) -> tuple:
@@ -4931,6 +5052,7 @@ def register_model_building_callbacks(
             raise dash.exceptions.PreventUpdate
 
         is_dhexa = callback_context.triggered_id == "dhexa-generate-button"
+        generation_started_at = time.perf_counter()
 
         def _route_result(download=no_update, status=no_update, metrics=no_update):
             if is_dhexa:
@@ -5041,6 +5163,9 @@ def register_model_building_callbacks(
                 topography_max_points = regular_topography_max_points
                 topography_search_radius = regular_topography_search_radius
                 topography_epsilon = regular_topography_epsilon
+            validation_preparation_seconds = (
+                time.perf_counter() - generation_started_at
+            )
             femtic_topography = topography_grid_data if topography_enabled else None
             topography_started_at = time.perf_counter()
             if is_dhexa and topography_enabled:
@@ -5050,6 +5175,10 @@ def register_model_building_callbacks(
                     stations,
                     project_stations_to_model_xy_m,
                 )
+            topography_preparation_seconds = (
+                time.perf_counter() - topography_started_at
+            )
+            meshgen_started_at = time.perf_counter()
             meshgen_result = build_femtic_rectangular_meshgen(
                 model=mesh_model,
                 initial_resistivity=initial_resistivity,
@@ -5059,11 +5188,8 @@ def register_model_building_callbacks(
                 topography_epsilon_km=topography_epsilon,
                 cuboids=cuboids,
             )
-            topography_preparation_seconds = (
-                time.perf_counter() - topography_started_at
-                if topography_enabled
-                else None
-            )
+            meshgen_serialization_seconds = time.perf_counter() - meshgen_started_at
+            provenance_started_at = time.perf_counter()
             topography_provenance = (
                 _dhexa_topography_provenance(
                     topography_enabled,
@@ -5076,6 +5202,9 @@ def register_model_building_callbacks(
                 if is_dhexa
                 else None
             )
+            provenance_preparation_seconds = (
+                time.perf_counter() - provenance_started_at
+            )
             internal_reference_total_elements = None
             if is_dhexa:
                 metrics = dhexa_plan["metrics"]
@@ -5084,6 +5213,7 @@ def register_model_building_callbacks(
                     * metrics["reference_regular_ny"]
                     * meshgen_result["nz"]
                 )
+            observe_started_at = time.perf_counter()
             prepared_modem_result = build_modem_data_from_stations(
                 stations=source_dataset.stations,
                 use_edi_periods=False,
@@ -5115,9 +5245,6 @@ def register_model_building_callbacks(
             )
             prepared_meta = prepared_dataset.metadata if isinstance(prepared_dataset.metadata, dict) else {}
             owner_element_mode = -1
-            control_result = build_femtic_basic_control(
-                owner_element_mode=owner_element_mode,
-            )
             observe_result = build_femtic_observe_data_from_stations(
                 stations=prepared_dataset.stations,
                 include_impedance=include_impedance,
@@ -5133,6 +5260,13 @@ def register_model_building_callbacks(
                     prepared_meta.get("impedance_units_internal", "[mV/km]/[nT]")
                 ),
             )
+            observe_serialization_seconds = time.perf_counter() - observe_started_at
+            control_started_at = time.perf_counter()
+            control_result = build_femtic_basic_control(
+                owner_element_mode=owner_element_mode,
+            )
+            control_serialization_seconds = time.perf_counter() - control_started_at
+            obs_site_started_at = time.perf_counter()
             if is_dhexa:
                 observe_station_indices = set(observe_result.get("station_indices", []))
                 observe_stations = [
@@ -5147,6 +5281,7 @@ def register_model_building_callbacks(
                 )
             else:
                 obs_site_result = build_femtic_minimal_obs_site()
+            obs_site_serialization_seconds = time.perf_counter() - obs_site_started_at
             input_files = {
                 "meshgen.inp": meshgen_result["text"],
                 "obs_site.dat": obs_site_result["text"],
@@ -5155,7 +5290,11 @@ def register_model_building_callbacks(
             }
             if meshgen_result.get("topography_text") is not None:
                 input_files["topo.xyz"] = meshgen_result["topography_text"]
-            package_result = _run_make_dhexa_mesh_package(input_files)
+            package_result = _run_make_dhexa_mesh_package(
+                input_files,
+                reuse_geometry=is_dhexa,
+                compression_level=3 if is_dhexa else None,
+            )
         except (TypeError, ValueError, KeyError, IndexError, RuntimeError, OSError) as error:
             logger.exception("Failed to generate FEMTIC mesh files: %s", error)
             return _route_result(
@@ -5163,6 +5302,49 @@ def register_model_building_callbacks(
                     f"Не удалось сформировать FEMTIC mesh-файлы: {error}",
                     style={"color": "#b91c1c", "fontWeight": 500},
                 )
+            )
+
+        server_total_seconds = time.perf_counter() - generation_started_at
+        python_preparation_seconds = sum(
+            (
+                validation_preparation_seconds,
+                provenance_preparation_seconds,
+                meshgen_serialization_seconds,
+                obs_site_serialization_seconds,
+                observe_serialization_seconds,
+                control_serialization_seconds,
+                topography_preparation_seconds,
+            )
+        )
+        detailed_timings = {
+            "python_preparation_seconds": python_preparation_seconds,
+            "validation_preparation_seconds": validation_preparation_seconds,
+            "provenance_preparation_seconds": provenance_preparation_seconds,
+            "meshgen_serialization_seconds": meshgen_serialization_seconds,
+            "obs_site_serialization_seconds": obs_site_serialization_seconds,
+            "observe_serialization_seconds": observe_serialization_seconds,
+            "control_serialization_seconds": control_serialization_seconds,
+            "topography_preparation_seconds": topography_preparation_seconds,
+            "fingerprint_seconds": package_result.get("fingerprint_seconds", 0.0),
+            "input_write_seconds": package_result["input_write_seconds"],
+            "make_dhexa_mesh_seconds": package_result["executable_seconds"],
+            "postprocessing_seconds": package_result["postprocessing_seconds"],
+            "archive_seconds": package_result["archive_seconds"],
+            "response_preparation_seconds": package_result[
+                "response_preparation_seconds"
+            ],
+            "server_total_seconds": server_total_seconds,
+        }
+        if is_dhexa:
+            logger.info(
+                "D-Hexa generation performance: reused=%s timings=%s input_sizes=%s "
+                "output_sizes=%s archive_size=%s fingerprint=%s",
+                package_result["geometry_reused"],
+                detailed_timings,
+                package_result["input_sizes"],
+                package_result["output_sizes"],
+                package_result["archive_size"],
+                package_result["geometry_fingerprint"],
             )
 
         generated_files = package_result["file_names"]
@@ -5180,6 +5362,16 @@ def register_model_building_callbacks(
         coordinate_text = "Координаты: local km из текущей модельной системы"
         if meshgen_result.get("projection_epsg"):
             coordinate_text += f"; исходная проекция EPSG:{meshgen_result['projection_epsg']}"
+        completion_text = (
+            f"D-Hexa package ready in {server_total_seconds:.1f} s; "
+            + (
+                "geometry reused (makeDHexaMesh skipped)."
+                if package_result["geometry_reused"]
+                else "geometry generated by makeDHexaMesh."
+            )
+            if is_dhexa
+            else f"makeDHexaMesh завершён за {package_result['elapsed_seconds']:.1f} с"
+        )
         status = dmc.Paper(
             withBorder=True,
             radius="sm",
@@ -5188,21 +5380,22 @@ def register_model_building_callbacks(
                 html.Div("Архив: femtic_model.zip"),
                 html.Div(f"Файлы: {', '.join(generated_files)}"),
                 html.Div(
-                    f"makeDHexaMesh завершён за {package_result['elapsed_seconds']:.1f} с",
+                    completion_text,
                     style={"color": "#166534", "fontSize": "0.9rem"},
                 ),
                 *(
                     [
                         html.Div(
                             "Timing: "
-                            f"topo preparation {topography_preparation_seconds:.3f} с; "
+                            f"preparation {python_preparation_seconds:.3f} s; "
                             f"makeDHexaMesh {package_result['executable_seconds']:.3f} с; "
                             f"postprocessing {package_result['postprocessing_seconds']:.3f} с; "
-                            f"archive {package_result['archive_seconds']:.3f} с.",
+                            f"archive {package_result['archive_seconds']:.3f} s; "
+                            f"response {package_result['response_preparation_seconds']:.3f} s.",
                             style={"color": "#6b7280", "fontSize": "0.9rem"},
                         )
                     ]
-                    if is_dhexa and topography_enabled
+                    if is_dhexa
                     else []
                 ),
                 html.Div(
@@ -5303,12 +5496,12 @@ def register_model_building_callbacks(
                 "obs_site_count": obs_site_result["site_count"],
                 "obs_site_template": obs_site_template if obs_site_enabled else None,
                 "topography_provenance": topography_provenance,
-                "timings": {
-                    "topography_preparation_seconds": topography_preparation_seconds,
-                    "make_dhexa_mesh_seconds": package_result["executable_seconds"],
-                    "postprocessing_seconds": package_result["postprocessing_seconds"],
-                    "archive_seconds": package_result["archive_seconds"],
-                },
+                "geometry_fingerprint": package_result["geometry_fingerprint"],
+                "geometry_reused": package_result["geometry_reused"],
+                "timings": detailed_timings,
+                "input_sizes": package_result["input_sizes"],
+                "output_sizes": package_result["output_sizes"],
+                "archive_size": package_result["archive_size"],
                 "internal_reference_total_elements": internal_reference_total_elements,
             }
         return _route_result(package_result["download"], status, generated_metrics)

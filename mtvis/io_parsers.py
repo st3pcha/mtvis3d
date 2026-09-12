@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
+import matplotlib.tri as mtri
 import numpy as np
 try:
     from pyproj import CRS, Transformer
@@ -1782,6 +1783,113 @@ def _aggregate_regular_surface_to_grid(
     return sampled, clipped_cells
 
 
+def _sample_scattered_surfaces_to_grid(
+    x_grid: np.ndarray,
+    y_grid: np.ndarray,
+    value_grids: np.ndarray,
+    query_x: np.ndarray,
+    query_y: np.ndarray,
+    *,
+    x_edges: Optional[np.ndarray] = None,
+    y_edges: Optional[np.ndarray] = None,
+) -> Tuple[np.ndarray, int]:
+    """Sample projected surfaces at Regular cell centers with edge continuation."""
+    x_points = np.asarray(x_grid, dtype=float).ravel()
+    y_points = np.asarray(y_grid, dtype=float).ravel()
+    values = np.asarray(value_grids, dtype=float)
+    qx = np.asarray(query_x, dtype=float)
+    qy = np.asarray(query_y, dtype=float)
+    if values.ndim == 2:
+        values = values[None, ...]
+    if values.ndim != 3 or values.shape[1:] != np.asarray(x_grid).shape:
+        raise ValueError("Scattered topography value grids have inconsistent shapes")
+
+    triangulation = mtri.Triangulation(x_points, y_points)
+    query_x_grid, query_y_grid = np.meshgrid(qx, qy)
+    sampled = np.empty((values.shape[0], qy.size, qx.size), dtype=float)
+    outside = None
+    for index, value_grid in enumerate(values):
+        interpolated = mtri.LinearTriInterpolator(
+            triangulation, value_grid.ravel()
+        )(query_x_grid, query_y_grid)
+        sampled[index] = np.ma.filled(interpolated, np.nan)
+        if outside is None:
+            outside = np.ma.getmaskarray(interpolated) | ~np.isfinite(sampled[index])
+
+    outside = np.asarray(outside, dtype=bool)
+    clipped_cells = int(np.count_nonzero(outside))
+    if clipped_cells:
+        triangles = np.asarray(triangulation.triangles, dtype=int)
+        edges = np.sort(
+            np.vstack((triangles[:, :2], triangles[:, 1:], triangles[:, ::2])),
+            axis=1,
+        )
+        unique_edges, counts = np.unique(edges, axis=0, return_counts=True)
+        boundary_edges = unique_edges[counts == 1]
+        points = np.column_stack((x_points, y_points))
+        edge_start = points[boundary_edges[:, 0]]
+        edge_delta = points[boundary_edges[:, 1]] - edge_start
+        edge_length_squared = np.sum(edge_delta * edge_delta, axis=1)
+        outside_points = np.column_stack(
+            (query_x_grid[outside], query_y_grid[outside])
+        )
+        outside_flat = np.flatnonzero(outside)
+        flat_sampled = sampled.reshape(values.shape[0], -1)
+        flat_values = values.reshape(values.shape[0], -1)
+
+        for start in range(0, outside_points.shape[0], 512):
+            query = outside_points[start : start + 512]
+            relative = query[:, None, :] - edge_start[None, :, :]
+            weight = np.clip(
+                np.einsum("qei,ei->qe", relative, edge_delta)
+                / edge_length_squared[None, :],
+                0.0,
+                1.0,
+            )
+            closest = edge_start[None, :, :] + weight[:, :, None] * edge_delta[None, :, :]
+            nearest = np.argmin(
+                np.sum((query[:, None, :] - closest) ** 2, axis=2), axis=1
+            )
+            selected_weight = weight[np.arange(query.shape[0]), nearest]
+            selected_edges = boundary_edges[nearest]
+            targets = outside_flat[start : start + query.shape[0]]
+            flat_sampled[:, targets] = (
+                (1.0 - selected_weight)[None, :] * flat_values[:, selected_edges[:, 0]]
+                + selected_weight[None, :] * flat_values[:, selected_edges[:, 1]]
+            )
+
+    if x_edges is not None and y_edges is not None:
+        x_edge_arr = np.asarray(x_edges, dtype=float)
+        y_edge_arr = np.asarray(y_edges, dtype=float)
+        nx = x_edge_arr.size - 1
+        ny = y_edge_arr.size - 1
+        inside = (
+            (x_points >= x_edge_arr[0])
+            & (x_points <= x_edge_arr[-1])
+            & (y_points >= y_edge_arr[0])
+            & (y_points <= y_edge_arr[-1])
+        )
+        cell_x = np.searchsorted(x_edge_arr, x_points[inside], side="right") - 1
+        cell_y = np.searchsorted(y_edge_arr, y_points[inside], side="right") - 1
+        cell_x = np.clip(cell_x, 0, nx - 1)
+        cell_y = np.clip(cell_y, 0, ny - 1)
+        flat_cells = cell_y * nx + cell_x
+        point_counts = np.bincount(flat_cells, minlength=nx * ny)
+        aggregate_cells = point_counts >= 4
+        for index, value_grid in enumerate(values):
+            sums = np.bincount(
+                flat_cells,
+                weights=value_grid.ravel()[inside],
+                minlength=nx * ny,
+            )
+            sampled_flat = sampled[index].ravel()
+            sampled_flat[aggregate_cells] = (
+                sums[aggregate_cells] / point_counts[aggregate_cells]
+            )
+
+    return sampled, clipped_cells
+
+
 def _apply_positive_edge_taper(
     surface_grid: np.ndarray,
     taper_cells: Any,
@@ -2469,15 +2577,24 @@ def build_modem_ws_model_from_stations(
             if topography_projection is not None
             else None
         )
-        reprojected_axes = _reproject_geographic_surface_axes(
+        reprojected_points = _reproject_geographic_surface_points(
             meta=topography_meta,
             nx=int(surface_x.size),
             ny=int(surface_y.size),
             target_epsg=station_epsg,
         )
-        if reprojected_axes is not None:
-            surface_x, surface_y = reprojected_axes
+        if reprojected_points is not None:
             topography_projected_with_epsg = station_epsg
+        else:
+            reprojected_axes = _reproject_geographic_surface_axes(
+                meta=topography_meta,
+                nx=int(surface_x.size),
+                ny=int(surface_y.size),
+                target_epsg=station_epsg,
+            )
+            if reprojected_axes is not None:
+                surface_x, surface_y = reprojected_axes
+                topography_projected_with_epsg = station_epsg
 
         if topography_projection is not None:
             topography_alignment = _estimate_projected_origin_from_local_station_xy(
@@ -2508,7 +2625,26 @@ def build_modem_ws_model_from_stations(
         sampling_mode = str(topography_sampling_mode or "adaptive").strip().lower()
         source_water_depth = np.maximum(0.0, -surface_z)
         topography_negative_node_count = int(np.count_nonzero(surface_z < 0.0))
-        if sampling_mode in {"adaptive", "footprint", "mean", "average"}:
+        if reprojected_points is not None:
+            surface_east, surface_north = reprojected_points
+            sample_kwargs = {}
+            if sampling_mode in {"adaptive", "footprint", "mean", "average"}:
+                sample_kwargs = {
+                    "x_edges": _cell_edges_from_origin(origin_x, dx),
+                    "y_edges": _cell_edges_from_origin(origin_y, dy),
+                }
+            elif sampling_mode != "bilinear":
+                raise ValueError("topography_sampling_mode must be 'bilinear' or 'adaptive'")
+            sampled_surfaces, topography_clipped_cells = _sample_scattered_surfaces_to_grid(
+                surface_east - topography_center_east,
+                surface_north - topography_center_north,
+                np.stack((surface_z, source_water_depth)),
+                model_x_centers,
+                model_y_centers,
+                **sample_kwargs,
+            )
+            topography_surface_grid, topography_water_depth_grid = sampled_surfaces
+        elif sampling_mode in {"adaptive", "footprint", "mean", "average"}:
             topography_surface_grid, topography_clipped_cells = _aggregate_regular_surface_to_grid(
                 surface_x_local,
                 surface_y_local,
