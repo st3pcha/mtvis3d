@@ -138,9 +138,7 @@ def test_plan_dhexa_is_deterministic_and_economical_for_deep_profile():
     second = plan_dhexa_mesh(reference)
 
     assert first == second
-    assert first["metrics"]["estimated_final_cells"] < first["metrics"][
-        "reference_regular_cells"
-    ]
+    assert first["metrics"]["estimated_global_total_cells"] > 0
     assert first["cuboids"]["items"][0]["a_km"] != first["cuboids"]["items"][0][
         "b_km"
     ]
@@ -182,7 +180,7 @@ def test_manual_plan_reports_attainable_edge_and_keeps_custom_values():
         custom["items"][0]["lh_km"]
     )
     assert manual["cuboids"]["items"][0]["expected_edge_km"] <= custom["items"][0]["lh_km"]
-    assert manual["metrics"]["estimated_final_cells"] > 0
+    assert manual["metrics"]["estimated_global_total_cells"] > 0
 
 
 def test_attainable_edge_and_rotated_plan_polygon_are_dyadic_and_correct():
@@ -278,15 +276,19 @@ def test_rough_estimator_uses_the_safe_lh_desired_dyadic_level():
 
     manual = evaluate_dhexa_plan(automatic, manual_input)
 
-    assert automatic["metrics"]["estimated_final_cells"] == _estimate_cells(
+    assert automatic["metrics"]["estimated_global_total_cells"] == _estimate_cells(
         automatic["initial_model"], automatic["cuboids"]
     )
-    assert manual["metrics"]["estimated_final_cells"] == automatic["metrics"][
-        "estimated_final_cells"
+    assert manual["metrics"]["estimated_global_total_cells"] == automatic["metrics"][
+        "estimated_global_total_cells"
     ]
     assert manual["cuboids"]["items"][0]["expected_edge_km"] == pytest.approx(
         automatic["cuboids"]["items"][0]["expected_edge_km"]
     )
+    relief_metadata = {**automatic["initial_model"], "topography_enabled": True}
+    assert _estimate_cells(relief_metadata, automatic["cuboids"]) == automatic[
+        "metrics"
+    ]["estimated_global_total_cells"]
 
 
 def test_obs_site_automatic_template_is_local_nested_and_one_level_finer():

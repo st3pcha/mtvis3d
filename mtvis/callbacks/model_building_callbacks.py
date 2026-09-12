@@ -51,7 +51,7 @@ def _legacy_vtk_cell_count(path: Path) -> int | None:
 def _dhexa_plan_summary(
     plan: dict,
     actual_final_elements: int | None = None,
-    equivalent_regular_total_elements: int | None = None,
+    internal_reference_total_elements: int | None = None,
 ):
     metrics = plan["metrics"]
     cuboids = plan["cuboids"]["items"]
@@ -104,23 +104,19 @@ def _dhexa_plan_summary(
         f"rotation={plan['cuboids']['rotation_deg']:.4g}°.",
         f"Internal D-Hexa reference envelope: {metrics['reference_regular_cells']:,} earth cells "
         "(no obs-site or balancing).",
-        f"Rough D-Hexa earth-cell estimate: {metrics['estimated_final_cells']:,} "
-        "(global CUBOIDS only; no obs-site or balancing).",
+        f"Rough D-Hexa global total estimate: {metrics['estimated_global_total_cells']:,} "
+        "(air included; obs-site and residual balancing excluded).",
     ]
     if actual_final_elements is not None:
         metric_lines.append(
             f"Actual generated D-Hexa total: {actual_final_elements:,} elements "
             "(air and makeDHexaMesh balancing included)."
         )
-        if equivalent_regular_total_elements:
-            reduction = 100.0 * (
-                1.0 - actual_final_elements / equivalent_regular_total_elements
-            )
-            comparison = "smaller" if reduction >= 0.0 else "larger"
+        if internal_reference_total_elements:
             metric_lines.append(
-                "Equivalent Regular FEMTIC total: "
-                f"{equivalent_regular_total_elements:,} elements (air included); "
-                f"generated D-Hexa is {abs(reduction):.1f}% {comparison}."
+                "Internal D-Hexa reference envelope total: "
+                f"{internal_reference_total_elements:,} elements "
+                "(air included; no obs-site or balancing)."
             )
     return dmc.Stack(
         gap="xs",
@@ -698,6 +694,36 @@ def register_model_building_callbacks(
     build_femtic_minimal_obs_site,
     build_femtic_basic_control,
 ):
+    def _regular_femtic_cell_counts(model: dict) -> dict | None:
+        dx = np.asarray(model.get("dx", []), dtype=float)
+        dy = np.asarray(model.get("dy", []), dtype=float)
+        dz = np.asarray(model.get("dz", []), dtype=float)
+        topography_layers = max(
+            0,
+            min(int(model.get("topography_air_layers", 0) or 0), int(dz.size)),
+        )
+        earth_nz = int(dz.size) - topography_layers
+        if dx.size == 0 or dy.size == 0 or earth_nz <= 0:
+            return None
+
+        femtic_model = dict(model)
+        femtic_model["dz"] = dz[topography_layers:]
+        femtic_shape = build_femtic_rectangular_meshgen(
+            model=femtic_model,
+            initial_resistivity=1.0,
+        )
+        horizontal_cells = int(dx.size * dy.size)
+        air_nz = int(femtic_shape["air_layer_count"])
+        earth_cells = horizontal_cells * earth_nz
+        air_cells = horizontal_cells * air_nz
+        return {
+            "earth_nz": earth_nz,
+            "air_nz": air_nz,
+            "earth_cells": earth_cells,
+            "air_cells": air_cells,
+            "total_cells": earth_cells + air_cells,
+        }
+
     def _normalize_model_building_source_kind(source_kind):
         if isinstance(source_kind, dict):
             source_kind = source_kind.get("kind")
@@ -2452,7 +2478,9 @@ def register_model_building_callbacks(
         model = deserialize_preview_model(preview_model_data)
         if model is None:
             empty_cells_info = html.Div([html.Strong("ModEM"), html.Div("-")])
-            empty_femtic_info = html.Div([html.Strong("FEMTIC"), html.Div("-")])
+            empty_femtic_info = html.Div(
+                [html.Strong("Current Regular FEMTIC mesh"), html.Div("-")]
+            )
             return (
                 "-", "-", "-", "-", "-", "-", "-",
                 empty_cells_info, empty_femtic_info, "", [],
@@ -2522,29 +2550,23 @@ def register_model_building_callbacks(
         )
 
         femtic_cells_info = "-"
-        if nx > 0 and ny > 0 and base_nz > 0:
-            femtic_model = dict(model)
-            femtic_model["dz"] = depth_dz
-            femtic_shape = build_femtic_rectangular_meshgen(
-                model=femtic_model,
-                initial_resistivity=1.0,
-            )
-            femtic_air_layers = int(femtic_shape["air_layer_count"])
-            femtic_nz = int(femtic_shape["nz"])
-            femtic_air_cells = int(nx * ny * femtic_air_layers)
-            femtic_total_cells = int(nx * ny * femtic_nz)
+        femtic_counts = _regular_femtic_cell_counts(model)
+        if femtic_counts is not None:
             femtic_cells_info = html.Div(
                 [
-                    html.Strong("FEMTIC"),
+                    html.Strong("Current Regular FEMTIC mesh"),
                     html.Div(
                         f"Основная сетка: {nx} x {ny} x {base_nz} = {_fmt_int(base_cells)}"
                     ),
                     html.Div(
                         "Добавлено воздуха: "
-                        f"{femtic_air_layers} верхних слоев = {_fmt_int(femtic_air_cells)} ячеек"
+                        f"{femtic_counts['air_nz']} верхних слоев = "
+                        f"{_fmt_int(femtic_counts['air_cells'])} ячеек"
                     ),
                     html.Div(
-                        f"Итого: {nx} x {ny} x {femtic_nz} = {_fmt_int(femtic_total_cells)}"
+                        f"Итого: {nx} x {ny} x "
+                        f"{femtic_counts['earth_nz'] + femtic_counts['air_nz']} = "
+                        f"{_fmt_int(femtic_counts['total_cells'])}"
                     ),
                 ],
                 style={"lineHeight": "1.35"},
@@ -3028,6 +3050,7 @@ def register_model_building_callbacks(
         Output("dhexa-actual-metrics", "children"),
         [
             Input("dhexa-generated-metrics-store", "data"),
+            Input("ws-preview-model-store", "data"),
             Input("dhexa-active-plan-store", "data"),
             Input("obs-site-enabled", "checked"),
             Input("obs-site-active-template-store", "data"),
@@ -3040,6 +3063,7 @@ def register_model_building_callbacks(
     )
     def update_dhexa_actual_metrics(
         generated,
+        regular_preview_model_data,
         active_plan,
         obs_enabled,
         obs_template,
@@ -3076,15 +3100,22 @@ def register_model_building_callbacks(
                 f"Previous generated D-Hexa total: {value} elements ({scope}; "
                 "stale because mesh/archive settings differ from the active configuration)."
             )
-        regular_total = generated.get("equivalent_regular_total_elements")
-        if actual is None or not regular_total:
+        regular_model = deserialize_preview_model(regular_preview_model_data)
+        if actual is None or regular_model is None:
             return f"Actual generated D-Hexa total: {value} elements ({scope})."
+        regular_counts = _regular_femtic_cell_counts(regular_model)
+        if regular_counts is None:
+            return f"Actual generated D-Hexa total: {value} elements ({scope})."
+        earth_cells = regular_counts["earth_cells"]
+        air_cells = regular_counts["air_cells"]
+        regular_total = regular_counts["total_cells"]
         reduction = 100.0 * (1.0 - int(actual) / int(regular_total))
         comparison = "smaller" if reduction >= 0.0 else "larger"
         return (
             f"Actual generated D-Hexa total: {value} elements ({scope}); "
-            f"Equivalent Regular FEMTIC total: {int(regular_total):,} elements; "
-            f"D-Hexa is {abs(reduction):.1f}% {comparison}."
+            f"Current Regular FEMTIC mesh total: {regular_total:,} elements "
+            f"(earth {earth_cells:,} + air {air_cells:,}); "
+            f"D-Hexa is {abs(reduction):.1f}% {comparison} than current Regular FEMTIC mesh."
         )
     
     
@@ -5045,10 +5076,10 @@ def register_model_building_callbacks(
                 if is_dhexa
                 else None
             )
-            equivalent_regular_total_elements = None
+            internal_reference_total_elements = None
             if is_dhexa:
                 metrics = dhexa_plan["metrics"]
-                equivalent_regular_total_elements = int(
+                internal_reference_total_elements = int(
                     metrics["reference_regular_nx"]
                     * metrics["reference_regular_ny"]
                     * meshgen_result["nz"]
@@ -5250,7 +5281,7 @@ def register_model_building_callbacks(
                         _dhexa_plan_summary(
                             dhexa_plan,
                             package_result.get("actual_final_elements"),
-                            equivalent_regular_total_elements,
+                            internal_reference_total_elements,
                         ),
                         html.Div(
                             f"Global refinement: CUBOIDS; obs_site points: {obs_site_result['site_count']}.",
@@ -5278,7 +5309,7 @@ def register_model_building_callbacks(
                     "postprocessing_seconds": package_result["postprocessing_seconds"],
                     "archive_seconds": package_result["archive_seconds"],
                 },
-                "equivalent_regular_total_elements": equivalent_regular_total_elements,
+                "internal_reference_total_elements": internal_reference_total_elements,
             }
         return _route_result(package_result["download"], status, generated_metrics)
     
