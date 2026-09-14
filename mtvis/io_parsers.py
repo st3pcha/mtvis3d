@@ -22,6 +22,7 @@ from mtvis.mt_data_structures import (
     ordered_component_names,
 )
 from mtvis.app_logging import get_logger
+from mtvis.error_policy import resolve_error_policy
 
 logger = get_logger(__name__)
 
@@ -3580,13 +3581,18 @@ def build_modem_data_from_stations(
     wave_sign_tipper: str = "+",
     wave_sign_magnetic: str = "+",
     model_metadata: Optional[Dict[str, Any]] = None,
+    impedance_error_ceil_value: float = 1.0,
+    tipper_error_ceil_value: Optional[float] = None,
+    component_error_overrides: Optional[Dict[str, Dict[str, Optional[float]]]] = None,
 ) -> Dict[str, Any]:
     if not stations:
         raise ValueError("No stations available for .dat generation")
 
+    error_policy = resolve_error_policy(
+        impedance_error_value, impedance_error_ceil_value,
+        tipper_default_error, tipper_error_ceil_value, component_error_overrides,
+    )
     error_value = float(impedance_error_value)
-    if error_value <= 0:
-        raise ValueError("impedance_error_value must be > 0")
     use_error_floor = bool(impedance_error_floor)
     tipper_error_default = float(tipper_default_error)
     magnetic_error_default = float(magnetic_default_error)
@@ -4072,12 +4078,7 @@ def build_modem_data_from_stations(
                 amp_xy = amp_yx
             if not np.isfinite(amp_yx) and np.isfinite(amp_xy):
                 amp_yx = amp_xy
-            gm_error = (
-                error_value * np.sqrt(abs(amp_xy * amp_yx))
-                if np.isfinite(amp_xy) and np.isfinite(amp_yx)
-                else np.nan
-            )
-            gm_error_ceil = (
+            z_reference = (
                 np.sqrt(abs(amp_xy * amp_yx))
                 if np.isfinite(amp_xy) and np.isfinite(amp_yx)
                 else np.nan
@@ -4096,18 +4097,22 @@ def build_modem_data_from_stations(
 
                     measured_error = float(per_period_errors[comp_name][period_idx])
                     if comp_name in {"ZXX", "ZXY", "ZYX", "ZYY"}:
+                        policy = error_policy[comp_name.lower()]
                         model_error = _compute_impedance_error(
                             measured_error=measured_error,
-                            gm_error=gm_error,
-                            gm_error_ceil=gm_error_ceil,
+                            gm_error=policy["floor"] * z_reference,
+                            gm_error_ceil=policy["ceil"] * z_reference,
                         )
                     elif comp_name in {"TX", "TY"}:
+                        policy = error_policy[comp_name.lower()]
                         model_error = _component_error(
                             measured_error,
-                            tipper_error_default,
+                            policy["floor"],
                             ignore_input_error=ignore_input_tipper_errors,
                             use_floor=use_error_floor,
                         )
+                        if impedance_error_ceil and policy["ceil"] is not None:
+                            model_error = min(model_error, policy["ceil"])
                     else:
                         model_error = _component_error(
                             measured_error,

@@ -31,6 +31,7 @@ from mtvis.dhexa_planner import (
     plan_obs_site_template,
 )
 from mtvis.femtic_export import build_femtic_obs_site
+from mtvis.error_policy import component_error_input_ids, component_error_overrides
 
 
 TOPOGRAPHY_ALIGNMENT_RESIDUAL_THRESHOLD_M = 100.0
@@ -56,6 +57,7 @@ def _effective_topography(source, decimation):
 def _observation_configuration(
     period_min, period_max, periods_per_decade, impedance_error, tipper_error,
     use_floor, use_ceil, impedance_mode, include_tipper,
+    impedance_ceil=1.0, tipper_ceil=None, overrides=None,
 ):
     return {
         "period_min": period_min,
@@ -67,6 +69,9 @@ def _observation_configuration(
         "use_ceil": use_ceil,
         "impedance_mode": impedance_mode,
         "include_tipper": include_tipper,
+        "impedance_ceil": impedance_ceil,
+        "tipper_ceil": tipper_ceil,
+        "component_overrides": overrides or {},
     }
 
 
@@ -3398,6 +3403,9 @@ def register_model_building_callbacks(
             Input("edi-upload", "filename"),
             Input("model-building-dat-upload", "contents"),
             Input("model-building-dat-upload", "filename"),
+            Input("dhexa-impedance-error-ceil-value", "value"),
+            Input("dhexa-tipper-error-ceil-value", "value"),
+            *[Input(control_id, "value") for control_id in component_error_input_ids("dhexa")],
         ],
     )
     def update_dhexa_actual_metrics(
@@ -3431,6 +3439,9 @@ def register_model_building_callbacks(
         edi_uploaded_filenames=None,
         dat_uploaded_contents=None,
         dat_uploaded_filenames=None,
+        impedance_ceil=1.0,
+        tipper_ceil=None,
+        *component_error_values,
     ):
         if not generated:
             return (
@@ -3458,6 +3469,9 @@ def register_model_building_callbacks(
                 dat_periods_per_decade=periods_per_decade,
                 dat_impedance_error_value=impedance_error,
                 dat_tipper_error_value=tipper_error,
+                dat_impedance_error_ceil_value=impedance_ceil,
+                dat_tipper_error_ceil_value=tipper_ceil,
+                dat_component_error_overrides=component_error_overrides(component_error_values),
                 dat_use_error_floor=use_floor, dat_use_error_ceil=use_ceil,
                 dat_impedance_mode=impedance_mode, dat_include_tipper=include_tipper,
                 local_origin_east=origin_easting, local_origin_north=origin_northing,
@@ -4705,6 +4719,9 @@ def register_model_building_callbacks(
             State("topography-ocean-fix-threshold", "value"),
             State("topography-ocean-station-position", "value"),
             State("topography-air-resistivity", "value"),
+            State("regular-impedance-error-ceil-value", "value"),
+            State("regular-tipper-error-ceil-value", "value"),
+            *[State(control_id, "value") for control_id in component_error_input_ids("regular")],
         ],
         prevent_initial_call=True,
     )
@@ -4764,6 +4781,9 @@ def register_model_building_callbacks(
         topography_ocean_fix_threshold,
         topography_ocean_station_position,
         topography_air_resistivity,
+        dat_impedance_error_ceil_value=1.0,
+        dat_tipper_error_ceil_value=None,
+        *component_error_values,
     ):
         if not n_clicks:
             raise dash.exceptions.PreventUpdate
@@ -4999,6 +5019,9 @@ def register_model_building_callbacks(
                     flatten_station_elevation=not topography_enabled,
                     model_metadata=(model if topography_enabled else None),
                     impedance_error_value=_num(dat_impedance_error_value, 0.05, float),
+                    impedance_error_ceil_value=_num(dat_impedance_error_ceil_value, 1.0, float),
+                    tipper_error_ceil_value=dat_tipper_error_ceil_value,
+                    component_error_overrides=component_error_overrides(component_error_values),
                     impedance_error_floor=bool(dat_use_error_floor),
                     impedance_error_ceil=bool(dat_use_error_ceil),
                     impedance_mode=dat_impedance_mode,
@@ -5268,6 +5291,9 @@ def register_model_building_callbacks(
         obs_site_template=None,
         topography_decimation=None,
         generation_started_at=None,
+        dat_impedance_error_ceil_value=1.0,
+        dat_tipper_error_ceil_value=None,
+        dat_component_error_overrides=None,
     ):
         """Serialize package inputs without running makeDHexaMesh."""
         if generation_started_at is None:
@@ -5431,6 +5457,9 @@ def register_model_building_callbacks(
             local_origin_east=_optional_finite_float(model.get("center_east")),
             local_origin_north=_optional_finite_float(model.get("center_north")),
             impedance_error_value=_num(dat_impedance_error_value, 0.05, float),
+            impedance_error_ceil_value=_num(dat_impedance_error_ceil_value, 1.0, float),
+            tipper_error_ceil_value=dat_tipper_error_ceil_value,
+            component_error_overrides=dat_component_error_overrides,
             impedance_error_floor=bool(dat_use_error_floor),
             impedance_error_ceil=bool(dat_use_error_ceil),
             impedance_mode=normalized_impedance_mode,
@@ -5577,6 +5606,9 @@ def register_model_building_callbacks(
             State("obs-site-active-template-store", "data"),
             State("model-building-meta-store", "data"),
             State(f"{branch}-topography-decimation", "value"),
+            State(f"{branch}-impedance-error-ceil-value", "value"),
+            State(f"{branch}-tipper-error-ceil-value", "value"),
+            *[State(control_id, "value") for control_id in component_error_input_ids(branch)],
         ]
         if branch == "dhexa":
             branch_states = [
@@ -5656,6 +5688,9 @@ def register_model_building_callbacks(
         obs_site_template,
         source_metadata,
         topography_decimation,
+        dat_impedance_error_ceil_value=1.0,
+        dat_tipper_error_ceil_value=None,
+        *component_error_values,
     ):
         if not n_clicks:
             raise dash.exceptions.PreventUpdate
@@ -5701,6 +5736,9 @@ def register_model_building_callbacks(
                 dat_periods_per_decade=dat_periods_per_decade,
                 dat_impedance_error_value=dat_impedance_error_value,
                 dat_tipper_error_value=dat_tipper_error_value,
+                dat_impedance_error_ceil_value=dat_impedance_error_ceil_value,
+                dat_tipper_error_ceil_value=dat_tipper_error_ceil_value,
+                dat_component_error_overrides=component_error_overrides(component_error_values),
                 dat_use_error_floor=dat_use_error_floor,
                 dat_use_error_ceil=dat_use_error_ceil,
                 dat_impedance_mode=dat_impedance_mode,
@@ -5971,6 +6009,8 @@ def register_model_building_callbacks(
                     dat_impedance_error_value, dat_tipper_error_value,
                     dat_use_error_floor, dat_use_error_ceil, dat_impedance_mode,
                     dat_include_tipper,
+                    dat_impedance_error_ceil_value, dat_tipper_error_ceil_value,
+                    component_error_overrides(component_error_values),
                 ),
                 "source_revision": (source_metadata or {}).get("source_revision"),
                 "initial_resistivity": initial_resistivity,
