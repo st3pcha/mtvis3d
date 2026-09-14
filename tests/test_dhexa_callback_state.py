@@ -69,7 +69,7 @@ def _live_chain_fixture():
 
 
 def _run_automatic_plan_chain(payload, meta, parameters, *, rho, period_max):
-    shared = _callback_function("shared-physical-recommendations-store.data")(
+    reference = _callback_function("dhexa-recommendations-store.data")(
         payload,
         meta,
         1.0,
@@ -79,10 +79,9 @@ def _run_automatic_plan_chain(payload, meta, parameters, *, rho, period_max):
         parameters["local_origin_east"],
         parameters["local_origin_north"],
     )
-    reference = _callback_function("dhexa-reference-parameters-store.data")(
-        shared, payload
+    automatic = _callback_function("dhexa-plan-store.data")(
+        reference, payload, reference["vertical_first"], reference["vertical_blocks"]
     )
-    automatic = _callback_function("dhexa-plan-store.data")(reference, payload)
     active = _callback_function("dhexa-active-plan-store.data")(
         "automatic", automatic, [], 0.0, 0.0, 0.0, 0.0
     )[0]
@@ -275,35 +274,43 @@ def test_manual_dhexa_keeps_cuboids_but_redraws_evaluated_domain():
 
 def test_recommendations_do_not_overwrite_manual_global_or_custom_obs_rows():
     automatic = _callback("dhexa-plan-store.data")
-    reference = _callback("dhexa-reference-parameters-store.data")
-    shared = _callback("shared-physical-recommendations-store.data")
+    reference = _callback("dhexa-recommendations-store.data")
+    regular = _callback("regular-recommendations-store.data")
     manual_editor = _callback("dhexa-manual-cuboids-table.data")
     custom_obs = _callback("obs-site-custom-table.data")
 
     automatic_inputs = _dependencies(automatic, "inputs")
     assert automatic_inputs == {
-        ("dhexa-reference-parameters-store", "data"),
+        ("dhexa-recommendations-store", "data"),
         ("edi-stations-store", "data"),
+        ("dhexa-vertical-first", "value"),
+        ("dhexa-vertical-blocks-store", "data"),
     }
     assert ("ws-preview-model-store", "data") not in automatic_inputs
 
     reference_inputs = _dependencies(reference, "inputs")
     assert reference_inputs == {
         ("edi-stations-store", "data"),
-        ("shared-physical-recommendations-store", "data"),
+        ("model-building-meta-store", "data"),
+        ("dhexa-period-min", "value"),
+        ("dhexa-period-max", "value"),
+        ("dhexa-initial-resistivity", "value"),
+        ("dhexa-depth-factor", "value"),
+        ("dhexa-origin-easting", "value"),
+        ("dhexa-origin-northing", "value"),
     }
-    shared_inputs = _dependencies(shared, "inputs")
+    regular_inputs = _dependencies(regular, "inputs")
     assert {
         ("model-building-meta-store", "data"),
-        ("dat-period-min", "value"),
-        ("dat-period-max", "value"),
-        ("ws-initial-resistivity", "value"),
-        ("ws-depth-factor", "value"),
-        ("ws-origin-easting", "value"),
-        ("ws-origin-northing", "value"),
-    } <= shared_inputs
+        ("regular-period-min", "value"),
+        ("regular-period-max", "value"),
+        ("regular-initial-resistivity", "value"),
+        ("regular-depth-factor", "value"),
+        ("regular-origin-easting", "value"),
+        ("regular-origin-northing", "value"),
+    } <= regular_inputs
     assert ("ws-cells-between-points", "value") not in reference_inputs
-    assert ("ws-cells-between-points", "value") not in shared_inputs
+    assert ("ws-cells-between-points", "value") not in regular_inputs
     assert not any(item[0].startswith("ws-core-") for item in reference_inputs)
     assert not any(item[0].startswith("ws-pad-") for item in reference_inputs)
     assert not any(item[0].startswith("ws-vertical-") for item in reference_inputs)
@@ -333,7 +340,6 @@ def test_generation_uses_current_selected_plans_and_only_button_triggers_it():
     actual_metrics = _callback("dhexa-actual-metrics.children")
 
     assert _dependencies(generation, "inputs") == {
-        ("femtic-generate-button", "n_clicks"),
         ("dhexa-generate-button", "n_clicks"),
     }
     assert "femtic-generate-button.disabled" not in app.callback_map
@@ -346,13 +352,16 @@ def test_generation_uses_current_selected_plans_and_only_button_triggers_it():
     assert ("dhexa-active-plan-store", "data") in state
     assert ("obs-site-enabled", "checked") in state
     assert ("obs-site-active-template-store", "data") in state
-    assert ("topography-grid-store", "data") in state
-    assert ("topography-meta-store", "data") in state
+    assert ("source-topography-store", "data") in state
+    assert ("source-topography-meta-store", "data") in state
+    assert ("dhexa-topography-decimation", "value") in state
     actual_inputs = _dependencies(actual_metrics, "inputs")
     assert ("ws-preview-model-store", "data") in actual_inputs
     assert {
-        ("use-topography-checkbox", "checked"),
-        ("topography-meta-store", "data"),
+        ("dhexa-use-topography-checkbox", "checked"),
+        ("source-topography-meta-store", "data"),
+        ("source-topography-store", "data"),
+        ("dhexa-topography-decimation", "value"),
         ("dhexa-topography-max-points", "value"),
         ("dhexa-topography-search-radius", "value"),
         ("dhexa-topography-epsilon", "value"),
@@ -414,50 +423,35 @@ def test_summary_estimate_follows_automatic_and_manual_active_plan():
     ) in manual_text
 
 
-def test_generated_total_is_current_only_for_the_same_plan_and_obs_state():
-    payload, meta, parameters = _live_chain_fixture()
-    _, old_plan = _run_automatic_plan_chain(
-        payload, meta, parameters, rho=100.0, period_max=1000.0
+def test_generated_total_is_current_only_for_the_same_plan_and_obs_state(monkeypatch):
+    from test_branch_data_ownership import (
+        _export, _install_source, _invoke, _prepare_values, _recommend_and_plan,
     )
-    _, new_plan = _run_automatic_plan_chain(
-        payload, meta, parameters, rho=400.0, period_max=1000.0
-    )
-    obs_template = _callback_function("obs-site-auto-template-store.data")(
-        old_plan, payload
-    )[0]
-    generated = {
-        "actual_final_elements": 267_360,
-        "plan": old_plan,
-        "obs_site_count": 40,
-        "obs_site_template": obs_template,
-        "topography_provenance": {"enabled": False},
-        "internal_reference_total_elements": 766_458,
-    }
-    actual_text = _callback_function("dhexa-actual-metrics.children")
-
-    relief_off = (False, None, 3, 3.0, 0.001)
+    _install_source(monkeypatch)
+    values = _prepare_values()
+    _recommend_and_plan(values)
+    old_plan = values["dhexa-active-plan-store"]
+    _, result = _export("dhexa", values, monkeypatch)
+    generated = dict(result[2], actual_final_elements=267_360)
+    values["dhexa-generated-metrics-store"] = generated
+    values["dhexa-initial-resistivity"] = 400.
+    _recommend_and_plan(values)
+    new_plan = values["dhexa-active-plan-store"]
+    values["dhexa-initial-resistivity"] = 100.
+    values["dhexa-active-plan-store"] = old_plan
     regular_preview = _regular_preview()
     changed_regular_preview = _regular_preview(nx=224)
-    regular_info = _callback_function("femtic-total-cells-info.children")(
-        regular_preview
-    )[8]
-    current = actual_text(
-        generated, regular_preview, old_plan, True, obs_template, *relief_off
-    )
-    changed_regular = actual_text(
-        generated,
-        changed_regular_preview,
-        old_plan,
-        True,
-        obs_template,
-        *relief_off,
-    )
-    changed_plan = actual_text(
-        generated, regular_preview, new_plan, True, obs_template, *relief_off
-    )
-    changed_obs = actual_text(
-        generated, regular_preview, old_plan, False, obs_template, *relief_off
-    )
+    regular_info = _callback_function("femtic-total-cells-info.children")(regular_preview)[8]
+    values["ws-preview-model-store"] = regular_preview
+    current = _invoke("update_dhexa_actual_metrics", values)
+    values["ws-preview-model-store"] = changed_regular_preview
+    changed_regular = _invoke("update_dhexa_actual_metrics", values)
+    values["ws-preview-model-store"] = regular_preview
+    values["dhexa-active-plan-store"] = new_plan
+    changed_plan = _invoke("update_dhexa_actual_metrics", values)
+    values["dhexa-active-plan-store"] = old_plan
+    values["obs-site-enabled"] = False
+    changed_obs = _invoke("update_dhexa_actual_metrics", values)
 
     assert "Current Regular FEMTIC mesh total: 1,376,802 elements" in current
     assert "earth 1,048,992 + air 327,810" in current
@@ -507,6 +501,7 @@ def test_generated_total_provenance_tracks_enabled_relief_and_dhexa_idw_only():
         "enabled": True,
         "source_name": "surface.xyz",
         "content_sha256": "abc",
+        "source_sha256": None,
         "decimation_factor": 2,
         "max_points": 3,
         "search_radius_km": 3.0,

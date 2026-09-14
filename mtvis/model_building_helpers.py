@@ -834,7 +834,7 @@ def _make_air_block_editor_rows(raw_blocks: Any, first_cell: Any) -> list:
     return rows
 
 
-def _make_padding_block_editor_rows(axis: str, raw_blocks: Any) -> list:
+def _make_padding_block_editor_rows(axis: str, raw_blocks: Any, id_prefix: str = "ws") -> list:
     defaults = {
         "x": (6, 1.35, 0),
         "y": (6, 1.35, 0),
@@ -862,7 +862,7 @@ def _make_padding_block_editor_rows(axis: str, raw_blocks: Any) -> list:
                     ),
                     dmc.GridCol(
                         dmc.NumberInput(
-                            id={"type": "ws-pad-block-count", "axis": axis, "index": idx},
+                            id={"type": f"{id_prefix}-pad-block-count", "axis": axis, "index": idx},
                             label="\u042f\u0447\u0435\u0435\u043a",
                             value=int(block.get("count", 0)),
                             min=0,
@@ -874,7 +874,7 @@ def _make_padding_block_editor_rows(axis: str, raw_blocks: Any) -> list:
                     ),
                     dmc.GridCol(
                         dmc.NumberInput(
-                            id={"type": "ws-pad-block-factor", "axis": axis, "index": idx},
+                            id={"type": f"{id_prefix}-pad-block-factor", "axis": axis, "index": idx},
                             label="\u041a\u043e\u044d\u0444.",
                             value=float(block.get("factor", default_factor)),
                             min=0.001,

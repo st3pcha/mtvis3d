@@ -8,7 +8,7 @@ from mtvis.layout.slice_tab_layout import build_slice_tab_layout
 def _collect_component_ids(component):
     found = set()
     component_id = getattr(component, "id", None)
-    if component_id is not None:
+    if isinstance(component_id, str):
         found.add(component_id)
 
     for prop_name in getattr(component, "_prop_names", []) or []:
@@ -117,7 +117,8 @@ def test_relief_path_and_air_controls_exist_with_opt_in_default():
         "topography-path-block",
         "topography-path",
         "topography-path-btn",
-        "topography-decimation",
+        "regular-topography-decimation",
+        "dhexa-topography-decimation",
         "ws-air-blocks-store",
         "ws-air-mode",
         "ws-air-first-cell",
@@ -135,9 +136,11 @@ def test_relief_path_and_air_controls_exist_with_opt_in_default():
         "topography-ocean-resistivity",
         "topography-air-resistivity",
     }.issubset(component_ids)
-    use_topography = _find_component_by_id(layout, "use-topography-checkbox")
-    assert use_topography is not None
-    assert use_topography.checked is False
+    for branch in ("regular", "dhexa"):
+        use_topography = _find_component_by_id(layout, f"{branch}-use-topography-checkbox")
+        assert use_topography is not None
+        assert use_topography.checked is False
+        assert _find_component_by_id(layout, f"{branch}-topography-decimation").value == 1
     sampling_mode = _find_component_by_id(layout, "topography-sampling-mode")
     ocean_resistivity = _find_component_by_id(layout, "topography-ocean-resistivity")
     air_resistivity = _find_component_by_id(layout, "topography-air-resistivity")
@@ -174,24 +177,24 @@ def test_model_builder_separates_shared_regular_and_dhexa_controls():
     )
     accordions = _collect_components_by_type(layout, dmc.Accordion)
     accordion_values = {frozenset(component.value or []) for component in accordions}
-    assert frozenset({"origin", "local", "east", "north", "z", "total"}) in accordion_values
-    assert frozenset({"relief", "start", "dat"}) in accordion_values
+    assert frozenset({"origin", "local", "east", "north", "z", "total", "start", "dat"}) in accordion_values
+    assert frozenset({"relief"}) in accordion_values
     assert frozenset({"cov", "export", "femtic"}) in accordion_values
     regular_accordion = next(
         component
         for component in accordions
         if frozenset(component.value or [])
-        == frozenset({"origin", "local", "east", "north", "z", "total"})
+        == frozenset({"origin", "local", "east", "north", "z", "total", "start", "dat"})
     )
     shared_accordion = next(
         component
         for component in accordions
-        if frozenset(component.value or []) == frozenset({"relief", "start", "dat"})
+        if frozenset(component.value or []) == frozenset({"relief"})
     )
-    assert "ws-depth-factor" not in _collect_component_ids(regular_accordion)
-    assert "ws-depth-factor" in _collect_component_ids(shared_accordion)
+    assert "regular-depth-factor" in _collect_component_ids(regular_accordion)
+    assert "regular-depth-factor" not in _collect_component_ids(shared_accordion)
     assert (
-        _find_component_by_id(layout, "ws-depth-factor").label
+        _find_component_by_id(layout, "regular-depth-factor").label
         == "Множитель рекомендуемой максимальной глубины"
     )
     mesh_tabs = next(
@@ -204,8 +207,55 @@ def test_model_builder_separates_shared_regular_and_dhexa_controls():
         == {"regular", "dhexa"}
     )
     assert mesh_tabs.value == "regular"
+    branches = {
+        panel.value: panel for panel in mesh_tabs.children
+        if isinstance(panel, dmc.TabsPanel)
+    }
+    physical_fields = {"initial-resistivity", "depth-factor"}
+    data_fields = {
+        "period-min", "period-max", "periods-per-decade", "impedance-mode",
+        "include-tipper", "impedance-error-value", "tipper-error-value",
+        "use-error-floor", "use-error-ceil", "period-total",
+    }
+    for branch, panel in branches.items():
+        private_ids = {f"{branch}-{field}" for field in physical_fields | data_fields}
+        if branch == "regular":
+            private_ids.add("regular-include-magnetic")
+        sibling = "dhexa" if branch == "regular" else "regular"
+        assert private_ids <= _collect_component_ids(panel)
+        assert not any(
+            isinstance(component_id, str) and component_id.startswith(f"{sibling}-")
+            for component_id in _collect_component_ids(panel)
+        )
+        items = _collect_components_by_type(panel, dmc.AccordionItem)
+        start = next(item for item in items if item.value == "start")
+        data = next(item for item in items if item.value == "dat")
+        assert {f"{branch}-{field}" for field in physical_fields} <= _collect_component_ids(start)
+        assert {f"{branch}-{field}" for field in data_fields} <= _collect_component_ids(data)
+        assert "Стартовая/априорная модель" in str(start.children)
+        expected_data_title = (
+            "Параметры файла данных ModEM (.dat)" if branch == "regular"
+            else "Параметры данных FEMTIC (observe.dat)"
+        )
+        assert expected_data_title in str(data.children)
+        for component_id in private_ids:
+            assert sum(
+                component.id == component_id
+                for component in _collect_components_by_type(layout, (
+                    dmc.NumberInput, dmc.Select, dmc.Checkbox,
+                )) if hasattr(component, "id")
+            ) == (0 if component_id.endswith("period-total") else 1)
+    assert "D-Hexa использует собственный initial grid" not in str(branches["dhexa"])
+    from mtvis.app import app
+    layout_ids = _collect_component_ids(layout)
+    for callback in app.callback_map.values():
+        for dependency in callback["inputs"] + callback["state"]:
+            if isinstance(dependency["id"], str) and dependency["id"].startswith(("regular-", "dhexa-")):
+                assert dependency["id"] in layout_ids
     assert _find_component_by_id(layout, "dhexa-plan-summary") is not None
-    assert _find_component_by_id(layout, "shared-physical-recommendations-store") is not None
+    assert _find_component_by_id(layout, "regular-recommendations-store") is not None
+    assert _find_component_by_id(layout, "dhexa-recommendations-store") is not None
+    assert _find_component_by_id(layout, "shared-physical-recommendations-store") is None
     assert _find_component_by_id(layout, "dhexa-preview-source") is None
     assert _find_component_by_id(layout, "dhexa-show-initial") is None
     assert _find_component_by_id(layout, "dhexa-mode").value == "automatic"
