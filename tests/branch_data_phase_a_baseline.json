@@ -1,0 +1,448 @@
+{
+  "edi:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a": {
+    "recommendations": "06cb7138eb40d9d52f9c31994190cf7839a9223c12dc6d314a336a5ed16c6a1b",
+    "modem": {
+      "model.ws": "927c522bc0cd9925b9c1a582555010117704cce0ff648c825ada87b28d4fc275",
+      "data.dat": "c101a963cfe130355bf5b8569772a5b3b1fa98914a739bfbd5e21b568d430226"
+    },
+    "regular": {
+      "meshgen.inp": "59b4df2be6d2e05c381c37ccbb137bb4451dcf70412e7ae7276cd28839ba87bd",
+      "obs_site.dat": "b5cbd7279b61af19e9b3e1b0422e7e56c3c32b5e15c0bf38201cece14526a79e",
+      "observe.dat": "298cfe101ede2260d51c192a8060ae802f5ae4a0d971d4abc3d15c5c2f6ebc05",
+      "control.dat": "f3582dc11e3a1fc99f5222402807c6cb0f1707935a1db32cb640970d8663ccac"
+    },
+    "dhexa": {
+      "meshgen.inp": "f4061d73f424cc4d42d4d8b15f4fc908c843aae96f89fbdf9ef368f260fc7f16",
+      "obs_site.dat": "e3bfd32103c3951999dc432bd8513dbfa42f867d8544ab42a6fe6e9eb3421e87",
+      "observe.dat": "298cfe101ede2260d51c192a8060ae802f5ae4a0d971d4abc3d15c5c2f6ebc05",
+      "control.dat": "f3582dc11e3a1fc99f5222402807c6cb0f1707935a1db32cb640970d8663ccac"
+    },
+    "station_selection": [
+      {
+        "indices": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "prepared_names": [
+          "ALL",
+          "TIPPER",
+          "SHORT",
+          "DIAGONALS"
+        ]
+      },
+      {
+        "indices": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "prepared_names": [
+          "ALL",
+          "TIPPER",
+          "SHORT",
+          "DIAGONALS"
+        ]
+      }
+    ]
+  },
+  "edi:a70854f0669641aab437de9740afb9f3e32c3c1c8d76b51d21b26aa670bf3708": {
+    "recommendations": "06cb7138eb40d9d52f9c31994190cf7839a9223c12dc6d314a336a5ed16c6a1b",
+    "modem": {
+      "model.ws": "927c522bc0cd9925b9c1a582555010117704cce0ff648c825ada87b28d4fc275",
+      "data.dat": "28670cd1b21837062889f8694855ec541f406a8eeb4d07de48eda667ebc58426"
+    },
+    "regular": {
+      "meshgen.inp": "59b4df2be6d2e05c381c37ccbb137bb4451dcf70412e7ae7276cd28839ba87bd",
+      "obs_site.dat": "b5cbd7279b61af19e9b3e1b0422e7e56c3c32b5e15c0bf38201cece14526a79e",
+      "observe.dat": "4964a74ece5b4536d209078f089dd68148625247d2681296358467a6269cfe8d",
+      "control.dat": "f3582dc11e3a1fc99f5222402807c6cb0f1707935a1db32cb640970d8663ccac"
+    },
+    "dhexa": {
+      "meshgen.inp": "f4061d73f424cc4d42d4d8b15f4fc908c843aae96f89fbdf9ef368f260fc7f16",
+      "obs_site.dat": "69a734894bf768a45b13362b133d356e8d890f032b042908ba705b4dddca4423",
+      "observe.dat": "4964a74ece5b4536d209078f089dd68148625247d2681296358467a6269cfe8d",
+      "control.dat": "f3582dc11e3a1fc99f5222402807c6cb0f1707935a1db32cb640970d8663ccac"
+    },
+    "station_selection": [
+      {
+        "indices": [
+          0,
+          1
+        ],
+        "prepared_names": [
+          "ALL",
+          "SHORT"
+        ]
+      },
+      {
+        "indices": [
+          0,
+          1
+        ],
+        "prepared_names": [
+          "ALL",
+          "SHORT"
+        ]
+      }
+    ]
+  },
+  "edi:0b856ebbc41261b415075dc71c805b9f2ce90af379a14634f8364bd0eaa9495d": {
+    "recommendations": "06cb7138eb40d9d52f9c31994190cf7839a9223c12dc6d314a336a5ed16c6a1b",
+    "modem": {
+      "model.ws": "927c522bc0cd9925b9c1a582555010117704cce0ff648c825ada87b28d4fc275",
+      "data.dat": "97899f95e23fa1b64347d35a4d6dcc234b366bad016e739af926b3260e9b8968"
+    },
+    "regular": {
+      "meshgen.inp": "59b4df2be6d2e05c381c37ccbb137bb4451dcf70412e7ae7276cd28839ba87bd",
+      "obs_site.dat": "b5cbd7279b61af19e9b3e1b0422e7e56c3c32b5e15c0bf38201cece14526a79e",
+      "observe.dat": "a54384ac618694afd92e1a4952fdecd4f0e8bbe0cc2af0c866d6d99ccaec8683",
+      "control.dat": "f3582dc11e3a1fc99f5222402807c6cb0f1707935a1db32cb640970d8663ccac"
+    },
+    "dhexa": {
+      "meshgen.inp": "f4061d73f424cc4d42d4d8b15f4fc908c843aae96f89fbdf9ef368f260fc7f16",
+      "obs_site.dat": "725c75a089c198d91442111302e1e8957344636ed886607c9474ecad4f81918f",
+      "observe.dat": "a54384ac618694afd92e1a4952fdecd4f0e8bbe0cc2af0c866d6d99ccaec8683",
+      "control.dat": "f3582dc11e3a1fc99f5222402807c6cb0f1707935a1db32cb640970d8663ccac"
+    },
+    "station_selection": [
+      {
+        "indices": [
+          0,
+          1
+        ],
+        "prepared_names": [
+          "ALL",
+          "TIPPER"
+        ]
+      },
+      {
+        "indices": [
+          0,
+          1
+        ],
+        "prepared_names": [
+          "ALL",
+          "TIPPER"
+        ]
+      }
+    ]
+  },
+  "edi:5b4295e845a0adc96998a8639ac3036517cecd8ff11a5de9ae3b583e26c772a5": {
+    "recommendations": "06cb7138eb40d9d52f9c31994190cf7839a9223c12dc6d314a336a5ed16c6a1b",
+    "modem": {
+      "model.ws": "927c522bc0cd9925b9c1a582555010117704cce0ff648c825ada87b28d4fc275",
+      "data.dat": "e4b6ccdfb7e4f5b58c41d2674387de46223b2dcec4bcca5c2fd148269a3c1308"
+    },
+    "regular": {
+      "meshgen.inp": "59b4df2be6d2e05c381c37ccbb137bb4451dcf70412e7ae7276cd28839ba87bd",
+      "obs_site.dat": "b5cbd7279b61af19e9b3e1b0422e7e56c3c32b5e15c0bf38201cece14526a79e",
+      "observe.dat": "781cc465bc1a803b7395d42b33b25a30f846165ba44c52bbe5160e0b6886f82a",
+      "control.dat": "f3582dc11e3a1fc99f5222402807c6cb0f1707935a1db32cb640970d8663ccac"
+    },
+    "dhexa": {
+      "meshgen.inp": "f4061d73f424cc4d42d4d8b15f4fc908c843aae96f89fbdf9ef368f260fc7f16",
+      "obs_site.dat": "e3bfd32103c3951999dc432bd8513dbfa42f867d8544ab42a6fe6e9eb3421e87",
+      "observe.dat": "781cc465bc1a803b7395d42b33b25a30f846165ba44c52bbe5160e0b6886f82a",
+      "control.dat": "f3582dc11e3a1fc99f5222402807c6cb0f1707935a1db32cb640970d8663ccac"
+    },
+    "station_selection": [
+      {
+        "indices": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "prepared_names": [
+          "ALL",
+          "TIPPER",
+          "SHORT",
+          "DIAGONALS"
+        ]
+      },
+      {
+        "indices": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "prepared_names": [
+          "ALL",
+          "TIPPER",
+          "SHORT",
+          "DIAGONALS"
+        ]
+      }
+    ]
+  },
+  "edi:044a5e6dd26d0c0b1b8699e9ffb71cb0e3d12754743fcedd39ed73d214760f8c": {
+    "recommendations": "1c79c3b87fd269083666d3ccd9ecde40774c163945f65237ae22d8e1c22712f4",
+    "modem": {
+      "model.ws": "c35656ebf0aad19d442b567a373d2121d6ef03cdf68b2e56b9bc685f8305b099",
+      "data.dat": "2112492816bb90291be2dbf3a673efaeb072b7108d1d3a7cff25b4c77a469be0"
+    },
+    "regular": {
+      "meshgen.inp": "a5f68c277020d25d98a737f601539a8234271135a66714f7aaccaeb07e59a7ca",
+      "obs_site.dat": "b5cbd7279b61af19e9b3e1b0422e7e56c3c32b5e15c0bf38201cece14526a79e",
+      "observe.dat": "ba283f7327579f13a1b3b014fb1e7f8e33797dbf4a6c8245dfe6b6990d66c683",
+      "control.dat": "f3582dc11e3a1fc99f5222402807c6cb0f1707935a1db32cb640970d8663ccac"
+    },
+    "dhexa": {
+      "meshgen.inp": "cc8615cdac4b1fa49462de4d4ad9309aae96eb138789bed802729a2f68bcc7bd",
+      "obs_site.dat": "e3bfd32103c3951999dc432bd8513dbfa42f867d8544ab42a6fe6e9eb3421e87",
+      "observe.dat": "ba283f7327579f13a1b3b014fb1e7f8e33797dbf4a6c8245dfe6b6990d66c683",
+      "control.dat": "f3582dc11e3a1fc99f5222402807c6cb0f1707935a1db32cb640970d8663ccac"
+    },
+    "station_selection": [
+      {
+        "indices": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "prepared_names": [
+          "ALL",
+          "TIPPER",
+          "SHORT",
+          "DIAGONALS"
+        ]
+      },
+      {
+        "indices": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "prepared_names": [
+          "ALL",
+          "TIPPER",
+          "SHORT",
+          "DIAGONALS"
+        ]
+      }
+    ]
+  },
+  "modem_dat:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a": {
+    "recommendations": "06cb7138eb40d9d52f9c31994190cf7839a9223c12dc6d314a336a5ed16c6a1b",
+    "modem": {
+      "model.ws": "927c522bc0cd9925b9c1a582555010117704cce0ff648c825ada87b28d4fc275",
+      "data.dat": "814586e147fc6ed9d026234ebf2086d4de3d24bd98a58063acfba6e64d5abb79"
+    },
+    "regular": {
+      "meshgen.inp": "59b4df2be6d2e05c381c37ccbb137bb4451dcf70412e7ae7276cd28839ba87bd",
+      "obs_site.dat": "b5cbd7279b61af19e9b3e1b0422e7e56c3c32b5e15c0bf38201cece14526a79e",
+      "observe.dat": "1427bba1e98906686e04a4f2b130a84184dcbd1c22fb0b29fb5bc1ee028475e3",
+      "control.dat": "f3582dc11e3a1fc99f5222402807c6cb0f1707935a1db32cb640970d8663ccac"
+    },
+    "dhexa": {
+      "meshgen.inp": "f4061d73f424cc4d42d4d8b15f4fc908c843aae96f89fbdf9ef368f260fc7f16",
+      "obs_site.dat": "4244c12b41fce02b31f207a6d1940f6a9752afacf785a2605c17059a774b23d6",
+      "observe.dat": "1427bba1e98906686e04a4f2b130a84184dcbd1c22fb0b29fb5bc1ee028475e3",
+      "control.dat": "f3582dc11e3a1fc99f5222402807c6cb0f1707935a1db32cb640970d8663ccac"
+    },
+    "station_selection": [
+      {
+        "indices": [
+          0,
+          1,
+          2
+        ],
+        "prepared_names": [
+          "ALL",
+          "TIPPER",
+          "SHORT"
+        ]
+      },
+      {
+        "indices": [
+          0,
+          1,
+          2
+        ],
+        "prepared_names": [
+          "ALL",
+          "TIPPER",
+          "SHORT"
+        ]
+      }
+    ]
+  },
+  "modem_dat:a70854f0669641aab437de9740afb9f3e32c3c1c8d76b51d21b26aa670bf3708": {
+    "recommendations": "06cb7138eb40d9d52f9c31994190cf7839a9223c12dc6d314a336a5ed16c6a1b",
+    "modem": {
+      "model.ws": "927c522bc0cd9925b9c1a582555010117704cce0ff648c825ada87b28d4fc275",
+      "data.dat": "b90e101c5adcc256704a08229541a3974d20d9a06156a332b03dc5f9871df3c2"
+    },
+    "regular": {
+      "meshgen.inp": "59b4df2be6d2e05c381c37ccbb137bb4451dcf70412e7ae7276cd28839ba87bd",
+      "obs_site.dat": "b5cbd7279b61af19e9b3e1b0422e7e56c3c32b5e15c0bf38201cece14526a79e",
+      "observe.dat": "34107cd6aa9e0dea9accff457d5e28f26862874b7bf13293b5a579f9ca80510b",
+      "control.dat": "f3582dc11e3a1fc99f5222402807c6cb0f1707935a1db32cb640970d8663ccac"
+    },
+    "dhexa": {
+      "meshgen.inp": "f4061d73f424cc4d42d4d8b15f4fc908c843aae96f89fbdf9ef368f260fc7f16",
+      "obs_site.dat": "e52ce6782b83b98694d575cdc84eb839b6a9429a94b6bf734d833207e9562906",
+      "observe.dat": "34107cd6aa9e0dea9accff457d5e28f26862874b7bf13293b5a579f9ca80510b",
+      "control.dat": "f3582dc11e3a1fc99f5222402807c6cb0f1707935a1db32cb640970d8663ccac"
+    },
+    "station_selection": [
+      {
+        "indices": [
+          0,
+          1
+        ],
+        "prepared_names": [
+          "ALL",
+          "SHORT"
+        ]
+      },
+      {
+        "indices": [
+          0,
+          1
+        ],
+        "prepared_names": [
+          "ALL",
+          "SHORT"
+        ]
+      }
+    ]
+  },
+  "modem_dat:0b856ebbc41261b415075dc71c805b9f2ce90af379a14634f8364bd0eaa9495d": {
+    "recommendations": "06cb7138eb40d9d52f9c31994190cf7839a9223c12dc6d314a336a5ed16c6a1b",
+    "modem": {
+      "model.ws": "927c522bc0cd9925b9c1a582555010117704cce0ff648c825ada87b28d4fc275",
+      "data.dat": "38a2521aadc26943d25f1561348593b642d928a3143fc204927513507d059d3f"
+    },
+    "regular": {
+      "meshgen.inp": "59b4df2be6d2e05c381c37ccbb137bb4451dcf70412e7ae7276cd28839ba87bd",
+      "obs_site.dat": "b5cbd7279b61af19e9b3e1b0422e7e56c3c32b5e15c0bf38201cece14526a79e",
+      "observe.dat": "4b62f71d4746708a0feed2a6f8ff21863be4b5997996eede2103e9dab08fe872",
+      "control.dat": "f3582dc11e3a1fc99f5222402807c6cb0f1707935a1db32cb640970d8663ccac"
+    },
+    "dhexa": {
+      "meshgen.inp": "f4061d73f424cc4d42d4d8b15f4fc908c843aae96f89fbdf9ef368f260fc7f16",
+      "obs_site.dat": "4c8d838e0557ba0fa2c9df9a514b6b4b351f0ed1dd172ea1f14ce64fe885b564",
+      "observe.dat": "4b62f71d4746708a0feed2a6f8ff21863be4b5997996eede2103e9dab08fe872",
+      "control.dat": "f3582dc11e3a1fc99f5222402807c6cb0f1707935a1db32cb640970d8663ccac"
+    },
+    "station_selection": [
+      {
+        "indices": [
+          0,
+          1
+        ],
+        "prepared_names": [
+          "ALL",
+          "TIPPER"
+        ]
+      },
+      {
+        "indices": [
+          0,
+          1
+        ],
+        "prepared_names": [
+          "ALL",
+          "TIPPER"
+        ]
+      }
+    ]
+  },
+  "modem_dat:5b4295e845a0adc96998a8639ac3036517cecd8ff11a5de9ae3b583e26c772a5": {
+    "recommendations": "06cb7138eb40d9d52f9c31994190cf7839a9223c12dc6d314a336a5ed16c6a1b",
+    "modem": {
+      "model.ws": "927c522bc0cd9925b9c1a582555010117704cce0ff648c825ada87b28d4fc275",
+      "data.dat": "477b599b8637d26eff49564faf185c659de42b081ddf99c82347463755ada7db"
+    },
+    "regular": {
+      "meshgen.inp": "59b4df2be6d2e05c381c37ccbb137bb4451dcf70412e7ae7276cd28839ba87bd",
+      "obs_site.dat": "b5cbd7279b61af19e9b3e1b0422e7e56c3c32b5e15c0bf38201cece14526a79e",
+      "observe.dat": "7c9dcc7d8a2c511114f351f150b1fe8e76cc68ad96ddf3d8cab1751b8bde4496",
+      "control.dat": "f3582dc11e3a1fc99f5222402807c6cb0f1707935a1db32cb640970d8663ccac"
+    },
+    "dhexa": {
+      "meshgen.inp": "f4061d73f424cc4d42d4d8b15f4fc908c843aae96f89fbdf9ef368f260fc7f16",
+      "obs_site.dat": "4244c12b41fce02b31f207a6d1940f6a9752afacf785a2605c17059a774b23d6",
+      "observe.dat": "7c9dcc7d8a2c511114f351f150b1fe8e76cc68ad96ddf3d8cab1751b8bde4496",
+      "control.dat": "f3582dc11e3a1fc99f5222402807c6cb0f1707935a1db32cb640970d8663ccac"
+    },
+    "station_selection": [
+      {
+        "indices": [
+          0,
+          1,
+          2
+        ],
+        "prepared_names": [
+          "ALL",
+          "TIPPER",
+          "SHORT"
+        ]
+      },
+      {
+        "indices": [
+          0,
+          1,
+          2
+        ],
+        "prepared_names": [
+          "ALL",
+          "TIPPER",
+          "SHORT"
+        ]
+      }
+    ]
+  },
+  "modem_dat:044a5e6dd26d0c0b1b8699e9ffb71cb0e3d12754743fcedd39ed73d214760f8c": {
+    "recommendations": "1c79c3b87fd269083666d3ccd9ecde40774c163945f65237ae22d8e1c22712f4",
+    "modem": {
+      "model.ws": "c35656ebf0aad19d442b567a373d2121d6ef03cdf68b2e56b9bc685f8305b099",
+      "data.dat": "2fdb3a4f98b1e1e77ba971fcaa142af4bcb8e496fb6258131f7d8698e8313667"
+    },
+    "regular": {
+      "meshgen.inp": "a5f68c277020d25d98a737f601539a8234271135a66714f7aaccaeb07e59a7ca",
+      "obs_site.dat": "b5cbd7279b61af19e9b3e1b0422e7e56c3c32b5e15c0bf38201cece14526a79e",
+      "observe.dat": "6782b4ba112e572b8aacbfb13921c536b1d8d7e1a7d29baf1d0a5c3d4a706f57",
+      "control.dat": "f3582dc11e3a1fc99f5222402807c6cb0f1707935a1db32cb640970d8663ccac"
+    },
+    "dhexa": {
+      "meshgen.inp": "cc8615cdac4b1fa49462de4d4ad9309aae96eb138789bed802729a2f68bcc7bd",
+      "obs_site.dat": "4244c12b41fce02b31f207a6d1940f6a9752afacf785a2605c17059a774b23d6",
+      "observe.dat": "6782b4ba112e572b8aacbfb13921c536b1d8d7e1a7d29baf1d0a5c3d4a706f57",
+      "control.dat": "f3582dc11e3a1fc99f5222402807c6cb0f1707935a1db32cb640970d8663ccac"
+    },
+    "station_selection": [
+      {
+        "indices": [
+          0,
+          1,
+          2
+        ],
+        "prepared_names": [
+          "ALL",
+          "TIPPER",
+          "SHORT"
+        ]
+      },
+      {
+        "indices": [
+          0,
+          1,
+          2
+        ],
+        "prepared_names": [
+          "ALL",
+          "TIPPER",
+          "SHORT"
+        ]
+      }
+    ]
+  }
+}

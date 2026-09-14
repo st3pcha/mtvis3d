@@ -22,6 +22,7 @@ from mtvis.io_parsers import (
     _estimate_projected_origin_from_local_station_xy,
     _reproject_geographic_surface_axes,
     _reproject_geographic_surface_points,
+    process_topography_source,
 )
 from mtvis.dhexa_planner import (
     cuboid_plan_view_polygon,
@@ -40,6 +41,33 @@ DHEXA_BACKGROUND_RESOLUTION_SPACING_DIVISOR = 3.0
 _DHEXA_GEOMETRY_INPUT_NAMES = ("meshgen.inp", "obs_site.dat", "topo.xyz")
 _DHEXA_GEOMETRY_CACHE_LOCK = threading.Lock()
 _DHEXA_GEOMETRY_CACHE = {}
+
+
+def _effective_topography(source, decimation):
+    if not source:
+        return None
+    try:
+        factor = max(1, int(decimation)) if decimation else 1
+    except (TypeError, ValueError):
+        factor = 1
+    return process_topography_source(source, factor)
+
+
+def _observation_configuration(
+    period_min, period_max, periods_per_decade, impedance_error, tipper_error,
+    use_floor, use_ceil, impedance_mode, include_tipper,
+):
+    return {
+        "period_min": period_min,
+        "period_max": period_max,
+        "periods_per_decade": periods_per_decade,
+        "impedance_error": impedance_error,
+        "tipper_error": tipper_error,
+        "use_floor": use_floor,
+        "use_ceil": use_ceil,
+        "impedance_mode": impedance_mode,
+        "include_tipper": include_tipper,
+    }
 
 
 def _legacy_vtk_cell_count(path: Path) -> int | None:
@@ -75,6 +103,66 @@ def _clear_dhexa_geometry_cache() -> None:
     _DHEXA_GEOMETRY_CACHE.clear()
     if cached_directory is not None:
         cached_directory.cleanup()
+
+
+def _observation_source_content_signature(
+    source_kind: str, contents, filenames,
+) -> str:
+    """Identify the active ordered upload bytes and names, excluding event time."""
+    contents = [contents] if isinstance(contents, str) else list(contents or [])
+    filenames = [filenames] if isinstance(filenames, str) else list(filenames or [])
+    if not contents:
+        raise ValueError("Active observation source is unavailable")
+    digest = hashlib.sha256(source_kind.encode("utf-8"))
+    for index, payload in enumerate(contents):
+        name = str(filenames[index] if index < len(filenames) else "").encode("utf-8")
+        raw = base64.b64decode(str(payload).split(",", 1)[1], validate=True)
+        for value in (name, raw):
+            digest.update(len(value).to_bytes(8, "big"))
+            digest.update(value)
+    return digest.hexdigest()
+
+
+def _dhexa_export_signatures(
+    input_files: dict[str, str], source_content_signature: str,
+    executable_path: Path = MAKE_DHEXA_MESH_EXE,
+    *, geometry_fingerprint: str | None = None,
+) -> dict[str, str]:
+    """Bind exact package inputs; source provenance is compared independently."""
+    geometry = geometry_fingerprint or _dhexa_geometry_fingerprint(input_files, executable_path)
+    digest = hashlib.sha256(geometry.encode("ascii"))
+    for name, text in sorted(input_files.items()):
+        for value in (name.encode("utf-8"), text.encode("utf-8")):
+            digest.update(len(value).to_bytes(8, "big"))
+            digest.update(value)
+    return {
+        "geometry_fingerprint": geometry,
+        **{
+            field: hashlib.sha256(input_files[name].encode("utf-8")).hexdigest()
+            for field, name in (
+                ("obs_site_sha256", "obs_site.dat"),
+                ("observe_sha256", "observe.dat"),
+                ("control_sha256", "control.dat"),
+            )
+        },
+        "archive_signature": digest.hexdigest(),
+        "source_content_signature": source_content_signature,
+    }
+
+
+def _dhexa_freshness(generated: dict, current: dict | None) -> tuple[bool, bool]:
+    required = (
+        "geometry_fingerprint", "obs_site_sha256", "observe_sha256",
+        "control_sha256", "archive_signature", "source_content_signature",
+    )
+    if not current or not all(generated.get(key) and current.get(key) for key in required):
+        return False, False
+    geometry_current = generated["geometry_fingerprint"] == current["geometry_fingerprint"]
+    archive_current = geometry_current and all(
+        generated[key] == current[key]
+        for key in ("archive_signature", "source_content_signature")
+    )
+    return geometry_current, archive_current
 
 
 def _dhexa_plan_summary(
@@ -533,6 +621,9 @@ def _dhexa_topography_provenance(
         "source_name": current_meta.get("source_name", grid_meta.get("source_name")),
         "content_sha256": current_meta.get(
             "content_sha256", grid_meta.get("content_sha256")
+        ),
+        "source_sha256": current_meta.get(
+            "source_sha256", grid_meta.get("source_sha256")
         ),
         "decimation_factor": _number(
             current_meta.get("decimation_factor", grid_meta.get("decimation_factor")),
@@ -1230,13 +1321,15 @@ def register_model_building_callbacks(
         )
 
     @app.callback(
-        Output("dat-use-error-floor", "disabled"),
-        Output("dat-use-error-ceil", "disabled"),
+        Output("regular-use-error-floor", "disabled"),
+        Output("regular-use-error-ceil", "disabled"),
+        Output("dhexa-use-error-floor", "disabled"),
+        Output("dhexa-use-error-ceil", "disabled"),
         Input("model-building-source-kind", "data"),
     )
     def update_dat_error_checkbox_availability(source_kind_data):
         is_modem_dat = _normalize_model_building_source_kind(source_kind_data) == "modem_dat"
-        return is_modem_dat, is_modem_dat
+        return (is_modem_dat,) * 4
 
     def _read_model_building_source_dataset(
         source_kind,
@@ -1336,8 +1429,8 @@ def register_model_building_callbacks(
             Output("edi-recenter-timer", "disabled"),
             Output("edi-recenter-timer", "n_intervals"),
             Output("ws-cells-between-points", "value"),
-            Output("ws-origin-easting", "value"),
-            Output("ws-origin-northing", "value"),
+            Output("regular-origin-easting", "value"),
+            Output("regular-origin-northing", "value"),
             Output("ws-core-cell-size-x", "value"),
             Output("ws-core-count-x", "value"),
             Output("ws-margin-n-x", "value"),
@@ -1358,10 +1451,19 @@ def register_model_building_callbacks(
             Output("ws-vertical-first", "value"),
             Output("ws-vertical-factor", "value"),
             Output("ws-vertical-blocks-store", "data"),
-            Output("ws-initial-resistivity", "value"),
-            Output("dat-period-min", "value"),
-            Output("dat-period-max", "value"),
-            Output("dat-periods-per-decade", "value"),
+            Output("regular-initial-resistivity", "value"),
+            Output("regular-period-min", "value"),
+            Output("regular-period-max", "value"),
+            Output("regular-periods-per-decade", "value"),
+            Output("dhexa-vertical-first", "value"),
+            Output("dhexa-vertical-factor", "value"),
+            Output("dhexa-vertical-blocks-store", "data"),
+            Output("dhexa-period-min", "value"),
+            Output("dhexa-period-max", "value"),
+            Output("dhexa-periods-per-decade", "value"),
+            Output("dhexa-initial-resistivity", "value"),
+            Output("dhexa-origin-easting", "value"),
+            Output("dhexa-origin-northing", "value"),
         ],
         [
             Input("edi-upload", "contents"),
@@ -1372,7 +1474,8 @@ def register_model_building_callbacks(
             State("model-building-dat-upload", "filename"),
             State("edi-basemap-style", "value"),
             State("edi-station-label-mode", "value"),
-            State("ws-depth-factor", "value"),
+            State("regular-depth-factor", "value"),
+            State("dhexa-depth-factor", "value"),
         ],
         prevent_initial_call=True,
     )
@@ -1384,6 +1487,7 @@ def register_model_building_callbacks(
         basemap_style,
         station_label_mode,
         depth_factor_value,
+        dhexa_depth_factor_value,
     ):
         triggered = callback_context.triggered_id
         source_kind = "modem_dat" if triggered == "model-building-dat-upload" else "edi"
@@ -1414,33 +1518,7 @@ def register_model_building_callbacks(
                 None,
                 True,
                 0,
-                no_update,
-                no_update,
-                no_update,
-                no_update,
-                no_update,
-                no_update,
-                no_update,
-                no_update,
-                no_update,
-                no_update,
-                no_update,
-                no_update,
-                no_update,
-                no_update,
-                no_update,
-                no_update,
-                no_update,
-                no_update,
-                no_update,
-                no_update,
-                no_update,
-                no_update,
-                no_update,
-                no_update,
-                no_update,
-                no_update,
-                no_update,
+                *([no_update] * 36),
             )
 
         raw_latitudes = np.array([station.lat for station in merged_dataset.stations], dtype=float)
@@ -1469,6 +1547,18 @@ def register_model_building_callbacks(
             depth_factor=depth_factor_value,
         )
         recommended_dat = recommend_dat_period_grid(merged_dataset.stations)
+        # Source-load defaults, never either branch's current editable origin.
+        source_origin_east = recommended_ws["local_origin_east"]
+        source_origin_north = recommended_ws["local_origin_north"]
+        recommended_dhexa = recommend_ws_parameters(
+            merged_dataset.stations,
+            default_rho=100.0,
+            cells_between_points=DHEXA_BACKGROUND_RESOLUTION_SPACING_DIVISOR,
+            local_origin_east=source_origin_east,
+            local_origin_north=source_origin_north,
+            depth_factor=dhexa_depth_factor_value,
+            short_period_pd_q10=recommended_ws.get("short_period_pd_q10"),
+        )
         period_values = np.array(
             [
                 float(freq_data.period)
@@ -1481,11 +1571,24 @@ def register_model_building_callbacks(
             dtype=float,
         )
         model_building_meta = {
+            "source_revision": str(time.time_ns()),
+            "source_content_signature": _observation_source_content_signature(
+                source_kind,
+                dat_uploaded_contents if source_kind == "modem_dat" else edi_uploaded_contents,
+                dat_uploaded_filenames if source_kind == "modem_dat" else edi_uploaded_filenames,
+            ),
             "period_min": float(np.nanmin(period_values)) if period_values.size else None,
             "period_max": float(np.nanmax(period_values)) if period_values.size else None,
             "period_count": int(period_values.size),
             "short_period_pd_q10": recommended_ws.get("short_period_pd_q10"),
             "source_kind": source_kind,
+            "source_coordinate_frame": {
+                "kind": "projected" if projection is not None else "local",
+                "epsg": projection.get("model_epsg") if projection is not None else None,
+                "method": projection.get("method") if projection is not None else "local",
+                "default_origin_east": source_origin_east,
+                "default_origin_north": source_origin_north,
+            },
             "impedance_units_internal": str(
                 merged_dataset.metadata.get("impedance_units_internal", "[mV/km]/[nT]")
             ),
@@ -1618,8 +1721,8 @@ def register_model_building_callbacks(
             not bool(recenter_target),
             0,
             recommended_ws["cells_between_points"],
-            recommended_ws["local_origin_east"],
-            recommended_ws["local_origin_north"],
+            source_origin_east,
+            source_origin_north,
             recommended_ws["core_cell_size_x"],
             recommended_ws["core_count_base_x"],
             recommended_ws["margin_n_x"],
@@ -1644,22 +1747,18 @@ def register_model_building_callbacks(
             recommended_dat["period_min"],
             recommended_dat["period_max"],
             recommended_dat["periods_per_decade"],
+            recommended_dhexa["vertical_first"],
+            recommended_dhexa["vertical_factor"],
+            recommended_dhexa["vertical_blocks"],
+            recommended_dat["period_min"],
+            recommended_dat["period_max"],
+            recommended_dat["periods_per_decade"],
+            recommended_ws["initial_resistivity"],
+            source_origin_east,
+            source_origin_north,
         )
 
-    @app.callback(
-        Output("shared-physical-recommendations-store", "data"),
-        [
-            Input("edi-stations-store", "data"),
-            Input("model-building-meta-store", "data"),
-            Input("dat-period-min", "value"),
-            Input("dat-period-max", "value"),
-            Input("ws-initial-resistivity", "value"),
-            Input("ws-depth-factor", "value"),
-            Input("ws-origin-easting", "value"),
-            Input("ws-origin-northing", "value"),
-        ],
-    )
-    def update_shared_physical_recommendations(
+    def _branch_recommendations(
         stations_payload,
         model_building_meta,
         period_min,
@@ -1668,6 +1767,8 @@ def register_model_building_callbacks(
         depth_factor,
         origin_east,
         origin_north,
+        *,
+        cells_between_points,
     ):
         stations = stations_from_store_payload(stations_payload)
         if not stations:
@@ -1680,10 +1781,10 @@ def register_model_building_callbacks(
             return None
 
         meta = model_building_meta if isinstance(model_building_meta, dict) else {}
-        recommended = recommend_ws_parameters(
+        return recommend_ws_parameters(
             stations,
             default_rho=rho_value,
-            cells_between_points=DHEXA_BACKGROUND_RESOLUTION_SPACING_DIVISOR,
+            cells_between_points=cells_between_points,
             local_origin_east=origin_east,
             local_origin_north=origin_north,
             period_min=period_min,
@@ -1691,63 +1792,49 @@ def register_model_building_callbacks(
             depth_factor=depth_factor,
             short_period_pd_q10=meta.get("short_period_pd_q10"),
         )
-        shared_names = (
-            "period_min",
-            "period_max",
-            "initial_resistivity",
-            "rho_ref",
-            "depth_factor",
-            "short_period_pd_q10",
-            "station_spacing_m",
-            "recommended_first_dz_m",
-            "target_depth_m",
-            "target_padding_each_side_m",
-            "local_origin_east",
-            "local_origin_north",
-            "center_lat",
-            "center_lon",
-        )
-        return {name: recommended.get(name) for name in shared_names}
 
-    @app.callback(
-        Output("dhexa-reference-parameters-store", "data"),
-        [
-            Input("shared-physical-recommendations-store", "data"),
-            Input("edi-stations-store", "data"),
-        ],
-    )
-    def update_dhexa_reference_parameters(physical_recommendations, stations_payload):
-        stations = stations_from_store_payload(stations_payload)
-        if not physical_recommendations or not stations:
-            return None
-        return recommend_ws_parameters(
-            stations,
-            default_rho=physical_recommendations["initial_resistivity"],
-            cells_between_points=DHEXA_BACKGROUND_RESOLUTION_SPACING_DIVISOR,
-            local_origin_east=physical_recommendations["local_origin_east"],
-            local_origin_north=physical_recommendations["local_origin_north"],
-            period_min=physical_recommendations["period_min"],
-            period_max=physical_recommendations["period_max"],
-            short_period_pd_q10=physical_recommendations.get("short_period_pd_q10"),
-            physical_recommendations=physical_recommendations,
-        )
+    def _register_branch_recommendations(branch):
+        def update_recommendations(*args):
+            return _branch_recommendations(
+                *args,
+                cells_between_points=(
+                    DHEXA_BACKGROUND_RESOLUTION_SPACING_DIVISOR
+                    if branch == "dhexa" else 5.0
+                ),
+            )
+
+        update_recommendations.__name__ = f"update_{branch}_recommendations"
+        app.callback(
+            Output(f"{branch}-recommendations-store", "data"),
+            [
+                Input("edi-stations-store", "data"),
+                Input("model-building-meta-store", "data"),
+                Input(f"{branch}-period-min", "value"),
+                Input(f"{branch}-period-max", "value"),
+                Input(f"{branch}-initial-resistivity", "value"),
+                Input(f"{branch}-depth-factor", "value"),
+                Input(f"{branch}-origin-easting", "value"),
+                Input(f"{branch}-origin-northing", "value"),
+            ],
+        )(update_recommendations)
+
+    _register_branch_recommendations("regular")
+    _register_branch_recommendations("dhexa")
 
     @app.callback(
         [
-            Output("topography-grid-store", "data"),
-            Output("topography-meta-store", "data"),
+            Output("source-topography-store", "data"),
+            Output("source-topography-meta-store", "data"),
             Output("topography-import-status", "children"),
-            Output("topography-import-stats", "children"),
             Output("show-topography-raster-checkbox", "checked"),
         ],
         [
             Input("topography-upload", "contents"),
             Input("topography-path-btn", "n_clicks"),
             Input("topography-path", "n_submit"),
-            Input("topography-decimation", "value"),
-            Input("edi-stations-store", "data"),
         ],
         [
+            State("edi-stations-store", "data"),
             State("topography-upload", "filename"),
             State("topography-path", "value"),
             State("topography-big-file-checkbox", "checked"),
@@ -1758,18 +1845,12 @@ def register_model_building_callbacks(
         topography_uploaded_contents,
         path_btn_clicks,
         path_submit,
-        decimation_value,
         stations_payload,
         topography_uploaded_filename,
         topography_path,
         big_file_mode,
     ):
         _ = path_btn_clicks, path_submit
-        try:
-            decimation = max(1, int(decimation_value)) if decimation_value else 1
-        except (TypeError, ValueError):
-            decimation = 1
-
         try:
             if big_file_mode:
                 text_content, source_name = _read_topography_disk_path(
@@ -1794,7 +1875,6 @@ def register_model_building_callbacks(
                     f"Ошибка импорта рельефа: {error}",
                     style={"color": "#b91c1c", "fontWeight": 500},
                 ),
-                html.Div(),
                 dash.no_update,
             )
 
@@ -1802,22 +1882,12 @@ def register_model_building_callbacks(
             topography_payload = read_topography_xyz_content(
                 text_content,
                 source_name=source_name,
-                decimation=decimation,
+                source_only=True,
             )
-            topography_meta = _augment_topography_meta_with_station_coverage(
-                topography_payload.get("meta", {}),
-                stations_payload,
-            )
-            topography_payload["meta"] = topography_meta
-            decimation_used = int(
-                topography_meta.get("decimation_factor", 1) or 1
-            )
-            loaded_text = (
-                f"Файл рельефа загружен (прорежён ×{decimation_used}): "
-                f"{source_name}"
-                if decimation_used > 1
-                else f"Файл рельефа загружен: {source_name}"
-            )
+            topography_meta = topography_payload["meta"]
+            if big_file_mode:
+                topography_meta["source_path"] = str(topography_path)
+            loaded_text = f"Файл рельефа загружен: {source_name}"
             if stations_from_store_payload(stations_payload):
                 loaded_text += ". Отображение на карте включено."
             else:
@@ -1832,7 +1902,6 @@ def register_model_building_callbacks(
                     loaded_text,
                     style={"color": "#065f46", "fontWeight": 500},
                 ),
-                _topography_stats_children(topography_meta),
                 True,
             )
         except (TypeError, ValueError, RuntimeError) as error:
@@ -1844,12 +1913,41 @@ def register_model_building_callbacks(
                     f"Ошибка импорта XYZ: {error}",
                     style={"color": "#b91c1c", "fontWeight": 500},
                 ),
-                html.Div(
-                    "Ожидается регулярная XYZ-сетка: три колонки x y z, без пропусков по узлам.",
-                    style={"color": "#92400e", "fontSize": "0.9rem"},
-                ),
                 dash.no_update,
             )
+
+    @app.callback(
+        [Output("topography-grid-store", "data"),
+         Output("topography-meta-store", "data"),
+         Output("topography-import-stats", "children"),
+         Output("topography-import-status", "children", allow_duplicate=True)],
+        [Input("source-topography-store", "data"),
+         Input("regular-topography-decimation", "value"),
+         Input("edi-stations-store", "data")],
+        prevent_initial_call=True,
+    )
+    def process_regular_topography(source, decimation, stations_payload):
+        """Write Regular-only derived grid, hashes and coverage metadata."""
+        topography = _effective_topography(source, decimation)
+        if topography is None:
+            return None, None, html.Div(), no_update
+        meta = _augment_topography_meta_with_station_coverage(
+            topography["meta"], stations_payload,
+        )
+        topography["meta"] = meta
+        factor = meta["decimation_factor"]
+        loaded_text = (
+            f"Файл рельефа загружен (прорежён ×{factor}): {meta['source_name']}"
+            if factor > 1 else f"Файл рельефа загружен: {meta['source_name']}"
+        )
+        loaded_text += (
+            ". Отображение на карте включено."
+            if stations_from_store_payload(stations_payload)
+            else ". Отображение включено; слой появится на карте после загрузки EDI-станций."
+        )
+        return topography, meta, _topography_stats_children(meta), html.Div(
+            loaded_text, style={"color": "#065f46", "fontWeight": 500},
+        )
 
     @app.callback(
         [
@@ -1893,17 +1991,6 @@ def register_model_building_callbacks(
         )
         return topography_meta, _topography_stats_children(topography_meta)
 
-    @app.callback(
-        [
-            Output("ws-origin-lat-info", "children"),
-            Output("ws-origin-lon-info", "children"),
-        ],
-        [
-            Input("edi-stations-store", "data"),
-            Input("ws-origin-easting", "value"),
-            Input("ws-origin-northing", "value"),
-        ],
-    )
     def update_model_origin_geo_info(stations_payload, origin_easting, origin_northing):
         stations = stations_from_store_payload(stations_payload)
         if not stations:
@@ -1929,6 +2016,15 @@ def register_model_building_callbacks(
         except (TypeError, ValueError, RuntimeError):
             logger.exception("Не удалось пересчитать географический центр сетки")
             return "-", "-"
+
+    for branch in ("regular", "dhexa"):
+        app.callback(
+            [Output(f"{branch}-origin-lat-info", "children"),
+             Output(f"{branch}-origin-lon-info", "children")],
+            [Input("edi-stations-store", "data"),
+             Input(f"{branch}-origin-easting", "value"),
+             Input(f"{branch}-origin-northing", "value")],
+        )(update_model_origin_geo_info)
     
     
     @app.callback(
@@ -1943,8 +2039,8 @@ def register_model_building_callbacks(
         Input("ws-cells-between-points", "value"),
         [
             State("edi-stations-store", "data"),
-            State("ws-origin-easting", "value"),
-            State("ws-origin-northing", "value"),
+            State("regular-origin-easting", "value"),
+            State("regular-origin-northing", "value"),
         ],
         prevent_initial_call=True,
     )
@@ -2006,7 +2102,7 @@ def register_model_building_callbacks(
         ],
         [
             Input("ws-cells-between-points", "value"),
-            Input("shared-physical-recommendations-store", "data"),
+            Input("regular-recommendations-store", "data"),
         ],
         [
             State("edi-stations-store", "data"),
@@ -2288,6 +2384,7 @@ def register_model_building_callbacks(
         block_factors,
         current_store,
         default_factor,
+        id_prefix="ws",
     ):
         _ = add_clicks, remove_clicks
         base_factor = float(default_factor) if default_factor is not None else 1.2
@@ -2296,8 +2393,15 @@ def register_model_building_callbacks(
         current = coerce_padding_blocks(current_store, 45, base_factor, min_total_count=1)
         triggered = callback_context.triggered_id
     
-        if triggered == "ws-vertical-blocks-add" or triggered == "ws-vertical-blocks-remove":
-            target_blocks = len(current) + (1 if triggered == "ws-vertical-blocks-add" else -1)
+        if id_prefix != "ws":
+            triggered_ids = list(callback_context.triggered_prop_ids.values())
+            for button in (f"{id_prefix}-vertical-blocks-add", f"{id_prefix}-vertical-blocks-remove"):
+                if button in triggered_ids:
+                    triggered = button
+                    break
+
+        if triggered in (f"{id_prefix}-vertical-blocks-add", f"{id_prefix}-vertical-blocks-remove"):
+            target_blocks = len(current) + (1 if triggered == f"{id_prefix}-vertical-blocks-add" else -1)
             if target_blocks < 1:
                 raise dash.exceptions.PreventUpdate
             total_count = int(sum(int(block["count"]) for block in current))
@@ -2397,14 +2501,14 @@ def register_model_building_callbacks(
     
     @app.callback(
         Output("ws-air-editor-block", "style"),
-        Input("use-topography-checkbox", "checked"),
+        Input("regular-use-topography-checkbox", "checked"),
     )
     def toggle_air_editor(use_topography):
         return {"marginTop": "12px"} if use_topography else {"display": "none"}
 
     @app.callback(
         Output("ws-air-mode", "value"),
-        Input("use-topography-checkbox", "checked"),
+        Input("regular-use-topography-checkbox", "checked"),
         State("ws-air-blocks-store", "data"),
     )
     def sync_air_mode_from_store(_use_topography, store_data):
@@ -2552,14 +2656,6 @@ def register_model_building_callbacks(
             return edited
         raise dash.exceptions.PreventUpdate
 
-    @app.callback(
-        Output("dat-period-total", "children"),
-        [
-            Input("dat-period-min", "value"),
-            Input("dat-period-max", "value"),
-            Input("dat-periods-per-decade", "value"),
-        ],
-    )
     def update_dat_total_periods_label(
         period_min,
         period_max,
@@ -2579,6 +2675,17 @@ def register_model_building_callbacks(
             return "ошибка"
     
     
+    for branch in ("regular", "dhexa"):
+        app.callback(
+            Output(f"{branch}-period-total", "children"),
+            [
+                Input(f"{branch}-period-min", "value"),
+                Input(f"{branch}-period-max", "value"),
+                Input(f"{branch}-periods-per-decade", "value"),
+            ],
+        )(update_dat_total_periods_label)
+
+
     @app.callback(
         [
             Output("ws-core-width-x-info", "children"),
@@ -2745,8 +2852,8 @@ def register_model_building_callbacks(
         Output("ws-preview-model-store", "data"),
         [
             Input("edi-stations-store", "data"),
-            Input("ws-origin-easting", "value"),
-            Input("ws-origin-northing", "value"),
+            Input("regular-origin-easting", "value"),
+            Input("regular-origin-northing", "value"),
             Input("ws-core-cell-size-x", "value"),
             Input("ws-core-count-x", "value"),
             Input("ws-margin-n-x", "value"),
@@ -2761,8 +2868,8 @@ def register_model_building_callbacks(
             Input("ws-pad-blocks-y-store", "data"),
             Input("ws-vertical-first", "value"),
             Input("ws-vertical-blocks-store", "data"),
-            Input("ws-initial-resistivity", "value"),
-            Input("use-topography-checkbox", "checked"),
+            Input("regular-initial-resistivity", "value"),
+            Input("regular-use-topography-checkbox", "checked"),
             Input("topography-grid-store", "data"),
             Input("ws-air-blocks-store", "data"),
             Input("ws-air-first-cell", "value"),
@@ -2865,18 +2972,109 @@ def register_model_building_callbacks(
             )
             raise dash.exceptions.PreventUpdate
 
+
+    @app.callback(
+        [
+            Output("dhexa-vertical-first", "value", allow_duplicate=True),
+            Output("dhexa-vertical-blocks-store", "data", allow_duplicate=True),
+        ],
+        Input("dhexa-recommendations-store", "data"),
+        [
+            State("dhexa-vertical-first", "value"),
+            State("dhexa-vertical-blocks-store", "data"),
+        ],
+        prevent_initial_call=True,
+    )
+    def recalc_dhexa_vertical_recommendations(parameters, current_first, current_blocks):
+        if not parameters:
+            raise dash.exceptions.PreventUpdate
+        blocks = redistribute_padding_blocks(
+            raw_blocks=current_blocks,
+            target_total_count=int(parameters["vertical_count"]),
+            default_count=int(parameters["vertical_count"]),
+            default_factor=float(parameters["vertical_factor"]),
+            min_total_count=1,
+        )
+        first = float(parameters["vertical_first"])
+        if current_first is not None and np.isclose(
+            float(current_first), first, rtol=0.0, atol=1e-9
+        ) and _same_padding_blocks(blocks, current_blocks or []):
+            raise dash.exceptions.PreventUpdate
+        return first, blocks
+
+    @app.callback(
+        Output("dhexa-vertical-blocks-store", "data", allow_duplicate=True),
+        [
+            Input("dhexa-vertical-blocks-add", "n_clicks"),
+            Input("dhexa-vertical-blocks-remove", "n_clicks"),
+            Input({"type": "dhexa-pad-block-count", "axis": "z", "index": ALL}, "value"),
+            Input({"type": "dhexa-pad-block-factor", "axis": "z", "index": ALL}, "value"),
+        ],
+        [
+            State("dhexa-vertical-blocks-store", "data"),
+            State("dhexa-vertical-factor", "value"),
+        ],
+        prevent_initial_call=True,
+    )
+    def update_dhexa_vertical_blocks_store(
+        add_clicks, remove_clicks, block_counts, block_factors, current_store, default_factor
+    ):
+        return update_vertical_blocks_store(
+            add_clicks, remove_clicks, block_counts, block_factors,
+            current_store, default_factor, id_prefix="dhexa",
+        )
+
+    @app.callback(
+        [
+            Output("dhexa-vertical-blocks-container", "children"),
+            Output("dhexa-vertical-blocks-remove", "disabled"),
+            Output("dhexa-vertical-count", "children"),
+        ],
+        Input("dhexa-vertical-blocks-store", "data"),
+    )
+    def render_dhexa_vertical_blocks(store_data):
+        blocks = coerce_padding_blocks(store_data, 45, 1.2, min_total_count=1)
+        return (
+            make_padding_block_editor_rows("z", blocks, id_prefix="dhexa"),
+            len(blocks) <= 1,
+            sum(int(block["count"]) for block in blocks),
+        )
+
+    @app.callback(
+        Output("dhexa-depth-z-info", "children"),
+        Input("dhexa-plan-store", "data"),
+    )
+    def update_dhexa_vertical_depth(plan):
+        if not plan:
+            return "-"
+        depth = float(sum(plan["initial_model"]["dz"]))
+        return f"{depth:.1f}" if np.isfinite(depth) else "-"
+
     @app.callback(
         Output("dhexa-plan-store", "data"),
         [
-            Input("dhexa-reference-parameters-store", "data"),
+            Input("dhexa-recommendations-store", "data"),
             Input("edi-stations-store", "data"),
+            Input("dhexa-vertical-first", "value"),
+            Input("dhexa-vertical-blocks-store", "data"),
         ],
     )
-    def update_dhexa_plan(parameters, stations_payload):
+    def update_dhexa_plan(parameters, stations_payload, vertical_first, vertical_blocks):
         stations = stations_from_store_payload(stations_payload)
         if not parameters or not stations:
             return None
         try:
+            first = float(vertical_first)
+            if not np.isfinite(first) or first <= 0.0:
+                return None
+            blocks = coerce_padding_blocks(vertical_blocks, 45, 1.2, min_total_count=1)
+            parameters = dict(parameters)
+            parameters.update(
+                vertical_first=first,
+                vertical_blocks=blocks,
+                vertical_count=sum(int(block["count"]) for block in blocks),
+                vertical_factor=float(blocks[0]["factor"]),
+            )
             model = _build_recommended_reference_model(
                 stations,
                 parameters,
@@ -3175,11 +3373,31 @@ def register_model_building_callbacks(
             Input("dhexa-active-plan-store", "data"),
             Input("obs-site-enabled", "checked"),
             Input("obs-site-active-template-store", "data"),
-            Input("use-topography-checkbox", "checked"),
-            Input("topography-meta-store", "data"),
+            Input("dhexa-use-topography-checkbox", "checked"),
+            Input("source-topography-meta-store", "data"),
             Input("dhexa-topography-max-points", "value"),
             Input("dhexa-topography-search-radius", "value"),
             Input("dhexa-topography-epsilon", "value"),
+            Input("dhexa-period-min", "value"),
+            Input("dhexa-period-max", "value"),
+            Input("dhexa-periods-per-decade", "value"),
+            Input("dhexa-impedance-error-value", "value"),
+            Input("dhexa-tipper-error-value", "value"),
+            Input("dhexa-use-error-floor", "checked"),
+            Input("dhexa-use-error-ceil", "checked"),
+            Input("dhexa-impedance-mode", "value"),
+            Input("dhexa-include-tipper", "checked"),
+            Input("model-building-meta-store", "data"),
+            Input("dhexa-initial-resistivity", "value"),
+            Input("dhexa-origin-easting", "value"),
+            Input("dhexa-origin-northing", "value"),
+            Input("source-topography-store", "data"),
+            Input("dhexa-topography-decimation", "value"),
+            Input("model-building-source-kind", "data"),
+            Input("edi-upload", "contents"),
+            Input("edi-upload", "filename"),
+            Input("model-building-dat-upload", "contents"),
+            Input("model-building-dat-upload", "filename"),
         ],
     )
     def update_dhexa_actual_metrics(
@@ -3193,21 +3411,75 @@ def register_model_building_callbacks(
         topography_max_points,
         topography_search_radius,
         topography_epsilon,
+        period_min=0.01,
+        period_max=1000.0,
+        periods_per_decade=5,
+        impedance_error=0.05,
+        tipper_error=0.02,
+        use_floor=True,
+        use_ceil=False,
+        impedance_mode="full",
+        include_tipper=False,
+        source_metadata=None,
+        initial_resistivity=100.0,
+        origin_easting=None,
+        origin_northing=None,
+        topography_source=None,
+        topography_decimation=1,
+        source_kind_data=None,
+        edi_uploaded_contents=None,
+        edi_uploaded_filenames=None,
+        dat_uploaded_contents=None,
+        dat_uploaded_filenames=None,
     ):
         if not generated:
-            return "Actual generated D-Hexa total: — (makeDHexaMesh ещё не запускался)."
-        current_template = obs_template if obs_enabled else None
-        current = bool(active_plan) and generated.get("plan") == active_plan
-        current = current and generated.get("obs_site_template") == current_template
-        current = current and generated.get("topography_provenance") == (
-            _dhexa_topography_provenance(
-                topography_enabled,
-                None,
-                topography_meta,
-                topography_max_points,
-                topography_search_radius,
-                topography_epsilon,
+            return (
+                "Geometry: no generated result; FEMTIC package: no generated result. "
+                "Actual generated D-Hexa total: — (makeDHexaMesh ещё не запускался)."
             )
+        current_signatures = None
+        try:
+            source_kind = _normalize_model_building_source_kind(source_kind_data)
+            source_content_signature = _observation_source_content_signature(
+                source_kind,
+                dat_uploaded_contents if source_kind == "modem_dat" else edi_uploaded_contents,
+                dat_uploaded_filenames if source_kind == "modem_dat" else edi_uploaded_filenames,
+            )
+            source_dataset, *_ = _read_model_building_source_dataset(
+                source_kind=source_kind,
+                edi_contents=edi_uploaded_contents,
+                edi_filenames=edi_uploaded_filenames,
+                dat_contents=dat_uploaded_contents,
+                dat_filenames=dat_uploaded_filenames,
+            )
+            preparation = _prepare_femtic_package_inputs(
+                source_dataset, source_kind, is_dhexa=True,
+                dat_period_min=period_min, dat_period_max=period_max,
+                dat_periods_per_decade=periods_per_decade,
+                dat_impedance_error_value=impedance_error,
+                dat_tipper_error_value=tipper_error,
+                dat_use_error_floor=use_floor, dat_use_error_ceil=use_ceil,
+                dat_impedance_mode=impedance_mode, dat_include_tipper=include_tipper,
+                local_origin_east=origin_easting, local_origin_north=origin_northing,
+                initial_resistivity=initial_resistivity,
+                use_topography=topography_enabled,
+                topography_grid_data=topography_source, topography_meta=topography_meta,
+                dhexa_topography_max_points=topography_max_points,
+                dhexa_topography_search_radius=topography_search_radius,
+                dhexa_topography_epsilon=topography_epsilon,
+                active_dhexa_plan=active_plan, obs_site_enabled=obs_enabled,
+                obs_site_template=obs_template, topography_decimation=topography_decimation,
+            )
+            current_signatures = _dhexa_export_signatures(
+                preparation["input_files"], source_content_signature,
+                executable_path=MAKE_DHEXA_MESH_EXE,
+            )
+        except (TypeError, ValueError, KeyError, IndexError, RuntimeError, OSError):
+            pass  # Invalid or incomplete current inputs cannot prove freshness.
+        geometry_current, archive_current = _dhexa_freshness(generated, current_signatures)
+        freshness_text = (
+            f"Geometry: {'current' if geometry_current else 'stale / unknown'}; "
+            f"FEMTIC package: {'current' if archive_current else 'stale / unknown'}. "
         )
         actual = generated.get("actual_final_elements")
         value = f"{int(actual):,}" if actual is not None else "unknown"
@@ -3216,24 +3488,25 @@ def register_model_building_callbacks(
             if int(generated.get("obs_site_count", 0) or 0) > 0
             else "global-only"
         )
-        if not current:
+        if not geometry_current:
             return (
-                f"Previous generated D-Hexa total: {value} elements ({scope}; "
-                "stale because mesh/archive settings differ from the active configuration)."
+                freshness_text
+                + f"Previous generated D-Hexa total: {value} elements ({scope}; stale geometry)."
             )
         regular_model = deserialize_preview_model(regular_preview_model_data)
         if actual is None or regular_model is None:
-            return f"Actual generated D-Hexa total: {value} elements ({scope})."
+            return freshness_text + f"Actual generated D-Hexa total: {value} elements ({scope})."
         regular_counts = _regular_femtic_cell_counts(regular_model)
         if regular_counts is None:
-            return f"Actual generated D-Hexa total: {value} elements ({scope})."
+            return freshness_text + f"Actual generated D-Hexa total: {value} elements ({scope})."
         earth_cells = regular_counts["earth_cells"]
         air_cells = regular_counts["air_cells"]
         regular_total = regular_counts["total_cells"]
         reduction = 100.0 * (1.0 - int(actual) / int(regular_total))
         comparison = "smaller" if reduction >= 0.0 else "larger"
         return (
-            f"Actual generated D-Hexa total: {value} elements ({scope}); "
+            freshness_text
+            + f"Actual generated D-Hexa total: {value} elements ({scope}); "
             f"Current Regular FEMTIC mesh total: {regular_total:,} elements "
             f"(earth {earth_cells:,} + air {air_cells:,}); "
             f"D-Hexa is {abs(reduction):.1f}% {comparison} than current Regular FEMTIC mesh."
@@ -3254,6 +3527,8 @@ def register_model_building_callbacks(
             Input("dhexa-show-cuboids", "checked"),
             Input("dhexa-show-obs-site", "checked"),
             Input("mesh-strategy-tabs", "value"),
+            Input("source-topography-store", "data"),
+            Input("dhexa-topography-decimation", "value"),
         ],
         State("edi-basemap-style", "value"),
         prevent_initial_call=True,
@@ -3270,6 +3545,8 @@ def register_model_building_callbacks(
         show_dhexa_cuboids,
         show_obs_site,
         active_mesh_tab,
+        topography_source,
+        dhexa_topography_decimation,
         basemap_style,
     ):
         triggered = callback_context.triggered_id
@@ -3278,8 +3555,11 @@ def register_model_building_callbacks(
             "obs-site-active-template-store",
             "dhexa-show-cuboids",
             "dhexa-show-obs-site",
+            "dhexa-topography-decimation",
         }
-        if active_mesh_tab == "dhexa" and triggered == "ws-preview-model-store":
+        if active_mesh_tab == "dhexa" and triggered in {
+            "ws-preview-model-store", "topography-grid-store", "topography-meta-store",
+        }:
             raise dash.exceptions.PreventUpdate
         if active_mesh_tab != "dhexa" and triggered in dhexa_inputs:
             raise dash.exceptions.PreventUpdate
@@ -3291,6 +3571,9 @@ def register_model_building_callbacks(
         dataset = MTDataset(stations=stations)
         regular_model = deserialize_preview_model(preview_model_data)
         show_plan = active_mesh_tab == "dhexa"
+        if show_plan:
+            topography_grid = _effective_topography(topography_source, dhexa_topography_decimation)
+            topography_meta = topography_grid["meta"] if topography_grid else None
         model = (
             dhexa_plan.get("initial_model")
             if show_plan and isinstance(dhexa_plan, dict)
@@ -4010,7 +4293,8 @@ def register_model_building_callbacks(
     @app.callback(
         [
             Output("ws-apparent-rho-graph", "figure"),
-            Output("ws-initial-resistivity", "value", allow_duplicate=True),
+            Output("regular-initial-resistivity", "value", allow_duplicate=True),
+            Output("dhexa-initial-resistivity", "value", allow_duplicate=True),
         ],
         [
             Input("edi-stations-store", "data"),
@@ -4048,7 +4332,7 @@ def register_model_building_callbacks(
                 showarrow=False,
                 font={"size": 14, "color": "#64748b"},
             )
-            return fig, default_rho_value
+            return fig, default_rho_value, default_rho_value
 
         def _extract_apparent_series(station_obj, component_key: str):
             periods_vals: list[float] = []
@@ -4211,7 +4495,7 @@ def register_model_building_callbacks(
                     showarrow=False,
                     font={"size": 14, "color": "#64748b"},
                 )
-                return fig, default_rho_value
+                return fig, default_rho_value, default_rho_value
 
             periods_sorted = [t[0] for t in valid_triplets]
             means_log = [t[1] for t in valid_triplets]
@@ -4355,7 +4639,7 @@ def register_model_building_callbacks(
                 font={"size": 14, "color": "#64748b"},
             )
 
-        return fig, default_rho_value
+        return fig, default_rho_value, default_rho_value
 
 
     @app.callback(
@@ -4369,8 +4653,8 @@ def register_model_building_callbacks(
         [
             State("edi-stations-store", "data"),
             State("ws-cells-between-points", "value"),
-            State("ws-origin-easting", "value"),
-            State("ws-origin-northing", "value"),
+            State("regular-origin-easting", "value"),
+            State("regular-origin-northing", "value"),
             State("ws-core-cell-size-x", "value"),
             State("ws-core-count-x", "value"),
             State("ws-margin-n-x", "value"),
@@ -4385,18 +4669,18 @@ def register_model_building_callbacks(
             State("ws-pad-blocks-y-store", "data"),
             State("ws-vertical-first", "value"),
             State("ws-vertical-blocks-store", "data"),
-            State("ws-initial-resistivity", "value"),
+            State("regular-initial-resistivity", "value"),
             State("model-export-basename", "value"),
-            State("dat-period-min", "value"),
-            State("dat-period-max", "value"),
-            State("dat-periods-per-decade", "value"),
-            State("dat-impedance-error-value", "value"),
-            State("dat-tipper-error-value", "value"),
-            State("dat-use-error-floor", "checked"),
-            State("dat-use-error-ceil", "checked"),
-            State("dat-impedance-mode", "value"),
-            State("dat-include-tipper", "checked"),
-            State("dat-include-magnetic", "checked"),
+            State("regular-period-min", "value"),
+            State("regular-period-max", "value"),
+            State("regular-periods-per-decade", "value"),
+            State("regular-impedance-error-value", "value"),
+            State("regular-tipper-error-value", "value"),
+            State("regular-use-error-floor", "checked"),
+            State("regular-use-error-ceil", "checked"),
+            State("regular-impedance-mode", "value"),
+            State("regular-include-tipper", "checked"),
+            State("regular-include-magnetic", "checked"),
             State("cov-create-enabled", "checked"),
             State("cov-smoothing-horizontal", "value"),
             State("cov-smoothing-vertical", "value"),
@@ -4406,7 +4690,7 @@ def register_model_building_callbacks(
             State("edi-upload", "filename"),
             State("model-building-dat-upload", "contents"),
             State("model-building-dat-upload", "filename"),
-            State("use-topography-checkbox", "checked"),
+            State("regular-use-topography-checkbox", "checked"),
             State("topography-grid-store", "data"),
             State("topography-meta-store", "data"),
             State("ws-air-blocks-store", "data"),
@@ -4940,36 +5224,330 @@ def register_model_building_callbacks(
             status,
         )
 
-    @app.callback(
-        [
-            Output("femtic-package-download", "data"),
-            Output("femtic-generation-status", "children"),
-            Output("dhexa-package-download", "data"),
-            Output("dhexa-generation-status", "children"),
-            Output("dhexa-generated-metrics-store", "data"),
-        ],
-        [
-            Input("femtic-generate-button", "n_clicks"),
-            Input("dhexa-generate-button", "n_clicks"),
-        ],
-        [
+    def _prepare_femtic_package_inputs(
+        source_dataset, active_source_kind, *,
+        is_dhexa=None,
+        dat_period_min=None,
+        dat_period_max=None,
+        dat_periods_per_decade=None,
+        dat_impedance_error_value=None,
+        dat_tipper_error_value=None,
+        dat_use_error_floor=None,
+        dat_use_error_ceil=None,
+        dat_impedance_mode=None,
+        dat_include_tipper=None,
+        cells_between_points=None,
+        local_origin_east=None,
+        local_origin_north=None,
+        core_cell_size_x=None,
+        core_count_x=None,
+        margin_n_x=None,
+        margin_s_x=None,
+        pad_first_x=None,
+        pad_blocks_x_store=None,
+        core_cell_size_y=None,
+        core_count_y=None,
+        margin_e_y=None,
+        margin_w_y=None,
+        pad_first_y=None,
+        pad_blocks_y_store=None,
+        vertical_first=None,
+        vertical_blocks_store=None,
+        initial_resistivity=None,
+        use_topography=None,
+        topography_grid_data=None,
+        topography_meta=None,
+        regular_topography_max_points=None,
+        regular_topography_search_radius=None,
+        regular_topography_epsilon=None,
+        dhexa_topography_max_points=None,
+        dhexa_topography_search_radius=None,
+        dhexa_topography_epsilon=None,
+        active_dhexa_plan=None,
+        obs_site_enabled=None,
+        obs_site_template=None,
+        topography_decimation=None,
+        generation_started_at=None,
+    ):
+        """Serialize package inputs without running makeDHexaMesh."""
+        if generation_started_at is None:
+            generation_started_at = time.perf_counter()
+        stations = source_dataset.stations
+        if is_dhexa and use_topography:
+            topography_grid_data = _effective_topography(topography_grid_data, topography_decimation)
+            topography_meta = topography_grid_data["meta"] if topography_grid_data else None
+
+        def _num(value, default, cast):
+            if value is None:
+                return cast(default)
+            return cast(value)
+
+        def _optional_finite_float(value):
+            if value is None:
+                return None
+            try:
+                parsed = float(value)
+            except (TypeError, ValueError):
+                return None
+            if not np.isfinite(parsed):
+                return None
+            return parsed
+
+        if not stations:
+            raise ValueError("Failed to assemble FEMTIC observe.dat: no stations")
+
+        if active_source_kind == "edi":
+            _populate_projected_station_xy(source_dataset)
+
+        source_wave_sign_default = _default_wave_sign_for_source(active_source_kind)
+        meta = source_dataset.metadata if isinstance(source_dataset.metadata, dict) else {}
+        normalized_impedance_mode = str(dat_impedance_mode or "full").strip().lower()
+        if normalized_impedance_mode == "full_impedance":
+            normalized_impedance_mode = "full"
+        elif normalized_impedance_mode == "off_diagonal_impedance":
+            normalized_impedance_mode = "off_diagonal"
+        elif normalized_impedance_mode not in {"full", "off_diagonal", "none"}:
+            raise ValueError(f"Unsupported FEMTIC impedance mode: {dat_impedance_mode}")
+        include_impedance = normalized_impedance_mode != "none"
+        include_tipper = bool(dat_include_tipper)
+        if not include_impedance and not include_tipper:
+            raise ValueError(
+                "No FEMTIC observe.dat sections selected: impedance mode is none and tipper export is disabled"
+            )
+        topography_enabled = bool(use_topography)
+        if topography_enabled and not isinstance(topography_grid_data, dict):
+            raise ValueError("Рельеф включён, но XYZ-сетка не загружена")
+        if is_dhexa:
+            if not active_dhexa_plan:
+                raise ValueError("Current D-Hexa plan is invalid or unavailable")
+            dhexa_plan = active_dhexa_plan
+            model = dhexa_plan["initial_model"]
+            for requested, center in (
+                (local_origin_east, model.get("center_east")),
+                (local_origin_north, model.get("center_north")),
+            ):
+                requested = _optional_finite_float(requested)
+                if requested is not None and requested != center:
+                    raise ValueError("D-Hexa plan origin is outdated; wait for the current plan")
+            mesh_model = model
+            cuboids = dhexa_plan["cuboids"]
+            topography_max_points = dhexa_topography_max_points
+            topography_search_radius = dhexa_topography_search_radius
+            topography_epsilon = dhexa_topography_epsilon
+        else:
+            model = build_preview_model_from_controls(
+                stations=stations,
+                cells_between_points=cells_between_points,
+                local_origin_east=local_origin_east,
+                local_origin_north=local_origin_north,
+                core_cell_size_x=core_cell_size_x,
+                core_cell_size_y=core_cell_size_y,
+                core_count_x_base=core_count_x,
+                core_count_y_base=core_count_y,
+                margin_n_x=margin_n_x,
+                margin_s_x=margin_s_x,
+                margin_e_y=margin_e_y,
+                margin_w_y=margin_w_y,
+                horizontal_pad_first_x=pad_first_x,
+                horizontal_pad_blocks_x=pad_blocks_x_store,
+                horizontal_pad_first_y=pad_first_y,
+                horizontal_pad_blocks_y=pad_blocks_y_store,
+                vertical_first=vertical_first,
+                vertical_blocks=vertical_blocks_store,
+                initial_resistivity=initial_resistivity,
+                topography=topography_grid_data if topography_enabled else None,
+            )
+            model_dz = np.asarray(model.get("dz", np.array([])), dtype=float)
+            topography_layers = max(
+                0,
+                min(int(model.get("topography_air_layers", 0) or 0), int(model_dz.size)),
+            )
+            mesh_model = dict(model)
+            mesh_model["dz"] = model_dz[topography_layers:]
+            dhexa_plan = None
+            cuboids = None
+            topography_max_points = regular_topography_max_points
+            topography_search_radius = regular_topography_search_radius
+            topography_epsilon = regular_topography_epsilon
+        validation_preparation_seconds = (
+            time.perf_counter() - generation_started_at
+        )
+        femtic_topography = topography_grid_data if topography_enabled else None
+        topography_started_at = time.perf_counter()
+        if is_dhexa and topography_enabled:
+            femtic_topography, mesh_model = _prepare_dhexa_topography(
+                topography_grid_data,
+                mesh_model,
+                stations,
+                project_stations_to_model_xy_m,
+            )
+        topography_preparation_seconds = (
+            time.perf_counter() - topography_started_at
+        )
+        meshgen_started_at = time.perf_counter()
+        meshgen_result = build_femtic_rectangular_meshgen(
+            model=mesh_model,
+            initial_resistivity=initial_resistivity,
+            topography=femtic_topography,
+            topography_max_points=topography_max_points,
+            topography_search_radius_km=topography_search_radius,
+            topography_epsilon_km=topography_epsilon,
+            cuboids=cuboids,
+        )
+        meshgen_serialization_seconds = time.perf_counter() - meshgen_started_at
+        provenance_started_at = time.perf_counter()
+        topography_provenance = (
+            _dhexa_topography_provenance(
+                topography_enabled,
+                topography_grid_data,
+                topography_meta,
+                topography_max_points,
+                topography_search_radius,
+                topography_epsilon,
+            )
+            if is_dhexa
+            else None
+        )
+        provenance_preparation_seconds = (
+            time.perf_counter() - provenance_started_at
+        )
+        internal_reference_total_elements = None
+        if is_dhexa:
+            metrics = dhexa_plan["metrics"]
+            internal_reference_total_elements = int(
+                metrics["reference_regular_nx"]
+                * metrics["reference_regular_ny"]
+                * meshgen_result["nz"]
+            )
+        observe_started_at = time.perf_counter()
+        prepared_modem_result = build_modem_data_from_stations(
+            stations=source_dataset.stations,
+            use_edi_periods=False,
+            period_min=_num(dat_period_min, 0.01, float),
+            period_max=_num(dat_period_max, 1000.0, float),
+            periods_per_decade=_num(dat_periods_per_decade, 5.0, float),
+            interpolate_extrapolate=False,
+            model_epsg=model.get("projection_epsg"),
+            local_origin_east=_optional_finite_float(model.get("center_east")),
+            local_origin_north=_optional_finite_float(model.get("center_north")),
+            impedance_error_value=_num(dat_impedance_error_value, 0.05, float),
+            impedance_error_floor=bool(dat_use_error_floor),
+            impedance_error_ceil=bool(dat_use_error_ceil),
+            impedance_mode=normalized_impedance_mode,
+            include_tipper=include_tipper,
+            include_magnetic=False,
+            tipper_default_error=_num(dat_tipper_error_value, 0.02, float),
+            ignore_input_impedance_errors=(active_source_kind == "modem_dat"),
+            ignore_input_tipper_errors=(active_source_kind == "modem_dat"),
+            ignore_input_magnetic_errors=(active_source_kind == "modem_dat"),
+            wave_sign_impedance=str(meta.get("wave_sign_impedance", source_wave_sign_default)),
+            wave_sign_tipper=str(meta.get("wave_sign_tipper", source_wave_sign_default)),
+            wave_sign_magnetic=str(meta.get("wave_sign_magnetic", source_wave_sign_default)),
+        )
+        prepared_dataset = read_modem_content(
+            prepared_modem_result["text"],
+            source_name="prepared_modem_for_femtic.dat",
+            units="m",
+        )
+        prepared_meta = prepared_dataset.metadata if isinstance(prepared_dataset.metadata, dict) else {}
+        owner_element_mode = -1
+        observe_result = build_femtic_observe_data_from_stations(
+            stations=prepared_dataset.stations,
+            include_impedance=include_impedance,
+            include_tipper=(include_tipper or include_impedance),
+            owner_element_mode=owner_element_mode,
+            source_wave_sign_impedance=str(
+                prepared_meta.get("wave_sign_impedance", source_wave_sign_default)
+            ),
+            source_wave_sign_tipper=str(
+                prepared_meta.get("wave_sign_tipper", source_wave_sign_default)
+            ),
+            impedance_units_internal=str(
+                prepared_meta.get("impedance_units_internal", "[mV/km]/[nT]")
+            ),
+        )
+        observe_serialization_seconds = time.perf_counter() - observe_started_at
+        control_started_at = time.perf_counter()
+        control_result = build_femtic_basic_control(
+            owner_element_mode=owner_element_mode,
+        )
+        control_serialization_seconds = time.perf_counter() - control_started_at
+        obs_site_started_at = time.perf_counter()
+        if is_dhexa:
+            observe_station_indices = set(observe_result.get("station_indices", []))
+            observe_stations = [
+                station
+                for index, station in enumerate(prepared_dataset.stations)
+                if index in observe_station_indices
+            ]
+            obs_site_result = build_femtic_obs_site(
+                stations=observe_stations,
+                template=obs_site_template or {},
+                enabled=bool(obs_site_enabled),
+            )
+        else:
+            obs_site_result = build_femtic_minimal_obs_site()
+        obs_site_serialization_seconds = time.perf_counter() - obs_site_started_at
+        input_files = {
+            "meshgen.inp": meshgen_result["text"],
+            "obs_site.dat": obs_site_result["text"],
+            "observe.dat": observe_result["text"],
+            "control.dat": control_result["text"],
+        }
+        if meshgen_result.get("topography_text") is not None:
+            input_files["topo.xyz"] = meshgen_result["topography_text"]
+        return {
+            "input_files": input_files,
+            "meshgen_result": meshgen_result,
+            "observe_result": observe_result,
+            "obs_site_result": obs_site_result,
+            "prepared_meta": prepared_meta,
+            "source_wave_sign_default": source_wave_sign_default,
+            "normalized_impedance_mode": normalized_impedance_mode,
+            "include_tipper": include_tipper,
+            "dhexa_plan": dhexa_plan,
+            "topography_provenance": topography_provenance,
+            "internal_reference_total_elements": internal_reference_total_elements,
+            "validation_preparation_seconds": validation_preparation_seconds,
+            "provenance_preparation_seconds": provenance_preparation_seconds,
+            "meshgen_serialization_seconds": meshgen_serialization_seconds,
+            "obs_site_serialization_seconds": obs_site_serialization_seconds,
+            "observe_serialization_seconds": observe_serialization_seconds,
+            "control_serialization_seconds": control_serialization_seconds,
+            "topography_preparation_seconds": topography_preparation_seconds,
+        }
+
+    def _register_femtic_generation(branch):
+        def generate_femtic(n_clicks, *args):
+            values = {
+                (state.component_id, state.component_property): value
+                for state, value in zip(branch_states, args, strict=True)
+            }
+            result = generate_femtic_mesh_callback(
+                branch == "dhexa", n_clicks,
+                *(values.get((state.component_id, state.component_property)) for state in all_states),
+            )
+            return result[2:] if branch == "dhexa" else result[:2]
+
+        generate_femtic.__name__ = f"generate_{branch}_femtic_mesh_callback"
+        all_states = [
             State("model-building-source-kind", "data"),
             State("edi-upload", "contents"),
             State("edi-upload", "filename"),
             State("model-building-dat-upload", "contents"),
             State("model-building-dat-upload", "filename"),
-            State("dat-period-min", "value"),
-            State("dat-period-max", "value"),
-            State("dat-periods-per-decade", "value"),
-            State("dat-impedance-error-value", "value"),
-            State("dat-tipper-error-value", "value"),
-            State("dat-use-error-floor", "checked"),
-            State("dat-use-error-ceil", "checked"),
-            State("dat-impedance-mode", "value"),
-            State("dat-include-tipper", "checked"),
+            State(f"{branch}-period-min", "value"),
+            State(f"{branch}-period-max", "value"),
+            State(f"{branch}-periods-per-decade", "value"),
+            State(f"{branch}-impedance-error-value", "value"),
+            State(f"{branch}-tipper-error-value", "value"),
+            State(f"{branch}-use-error-floor", "checked"),
+            State(f"{branch}-use-error-ceil", "checked"),
+            State(f"{branch}-impedance-mode", "value"),
+            State(f"{branch}-include-tipper", "checked"),
             State("ws-cells-between-points", "value"),
-            State("ws-origin-easting", "value"),
-            State("ws-origin-northing", "value"),
+            State(f"{branch}-origin-easting", "value"),
+            State(f"{branch}-origin-northing", "value"),
             State("ws-core-cell-size-x", "value"),
             State("ws-core-count-x", "value"),
             State("ws-margin-n-x", "value"),
@@ -4984,10 +5562,10 @@ def register_model_building_callbacks(
             State("ws-pad-blocks-y-store", "data"),
             State("ws-vertical-first", "value"),
             State("ws-vertical-blocks-store", "data"),
-            State("ws-initial-resistivity", "value"),
-            State("use-topography-checkbox", "checked"),
-            State("topography-grid-store", "data"),
-            State("topography-meta-store", "data"),
+            State(f"{branch}-initial-resistivity", "value"),
+            State(f"{branch}-use-topography-checkbox", "checked"),
+            State("source-topography-store" if branch == "dhexa" else "topography-grid-store", "data"),
+            State("source-topography-meta-store" if branch == "dhexa" else "topography-meta-store", "data"),
             State("femtic-topography-max-points", "value"),
             State("femtic-topography-search-radius", "value"),
             State("femtic-topography-epsilon", "value"),
@@ -4997,12 +5575,41 @@ def register_model_building_callbacks(
             State("dhexa-active-plan-store", "data"),
             State("obs-site-enabled", "checked"),
             State("obs-site-active-template-store", "data"),
-        ],
-        prevent_initial_call=True,
-    )
+            State("model-building-meta-store", "data"),
+            State(f"{branch}-topography-decimation", "value"),
+        ]
+        if branch == "dhexa":
+            branch_states = [
+                state for state in all_states
+                if not state.component_id.startswith("femtic-")
+                and not state.component_id.startswith("ws-")
+            ]
+            outputs = [
+                Output("dhexa-package-download", "data"),
+                Output("dhexa-generation-status", "children"),
+                Output("dhexa-generated-metrics-store", "data"),
+            ]
+            button = "dhexa-generate-button"
+        else:
+            branch_states = [
+                state for state in all_states
+                if not state.component_id.startswith(("dhexa-", "obs-site-"))
+            ]
+            outputs = [
+                Output("femtic-package-download", "data"),
+                Output("femtic-generation-status", "children"),
+            ]
+            button = "femtic-generate-button"
+        app.callback(
+            outputs,
+            Input(button, "n_clicks"),
+            branch_states,
+            prevent_initial_call=True,
+        )(generate_femtic)
+
     def generate_femtic_mesh_callback(
-        regular_clicks,
-        dhexa_clicks,
+        is_dhexa,
+        n_clicks,
         source_kind_data,
         edi_uploaded_contents,
         edi_uploaded_filenames,
@@ -5047,11 +5654,12 @@ def register_model_building_callbacks(
         active_dhexa_plan,
         obs_site_enabled,
         obs_site_template,
+        source_metadata,
+        topography_decimation,
     ):
-        if not regular_clicks and not dhexa_clicks:
+        if not n_clicks:
             raise dash.exceptions.PreventUpdate
 
-        is_dhexa = callback_context.triggered_id == "dhexa-generate-button"
         generation_started_at = time.perf_counter()
 
         def _route_result(download=no_update, status=no_update, metrics=no_update):
@@ -5077,219 +5685,77 @@ def register_model_building_callbacks(
             )
 
         try:
-            def _num(value, default, cast):
-                if value is None:
-                    return cast(default)
-                return cast(value)
-
-            def _optional_finite_float(value):
-                if value is None:
-                    return None
-                try:
-                    parsed = float(value)
-                except (TypeError, ValueError):
-                    return None
-                if not np.isfinite(parsed):
-                    return None
-                return parsed
-
-            if not stations:
-                details = "; ".join(parse_skipped[:4]) if parse_skipped else f"no stations in {source_label}"
-                raise ValueError(f"Failed to assemble FEMTIC observe.dat: {details}")
-
-            if active_source_kind == "edi":
-                _populate_projected_station_xy(source_dataset)
-
-            source_wave_sign_default = _default_wave_sign_for_source(active_source_kind)
-            meta = source_dataset.metadata if isinstance(source_dataset.metadata, dict) else {}
-            normalized_impedance_mode = str(dat_impedance_mode or "full").strip().lower()
-            if normalized_impedance_mode == "full_impedance":
-                normalized_impedance_mode = "full"
-            elif normalized_impedance_mode == "off_diagonal_impedance":
-                normalized_impedance_mode = "off_diagonal"
-            elif normalized_impedance_mode not in {"full", "off_diagonal", "none"}:
-                raise ValueError(f"Unsupported FEMTIC impedance mode: {dat_impedance_mode}")
-            include_impedance = normalized_impedance_mode != "none"
-            include_tipper = bool(dat_include_tipper)
-            if not include_impedance and not include_tipper:
-                raise ValueError(
-                    "No FEMTIC observe.dat sections selected: impedance mode is none and tipper export is disabled"
+            source_content_signature = (
+                _observation_source_content_signature(
+                    active_source_kind,
+                    dat_uploaded_contents if active_source_kind == "modem_dat" else edi_uploaded_contents,
+                    dat_uploaded_filenames if active_source_kind == "modem_dat" else edi_uploaded_filenames,
                 )
-            topography_enabled = bool(use_topography)
-            if topography_enabled and not isinstance(topography_grid_data, dict):
-                raise ValueError("Рельеф включён, но XYZ-сетка не загружена")
-            if is_dhexa:
-                if not active_dhexa_plan:
-                    raise ValueError("Current D-Hexa plan is invalid or unavailable")
-                dhexa_plan = active_dhexa_plan
-                model = dhexa_plan["initial_model"]
-                mesh_model = model
-                cuboids = dhexa_plan["cuboids"]
-                topography_max_points = dhexa_topography_max_points
-                topography_search_radius = dhexa_topography_search_radius
-                topography_epsilon = dhexa_topography_epsilon
-            else:
-                model = build_preview_model_from_controls(
-                    stations=stations,
-                    cells_between_points=cells_between_points,
-                    local_origin_east=local_origin_east,
-                    local_origin_north=local_origin_north,
-                    core_cell_size_x=core_cell_size_x,
-                    core_cell_size_y=core_cell_size_y,
-                    core_count_x_base=core_count_x,
-                    core_count_y_base=core_count_y,
-                    margin_n_x=margin_n_x,
-                    margin_s_x=margin_s_x,
-                    margin_e_y=margin_e_y,
-                    margin_w_y=margin_w_y,
-                    horizontal_pad_first_x=pad_first_x,
-                    horizontal_pad_blocks_x=pad_blocks_x_store,
-                    horizontal_pad_first_y=pad_first_y,
-                    horizontal_pad_blocks_y=pad_blocks_y_store,
-                    vertical_first=vertical_first,
-                    vertical_blocks=vertical_blocks_store,
-                    initial_resistivity=initial_resistivity,
-                    topography=topography_grid_data if topography_enabled else None,
-                )
-                model_dz = np.asarray(model.get("dz", np.array([])), dtype=float)
-                topography_layers = max(
-                    0,
-                    min(int(model.get("topography_air_layers", 0) or 0), int(model_dz.size)),
-                )
-                mesh_model = dict(model)
-                mesh_model["dz"] = model_dz[topography_layers:]
-                dhexa_plan = None
-                cuboids = None
-                topography_max_points = regular_topography_max_points
-                topography_search_radius = regular_topography_search_radius
-                topography_epsilon = regular_topography_epsilon
-            validation_preparation_seconds = (
-                time.perf_counter() - generation_started_at
+                if is_dhexa else None
             )
-            femtic_topography = topography_grid_data if topography_enabled else None
-            topography_started_at = time.perf_counter()
-            if is_dhexa and topography_enabled:
-                femtic_topography, mesh_model = _prepare_dhexa_topography(
-                    topography_grid_data,
-                    mesh_model,
-                    stations,
-                    project_stations_to_model_xy_m,
-                )
-            topography_preparation_seconds = (
-                time.perf_counter() - topography_started_at
-            )
-            meshgen_started_at = time.perf_counter()
-            meshgen_result = build_femtic_rectangular_meshgen(
-                model=mesh_model,
+            preparation = _prepare_femtic_package_inputs(
+                source_dataset, active_source_kind,
+                is_dhexa=is_dhexa,
+                dat_period_min=dat_period_min,
+                dat_period_max=dat_period_max,
+                dat_periods_per_decade=dat_periods_per_decade,
+                dat_impedance_error_value=dat_impedance_error_value,
+                dat_tipper_error_value=dat_tipper_error_value,
+                dat_use_error_floor=dat_use_error_floor,
+                dat_use_error_ceil=dat_use_error_ceil,
+                dat_impedance_mode=dat_impedance_mode,
+                dat_include_tipper=dat_include_tipper,
+                cells_between_points=cells_between_points,
+                local_origin_east=local_origin_east,
+                local_origin_north=local_origin_north,
+                core_cell_size_x=core_cell_size_x,
+                core_count_x=core_count_x,
+                margin_n_x=margin_n_x,
+                margin_s_x=margin_s_x,
+                pad_first_x=pad_first_x,
+                pad_blocks_x_store=pad_blocks_x_store,
+                core_cell_size_y=core_cell_size_y,
+                core_count_y=core_count_y,
+                margin_e_y=margin_e_y,
+                margin_w_y=margin_w_y,
+                pad_first_y=pad_first_y,
+                pad_blocks_y_store=pad_blocks_y_store,
+                vertical_first=vertical_first,
+                vertical_blocks_store=vertical_blocks_store,
                 initial_resistivity=initial_resistivity,
-                topography=femtic_topography,
-                topography_max_points=topography_max_points,
-                topography_search_radius_km=topography_search_radius,
-                topography_epsilon_km=topography_epsilon,
-                cuboids=cuboids,
+                use_topography=use_topography,
+                topography_grid_data=topography_grid_data,
+                topography_meta=topography_meta,
+                regular_topography_max_points=regular_topography_max_points,
+                regular_topography_search_radius=regular_topography_search_radius,
+                regular_topography_epsilon=regular_topography_epsilon,
+                dhexa_topography_max_points=dhexa_topography_max_points,
+                dhexa_topography_search_radius=dhexa_topography_search_radius,
+                dhexa_topography_epsilon=dhexa_topography_epsilon,
+                active_dhexa_plan=active_dhexa_plan,
+                obs_site_enabled=obs_site_enabled,
+                obs_site_template=obs_site_template,
+                topography_decimation=topography_decimation,
+                generation_started_at=generation_started_at,
             )
-            meshgen_serialization_seconds = time.perf_counter() - meshgen_started_at
-            provenance_started_at = time.perf_counter()
-            topography_provenance = (
-                _dhexa_topography_provenance(
-                    topography_enabled,
-                    topography_grid_data,
-                    topography_meta,
-                    topography_max_points,
-                    topography_search_radius,
-                    topography_epsilon,
-                )
-                if is_dhexa
-                else None
-            )
-            provenance_preparation_seconds = (
-                time.perf_counter() - provenance_started_at
-            )
-            internal_reference_total_elements = None
-            if is_dhexa:
-                metrics = dhexa_plan["metrics"]
-                internal_reference_total_elements = int(
-                    metrics["reference_regular_nx"]
-                    * metrics["reference_regular_ny"]
-                    * meshgen_result["nz"]
-                )
-            observe_started_at = time.perf_counter()
-            prepared_modem_result = build_modem_data_from_stations(
-                stations=source_dataset.stations,
-                use_edi_periods=False,
-                period_min=_num(dat_period_min, 0.01, float),
-                period_max=_num(dat_period_max, 1000.0, float),
-                periods_per_decade=_num(dat_periods_per_decade, 5.0, float),
-                interpolate_extrapolate=False,
-                model_epsg=model.get("projection_epsg"),
-                local_origin_east=_optional_finite_float(model.get("center_east")),
-                local_origin_north=_optional_finite_float(model.get("center_north")),
-                impedance_error_value=_num(dat_impedance_error_value, 0.05, float),
-                impedance_error_floor=bool(dat_use_error_floor),
-                impedance_error_ceil=bool(dat_use_error_ceil),
-                impedance_mode=normalized_impedance_mode,
-                include_tipper=include_tipper,
-                include_magnetic=False,
-                tipper_default_error=_num(dat_tipper_error_value, 0.02, float),
-                ignore_input_impedance_errors=(active_source_kind == "modem_dat"),
-                ignore_input_tipper_errors=(active_source_kind == "modem_dat"),
-                ignore_input_magnetic_errors=(active_source_kind == "modem_dat"),
-                wave_sign_impedance=str(meta.get("wave_sign_impedance", source_wave_sign_default)),
-                wave_sign_tipper=str(meta.get("wave_sign_tipper", source_wave_sign_default)),
-                wave_sign_magnetic=str(meta.get("wave_sign_magnetic", source_wave_sign_default)),
-            )
-            prepared_dataset = read_modem_content(
-                prepared_modem_result["text"],
-                source_name="prepared_modem_for_femtic.dat",
-                units="m",
-            )
-            prepared_meta = prepared_dataset.metadata if isinstance(prepared_dataset.metadata, dict) else {}
-            owner_element_mode = -1
-            observe_result = build_femtic_observe_data_from_stations(
-                stations=prepared_dataset.stations,
-                include_impedance=include_impedance,
-                include_tipper=(include_tipper or include_impedance),
-                owner_element_mode=owner_element_mode,
-                source_wave_sign_impedance=str(
-                    prepared_meta.get("wave_sign_impedance", source_wave_sign_default)
-                ),
-                source_wave_sign_tipper=str(
-                    prepared_meta.get("wave_sign_tipper", source_wave_sign_default)
-                ),
-                impedance_units_internal=str(
-                    prepared_meta.get("impedance_units_internal", "[mV/km]/[nT]")
-                ),
-            )
-            observe_serialization_seconds = time.perf_counter() - observe_started_at
-            control_started_at = time.perf_counter()
-            control_result = build_femtic_basic_control(
-                owner_element_mode=owner_element_mode,
-            )
-            control_serialization_seconds = time.perf_counter() - control_started_at
-            obs_site_started_at = time.perf_counter()
-            if is_dhexa:
-                observe_station_indices = set(observe_result.get("station_indices", []))
-                observe_stations = [
-                    station
-                    for index, station in enumerate(prepared_dataset.stations)
-                    if index in observe_station_indices
-                ]
-                obs_site_result = build_femtic_obs_site(
-                    stations=observe_stations,
-                    template=obs_site_template or {},
-                    enabled=bool(obs_site_enabled),
-                )
-            else:
-                obs_site_result = build_femtic_minimal_obs_site()
-            obs_site_serialization_seconds = time.perf_counter() - obs_site_started_at
-            input_files = {
-                "meshgen.inp": meshgen_result["text"],
-                "obs_site.dat": obs_site_result["text"],
-                "observe.dat": observe_result["text"],
-                "control.dat": control_result["text"],
-            }
-            if meshgen_result.get("topography_text") is not None:
-                input_files["topo.xyz"] = meshgen_result["topography_text"]
+            input_files = preparation["input_files"]
+            meshgen_result = preparation["meshgen_result"]
+            observe_result = preparation["observe_result"]
+            obs_site_result = preparation["obs_site_result"]
+            prepared_meta = preparation["prepared_meta"]
+            source_wave_sign_default = preparation["source_wave_sign_default"]
+            normalized_impedance_mode = preparation["normalized_impedance_mode"]
+            include_tipper = preparation["include_tipper"]
+            dhexa_plan = preparation["dhexa_plan"]
+            topography_provenance = preparation["topography_provenance"]
+            internal_reference_total_elements = preparation["internal_reference_total_elements"]
+            validation_preparation_seconds = preparation["validation_preparation_seconds"]
+            provenance_preparation_seconds = preparation["provenance_preparation_seconds"]
+            meshgen_serialization_seconds = preparation["meshgen_serialization_seconds"]
+            obs_site_serialization_seconds = preparation["obs_site_serialization_seconds"]
+            observe_serialization_seconds = preparation["observe_serialization_seconds"]
+            control_serialization_seconds = preparation["control_serialization_seconds"]
+            topography_preparation_seconds = preparation["topography_preparation_seconds"]
             package_result = _run_make_dhexa_mesh_package(
                 input_files,
                 reuse_geometry=is_dhexa,
@@ -5490,13 +5956,26 @@ def register_model_building_callbacks(
         generated_metrics = no_update
         if is_dhexa:
             generated_metrics = {
+                **_dhexa_export_signatures(
+                    input_files,
+                    source_content_signature,
+                    geometry_fingerprint=package_result["geometry_fingerprint"],
+                ),
                 "actual_final_elements": package_result.get("actual_final_elements"),
                 "elapsed_seconds": package_result["elapsed_seconds"],
                 "plan": dhexa_plan,
                 "obs_site_count": obs_site_result["site_count"],
                 "obs_site_template": obs_site_template if obs_site_enabled else None,
+                "data_configuration": _observation_configuration(
+                    dat_period_min, dat_period_max, dat_periods_per_decade,
+                    dat_impedance_error_value, dat_tipper_error_value,
+                    dat_use_error_floor, dat_use_error_ceil, dat_impedance_mode,
+                    dat_include_tipper,
+                ),
+                "source_revision": (source_metadata or {}).get("source_revision"),
+                "initial_resistivity": initial_resistivity,
+                "local_origin": [local_origin_east, local_origin_north],
                 "topography_provenance": topography_provenance,
-                "geometry_fingerprint": package_result["geometry_fingerprint"],
                 "geometry_reused": package_result["geometry_reused"],
                 "timings": detailed_timings,
                 "input_sizes": package_result["input_sizes"],
@@ -5505,19 +5984,6 @@ def register_model_building_callbacks(
                 "internal_reference_total_elements": internal_reference_total_elements,
             }
         return _route_result(package_result["download"], status, generated_metrics)
-    
-    
 
-
-
-
-
-
-
-
-
-
-
-
-
-
+    _register_femtic_generation("regular")
+    _register_femtic_generation("dhexa")

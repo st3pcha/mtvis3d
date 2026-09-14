@@ -220,6 +220,8 @@ def read_topography_xyz_content(
     content: str,
     source_name: str = "uploaded_topography.xyz",
     decimation: int = 1,
+    *,
+    source_only: bool = False,
 ) -> Dict[str, Any]:
     """
     Parse a regular XYZ surface grid from plain text.
@@ -233,11 +235,15 @@ def read_topography_xyz_content(
 
     Blank lines and comment lines are ignored. The resulting grid is returned
     in ascending y/x order as plain Python lists so it can be stored in Dash.
+    ``source_only=True`` returns full native coordinates without decimation or
+    projection; consumers then call ``process_topography_source``.
     """
     if content is None:
         raise ValueError("Topography content is empty")
 
-    content = _convert_asc_grid_to_xyz_content(content)
+    converted_content = _convert_asc_grid_to_xyz_content(content)
+    source_kind = "esri_ascii" if converted_content != content else "regular_xyz"
+    content = converted_content
 
     rows: List[Tuple[float, float, float]] = []
     skipped_lines = 0
@@ -343,6 +349,65 @@ def read_topography_xyz_content(
     if np.any(missing_mask):
         raise ValueError(f"XYZ file does not define a complete regular grid; missing nodes: {int(missing_mask.sum())}")
 
+    digest = hashlib.sha256()
+    digest.update(b"geographic:EPSG:4326" if looks_like_geographic else b"projected:unspecified")
+    digest.update(np.asarray([nx_nodes, ny_nodes], dtype="<i8").tobytes())
+    for values in (x_values, y_values, z_grid):
+        digest.update(np.ascontiguousarray(values, dtype="<f8").tobytes())
+    source_meta = {
+        "source_name": str(source_name or "uploaded_topography.xyz"),
+        "format": "regular_xyz",
+        "parser": "read_topography_xyz_content",
+        "source_kind": source_kind,
+        "coordinate_system": "geographic" if looks_like_geographic else "projected",
+        "source_crs": "EPSG:4326" if looks_like_geographic else None,
+        "center_lon": center_lon_candidate if looks_like_geographic else None,
+        "center_lat": center_lat_candidate if looks_like_geographic else None,
+        "rows_count": int(len(rows)),
+        "skipped_lines_count": int(skipped_lines),
+        "nx": nx_nodes,
+        "ny": ny_nodes,
+        "x_min": float(x_values[0]),
+        "x_max": float(x_values[-1]),
+        "y_min": float(y_values[0]),
+        "y_max": float(y_values[-1]),
+        "spacing_x": float(spacing_x),
+        "spacing_y": float(spacing_y),
+        "z_min": float(np.min(z_array)),
+        "z_max": float(np.max(z_array)),
+        "has_bathymetry": bool(np.min(z_array) < 0.0),
+        "has_relief": bool(np.max(z_array) > 0.0),
+        "is_regular_grid": True,
+        "source_sha256": digest.hexdigest(),
+    }
+    source = {
+        "source_name": source_meta["source_name"],
+        "x_values": x_values.tolist(),
+        "y_values": y_values.tolist(),
+        "z_grid": z_grid.tolist(),
+        "meta": source_meta,
+    }
+    if source_only:
+        return source
+    return process_topography_source(source, decimation)
+
+
+def process_topography_source(source: Dict[str, Any], decimation: int = 1) -> Dict[str, Any]:
+    """Derive the legacy effective grid, averaging native nodes before projection.
+
+    The source contains full native axes/Z and is never modified. ``content_sha256``
+    remains the legacy effective-grid hash; ``source_sha256`` identifies the source.
+    """
+    source_meta = source["meta"]
+    source_name = source["source_name"]
+    x_values = np.array(source["x_values"], dtype=float, copy=True)
+    y_values = np.array(source["y_values"], dtype=float, copy=True)
+    z_grid = np.array(source["z_grid"], dtype=float, copy=True)
+    spacing_x = source_meta["spacing_x"]
+    spacing_y = source_meta["spacing_y"]
+    looks_like_geographic = source_meta["coordinate_system"] == "geographic"
+    center_lon_candidate = source_meta["center_lon"]
+    center_lat_candidate = source_meta["center_lat"]
     decimation_factor = max(1, int(decimation)) if decimation else 1
     if decimation_factor > 1:
         x_values, y_values, z_grid = _decimate_regular_grid(
@@ -417,16 +482,16 @@ def read_topography_xyz_content(
         "center_lat": center_lat,
         "center_east": None if center_east is None else float(center_east),
         "center_north": None if center_north is None else float(center_north),
-        "rows_count": int(len(rows)),
-        "skipped_lines_count": int(skipped_lines),
+        "rows_count": source_meta["rows_count"],
+        "skipped_lines_count": source_meta["skipped_lines_count"],
         "nx": int(x_values.size),
         "ny": int(y_values.size),
         "x_min": float(x_values[0]),
         "x_max": float(x_values[-1]),
         "y_min": float(y_values[0]),
         "y_max": float(y_values[-1]),
-        "z_min": float(np.min(z_array)),
-        "z_max": float(np.max(z_array)),
+        "z_min": source_meta["z_min"],
+        "z_max": source_meta["z_max"],
         "spacing_x": float(spacing_x),
         "spacing_y": float(spacing_y),
         "input_x_min": float(original_x_values[0]),
@@ -435,8 +500,8 @@ def read_topography_xyz_content(
         "input_y_max": float(original_y_values[-1]),
         "input_spacing_x": float(np.median(np.diff(original_x_values))),
         "input_spacing_y": float(np.median(np.diff(original_y_values))),
-        "has_bathymetry": bool(np.min(z_array) < 0.0),
-        "has_relief": bool(np.max(z_array) > 0.0),
+        "has_bathymetry": source_meta["has_bathymetry"],
+        "has_relief": source_meta["has_relief"],
         "is_regular_grid": True,
         "decimation_factor": int(decimation_factor),
     }
@@ -444,6 +509,7 @@ def read_topography_xyz_content(
     for values in (original_x_values, original_y_values, z_grid):
         digest.update(np.ascontiguousarray(values, dtype="<f8").tobytes())
     meta["content_sha256"] = digest.hexdigest()
+    meta["source_sha256"] = source_meta["source_sha256"]
 
     return {
         "source_name": meta["source_name"],
