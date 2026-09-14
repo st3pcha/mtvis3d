@@ -3,6 +3,7 @@ import dash_mantine_components as dmc
 from dash_iconify import DashIconify
 import dash_vtk
 import numpy as np
+from mtvis.error_policy import ERROR_COMPONENTS
 
 
 def _help_icon(help_text):
@@ -198,12 +199,13 @@ def build_app_layout(
                                     label="Error-floor Z, доля",
                                     value=0.05,
                                     min=0.001,
+                                    clampBehavior="none",
                                     step=0.01,
                                     allowDecimal=True,
                                     decimalScale=4,
                                     w="100%",
                                 ),
-                                span={"base": 12, "md": 4},
+                                span=6,
                             ),
                             dmc.GridCol(
                                 dmc.NumberInput(
@@ -211,13 +213,26 @@ def build_app_layout(
                                     label="Error-floor T, abs",
                                     value=0.02,
                                     min=0.001,
+                                    clampBehavior="none",
                                     step=0.01,
                                     allowDecimal=True,
                                     decimalScale=4,
                                     w="100%",
                                 ),
-                                span={"base": 12, "md": 4},
+                                span=6,
                             ),
+                            *[
+                                dmc.GridCol(dmc.NumberInput(
+                                    id=f"{id_prefix}-{kind}-error-ceil-value",
+                                    label=label, value=value, min=0.001,
+                                    clampBehavior="none", step=0.01,
+                                    allowDecimal=True, decimalScale=4, w="100%",
+                                ), span=6)
+                                for kind, label, value in (
+                                    ("impedance", "Error-ceil Z, доля", 1.0),
+                                    ("tipper", "Error-ceil T, abs", None),
+                                )
+                            ],
                         ],
                         gutter="md",
                         mt="sm",
@@ -239,6 +254,37 @@ def build_app_layout(
                         ],
                         gap="xl",
                         mt="sm",
+                    ),
+                    html.Details(
+                        id=f"{id_prefix}-component-error-section",
+                        open=False,
+                        children=[
+                            html.Summary("Индивидуальные floor / ceil по компонентам"),
+                            dmc.Grid([
+                                *[
+                                    dmc.GridCol(dmc.Text(label, size="sm"), span=4)
+                                    for label in ("Компонента", "Floor", "Ceil")
+                                ],
+                                *[
+                                    item
+                                    for component in ERROR_COMPONENTS
+                                    for item in (
+                                        dmc.GridCol(dmc.Text(component.upper(), size="sm"), span=4),
+                                        *[
+                                            dmc.GridCol(dmc.NumberInput(
+                                                id=f"{id_prefix}-{component}-error-{bound}-value",
+                                                value=None, placeholder="общее", min=0.001,
+                                                clampBehavior="none", step=0.01,
+                                                allowDecimal=True, decimalScale=4, w="100%",
+                                                **{"aria-label": f"{component.upper()} {bound}"},
+                                            ), span=4)
+                                            for bound in ("floor", "ceil")
+                                        ],
+                                    )
+                                ],
+                            ], gutter="xs", mt="xs"),
+                        ],
+                        style={"marginTop": "12px"},
                     ),
                     dmc.Grid(
                         [

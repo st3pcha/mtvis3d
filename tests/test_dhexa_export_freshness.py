@@ -86,10 +86,14 @@ def test_unchanged_and_diagnostic_snapshots_do_not_override_exact_inputs(environ
 @pytest.mark.parametrize("kind", ["edi", "modem_dat"])
 @pytest.mark.parametrize("field,value", [
     ("impedance-error-value", .2), ("tipper-error-value", .15),
+    ("impedance-error-ceil-value", .01), ("tipper-error-ceil-value", .01),
+    ("zxy-error-floor-value", .2), ("zyx-error-ceil-value", .01),
+    ("tx-error-floor-value", .3), ("ty-error-ceil-value", .01),
 ])
 def test_data_only_edit_reuses_geometry_and_rebuilds_archive(environment, kind, field, value):
     values, _, calls = environment
     values["model-building-source-kind"] = {"kind": kind}
+    values["dhexa-use-error-ceil"] = True
     before_files, before = _generate(values)
     values[f"dhexa-{field}"] = value
     text = _status(values, archive=False)
@@ -103,6 +107,43 @@ def test_data_only_edit_reuses_geometry_and_rebuilds_archive(environment, kind, 
     for name in ("meshgen.inp", "obs_site.dat", "mesh.dat", "resistivity_block_iter0.dat", "MeshData.vtk"):
         assert before_files[name] == after_files[name]
     assert after["geometry_reused"] and len(calls) == 1
+    _status(values)
+
+
+def test_extreme_error_changes_final_sites_through_serialized_results(environment, monkeypatch):
+    import numpy as np
+
+    values, _, calls = environment
+    values["model-building-source-kind"] = {"kind": "modem_dat"}
+    selection = _capture_observe_selection(monkeypatch)
+    before_files, before = _generate(values)
+    # Finite positive input, but N overflows for SHORT's exported Z components.
+    values["dhexa-zxy-error-floor-value"] = 1e308
+    values["dhexa-zyx-error-floor-value"] = 1e308
+    with np.errstate(over="ignore", invalid="ignore"):
+        _status(values, geometry=False, archive=False)
+        after_files, after = _generate(values)
+    assert selection[0]["indices"] != selection[-1]["indices"]
+    assert before_files["obs_site.dat"] != after_files["obs_site.dat"]
+    assert before["geometry_fingerprint"] != after["geometry_fingerprint"]
+    assert not after["geometry_reused"] and len(calls) == 2
+    with np.errstate(over="ignore", invalid="ignore"):
+        _status(values)
+
+
+def test_inherited_and_inactive_error_edits_remain_current(environment):
+    values, _, calls = environment
+    files, before = _generate(values)
+    values["dhexa-zxy-error-floor-value"] = values["dhexa-impedance-error-value"]
+    values["dhexa-tipper-error-ceil-value"] = 0.01  # Ceil is disabled.
+    values["dhexa-impedance-error-ceil-value"] = 0.01
+    _status(values)
+    after_files, after = _generate(values)
+    assert after_files["observe.dat"] == files["observe.dat"]
+    assert after["archive_signature"] == before["archive_signature"]
+    assert after["geometry_reused"] and len(calls) == 1
+    values["dhexa-zxy-error-floor-value"] = ""
+    values["dhexa-tipper-error-ceil-value"] = ""
     _status(values)
 
 

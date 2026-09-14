@@ -1704,3 +1704,93 @@ topography/meta State removal, routed display refactoring, global cache redesign
 and recommended-versus-applied rho UX remain deferred. The retained
 `ws-rho-mode-select` cross-branch analysis application exception is unchanged.
 D-Hexa horizontal UI/controls are also deferred. **STOP after Phase F1.**
+
+## Local feature checkpoint — generalized error floor / ceil — 2026-09-14
+
+Implemented branch-private global and optional component error parameters after
+F1. Historical phases above remain unchanged. This is a local error-policy
+feature; F2 and D-Hexa horizontal controls have not begun.
+
+- Existing global floor IDs remain `{branch}-impedance-error-value` and
+  `{branch}-tipper-error-value`. New global ceil IDs are
+  `{branch}-impedance-error-ceil-value` and `{branch}-tipper-error-ceil-value`,
+  where branch is `regular` or `dhexa`.
+- Defaults: Z floor **0.05**, Z ceil **1.0**, T floor **0.02**, T ceil **None**;
+  use-floor **True**, use-ceil **False**, all twelve component overrides **None**.
+  Backward-compatible mapping uses the old Z/T numeric fields as global floors,
+  Z ceil 1.0 and no T ceil or overrides, retaining both switches unchanged.
+- The existing Data accordion contains two compact rows of global fields and
+  the existing switches. Native `html.Details`, initially `open=False`, holds
+  the Russian-titled component/Floor/Ceil grid. Each optional NumberInput is
+  empty by default. No recommendation/effective labels, resets, component
+  switches or mirrored configuration Store were added.
+- Explicit private component IDs are
+  `{branch}-{component}-error-{floor|ceil}-value`, with components
+  `zxx`, `zxy`, `zyx`, `zyy`, `tx`, `ty`. Controls are canonical editable state.
+  `mtvis/error_policy.py` provides pure ID/order decoding and resolution into
+  fresh per-component dictionaries. None/empty inherits the corresponding
+  global value; a numeric override replaces only its own component/bound.
+  Empty T ceil inherits global T ceil, with None globally meaning no upper bound.
+- Present numbers must be finite and positive. Zero is rejected, never used
+  for inheritance. Error NumberInputs retain min 0.001 with clamping disabled;
+  backend validation does not clamp and does not enforce floor <= ceil.
+- All Z components retain the exact shared target-period reference
+  `R = sqrt(abs(|ZXY| * |ZYX|))`, including the existing single-off-diagonal
+  fallback. A component's floor and ceil fractions multiply R, never its own
+  amplitude. Nominal `floor * R` remains active with floor OFF. With floor ON,
+  valid positive source errors participate in max unless ignored. Configured
+  ceil, when enabled, applies min last. Invalid/nonpositive nominal error keeps
+  the original early source fallback, bypassing the cap exactly as before.
+- TX/TY retain independent base/source/floor behavior. Ignored or unavailable
+  source errors use the component/global absolute floor. Otherwise floor ON
+  takes max with source; floor OFF uses source. Enabled optional absolute ceil
+  applies min last. Default None preserves the former unlimited T behavior.
+- EDI still parses absolute source errors as sqrt(abs(variance)), with existing
+  edge cases. DAT input errors remain ignored by export. Duplicate merging,
+  observation/error interpolation and shared Z-reference computation remain
+  before floor/ceil. Full/off_diagonal/none, tipper inclusion, DAT checkbox
+  availability, serializer fallbacks and the rho analysis exception are unchanged.
+- One `build_modem_data_from_stations` implementation serves Regular ModEM and
+  both FEMTIC paths. FEMTIC still reparses prepared ModEM text and applies its
+  existing units, formatting boundary and excluded-component -1 error markers.
+- Both FEMTIC generation and D freshness receive the same new global fields
+  and component controls through `_prepare_femtic_package_inputs`. The geometry
+  fingerprint/cache key is unchanged. Error-only effective observe edits leave
+  geometry current, alter observe/archive hashes and make the archive stale;
+  regeneration reuses cached geometry and restores current predicates. Effective
+  no-op/inactive edits remain current. Extreme finite nominal values that overflow
+  and remove final observation stations alter actual `station_indices` and
+  `obs_site.dat`, invalidate geometry and cause a cache miss through the existing
+  serialized membership path. No membership prediction from controls was added.
+
+### Verified evidence
+
+- `tests/test_error_policy.py`: global-only formula parity; single/distinct Z
+  floors and caps on the same R; distinct T floors/global and component caps;
+  None/empty inheritance; switches OFF; floor > ceil; DAT ignored errors;
+  post-interpolation reference/error behavior; source/reference fallbacks;
+  invalid finite/positive validation; real EDI variance parsing; six EDI/DAT
+  component-mode export cases verifying ModEM rounding, FEMTIC Z scaling and
+  Z/T masking; both private UI defaults and registered consumers; bidirectional
+  global-floor/global-ceil/component export and F1-signature isolation.
+- Expanded `tests/test_dhexa_export_freshness.py`: both source kinds with new
+  global/component floor/ceil edits; real cache/ZIP writer around a mocked EXE;
+  geometry reuse, changed observe/archive, unchanged final sites and regenerated
+  freshness; extreme-error final-site change/cache miss; inherited/inactive edits.
+- All ten existing EDI/DAT Phase-A baseline captures/hashes passed unchanged,
+  including ceil OFF and ON. No expected baseline was updated.
+- Final single focused run across error policy, F1, branch data/physics/origin/
+  relief, topo source ownership, parsers, FEMTIC serializers, main layout and
+  D callback/Z-editor tests: **371 passed**, 110 warnings. Warnings are existing
+  Dash/pyproj deprecations and the retained parser's empty-slice warning exercised
+  by negative/NaN source-error cases. Application import passed; encoding scan
+  found no issues in 30 mtvis files; `git diff --check` passed.
+- No production makeDHexaMesh/solver, server or browser verification was run.
+  Visual appearance is a manual acceptance item; layout structure/defaults and
+  callback/runtime export behavior are tested.
+
+Changed files: `mtvis/error_policy.py`, `mtvis/io_parsers.py`,
+`mtvis/callbacks/model_building_callbacks.py`, `mtvis/layout/main_layout.py`,
+`tests/test_error_policy.py`, `tests/test_dhexa_export_freshness.py`, and this
+appended checkpoint. **STOP after this feature. F2, horizontal controls and
+unrelated changes remain deferred.**
