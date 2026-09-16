@@ -269,6 +269,7 @@ def build_femtic_rectangular_meshgen(
     topography_search_radius_km: Any = DEFAULT_FEMTIC_TOPOGRAPHY_SEARCH_RADIUS_KM,
     topography_epsilon_km: Any = DEFAULT_FEMTIC_TOPOGRAPHY_EPSILON_KM,
     topography_filename: str = "topo.xyz",
+    cuboids: Dict[str, Any] | None = None,
 ) -> Dict[str, Any]:
     east_edges_km, north_edges_km, earth_depth_edges_km, coordinate_mode = _model_edges_km(model)
     initial_resistivity_value = _positive_float(initial_resistivity, "initial_resistivity")
@@ -309,9 +310,19 @@ def build_femtic_rectangular_meshgen(
             or surface_north_m.size == 0
         ):
             raise ValueError("Topography must contain matching x_values, y_values, and z_grid")
+        east_grid_m = np.asarray(topography.get("east_grid", []), dtype=float)
+        north_grid_m = np.asarray(topography.get("north_grid", []), dtype=float)
+        if east_grid_m.size or north_grid_m.size:
+            if (
+                east_grid_m.shape != elevation_m.shape
+                or north_grid_m.shape != elevation_m.shape
+            ):
+                raise ValueError("Topography point coordinates must match z_grid")
+        else:
+            east_grid_m, north_grid_m = np.meshgrid(surface_east_m, surface_north_m)
         if not (
-            np.all(np.isfinite(surface_east_m))
-            and np.all(np.isfinite(surface_north_m))
+            np.all(np.isfinite(east_grid_m))
+            and np.all(np.isfinite(north_grid_m))
             and np.all(np.isfinite(elevation_m))
         ):
             raise ValueError("Topography contains non-finite coordinates")
@@ -331,8 +342,8 @@ def build_femtic_rectangular_meshgen(
             topography_search_radius_km, "topography_search_radius_km"
         )
         epsilon_km = _positive_float(topography_epsilon_km, "topography_epsilon_km")
-        surface_east_km = (surface_east_m - center_east_m) / 1000.0
-        surface_north_km = (surface_north_m - center_north_m) / 1000.0
+        surface_east_km = (east_grid_m - center_east_m) / 1000.0
+        surface_north_km = (north_grid_m - center_north_m) / 1000.0
         surface_z_km = -elevation_m / 1000.0
 
         if float(np.min(surface_z_km)) < float(np.min(depth_edges_km)) - 1.0e-12:
@@ -343,11 +354,14 @@ def build_femtic_rectangular_meshgen(
                 (
                     _format_decimal(north_km),
                     _format_decimal(east_km),
-                    _format_decimal(surface_z_km[i_north, i_east]),
+                    _format_decimal(z_km),
                 )
             )
-            for i_north, north_km in enumerate(surface_north_km)
-            for i_east, east_km in enumerate(surface_east_km)
+            for north_km, east_km, z_km in zip(
+                surface_north_km.ravel(),
+                surface_east_km.ravel(),
+                surface_z_km.ravel(),
+            )
         ]
         topography_result = {
             "text": "\n".join(topography_lines) + "\n",
@@ -377,6 +391,42 @@ def build_femtic_rectangular_meshgen(
             _format_scientific(air_resistivity_value),
         ]
     )
+    cuboid_items: list[dict[str, Any]] = []
+    if cuboids is not None:
+        if not isinstance(cuboids, dict):
+            raise ValueError("cuboids must be a mapping")
+        cuboid_items = list(cuboids.get("items") or [])
+        if not cuboid_items:
+            raise ValueError("cuboids must contain at least one item")
+        center = [
+            _finite_float_or(cuboids.get(name), np.nan)
+            for name in ("center_x_km", "center_y_km", "center_z_km")
+        ]
+        rotation_deg = _finite_float_or(cuboids.get("rotation_deg"), np.nan)
+        if not all(np.isfinite(center)) or not np.isfinite(rotation_deg):
+            raise ValueError("CUBOIDS center and rotation must be finite")
+
+        rows: list[tuple[float, float, float, float]] = []
+        for item in cuboid_items:
+            if not isinstance(item, dict):
+                raise ValueError("Each cuboid must be a mapping")
+            row = tuple(
+                _positive_float(item.get(name), f"cuboid {name}")
+                for name in ("a_km", "b_km", "c_km", "lh_km")
+            )
+            if rows and any(row[index] < rows[-1][index] for index in range(4)):
+                raise ValueError("CUBOIDS a, b, c, and lh must be non-decreasing")
+            rows.append(row)
+
+        lines.extend(
+            [
+                "CUBOIDS",
+                " ".join(_format_decimal(value) for value in center),
+                _format_decimal(rotation_deg),
+                str(len(rows)),
+            ]
+        )
+        lines.extend(" ".join(_format_decimal(value) for value in row) for row in rows)
     if topography_result is not None:
         lines.extend(
             [
@@ -416,6 +466,7 @@ def build_femtic_rectangular_meshgen(
         "topography_epsilon_km": None if topography_result is None else topography_result["epsilon_km"],
         "topography_z_min_km": None if topography_result is None else topography_result["z_min_km"],
         "topography_z_max_km": None if topography_result is None else topography_result["z_max_km"],
+        "cuboid_count": len(cuboid_items),
     }
 
 
@@ -648,6 +699,11 @@ def build_femtic_observe_data_from_stations(
     return {
         "text": "\n".join(lines) + "\n",
         "section_station_counts": section_station_counts,
+        "station_indices": [
+            payload["key"]
+            for payload in station_payloads
+            if payload["impedance_rows"] or payload["tipper_rows"]
+        ],
         "has_impedance": "MT" in section_station_counts,
         "has_tipper": "VTF" in section_station_counts,
         "masked_impedance_components": masked_impedance_components,
@@ -659,6 +715,58 @@ def build_femtic_minimal_obs_site() -> Dict[str, Any]:
     return {
         "text": "0\n0\n",
         "site_count": 0,
+    }
+
+
+def build_femtic_obs_site(
+    *,
+    stations: list[StationData],
+    template: Dict[str, Any],
+    enabled: bool = True,
+) -> Dict[str, Any]:
+    """Serialize one shared point-cuboid template for FEMTIC observation sites."""
+    if not enabled:
+        return build_femtic_minimal_obs_site()
+    if not isinstance(template, dict):
+        raise ValueError("obs_site template must be a mapping")
+
+    rows: list[tuple[float, float, float]] = []
+    for item in template.get("items") or []:
+        if not isinstance(item, dict):
+            raise ValueError("Each obs_site template level must be a mapping")
+        length = _positive_float(item.get("length_km"), "obs_site length_km")
+        lh = _positive_float(item.get("lh_km"), "obs_site lh_km")
+        oblateness = _finite_float_or(item.get("oblateness"), np.nan)
+        if not np.isfinite(oblateness) or oblateness >= 1.0:
+            raise ValueError("obs_site oblateness must be finite and smaller than 1")
+        if rows and (length < rows[-1][0] or lh < rows[-1][1]):
+            raise ValueError("obs_site length and lh must be non-decreasing")
+        rows.append((length, lh, oblateness))
+    if not rows:
+        raise ValueError("obs_site template must contain at least one level")
+
+    sites = [xy for station in stations if (xy := _station_xy_km(station)) is not None]
+    if not sites:
+        raise ValueError("No stations with finite coordinates for obs_site.dat")
+
+    lines = [str(len(sites))]
+    for femtic_x_km, femtic_y_km in sites:
+        lines.extend(
+            [
+                f"{_format_decimal(femtic_x_km)} {_format_decimal(femtic_y_km)} 0",
+                str(len(rows)),
+                *(" ".join(_format_decimal(value) for value in row) for row in rows),
+            ]
+        )
+    lines.append("0")
+    return {
+        "text": "\n".join(lines) + "\n",
+        "site_count": len(sites),
+        "line_count": 0,
+        "levels": [
+            {"length_km": row[0], "lh_km": row[1], "oblateness": row[2]}
+            for row in rows
+        ],
     }
 
 

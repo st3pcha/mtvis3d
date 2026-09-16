@@ -1,5 +1,259 @@
 # ACTIVE_AREA
 
+## Active Revision 2026-09-12 - Regular geographic relief exact-point sampling
+
+Current state:
+- Geographic Regular relief uses exact pointwise EPSG projection followed by
+  direct scattered sampling on actual Regular cell centers. Adaptive cell means
+  use exact projected point containment; elevation and water depth share one
+  triangulation. Projected input and D-Hexa remain unchanged.
+- The existing matplotlib dependency supplies triangulation because SciPy is
+  installed locally but is not a declared production dependency. Outside-hull
+  queries continue the nearest boundary edge linearly without NaNs.
+- Silchar X/Y/earth geometry is identical at `223 x 98 x 48`. Exact-reference
+  RMS improved `32.764 -> 3.455 m` in the core and `25.789 -> 0.833 m` at
+  station cells; station-cell max improved `129.396 -> 3.057 m`.
+- Silchar occupancy changed in 19674 columns and 38/40 station columns; air
+  cells changed `498776 -> 467719`. All 40 station Z values changed (median
+  `67.596 m`, max `110.404 m`) with identical horizontal cell assignment.
+- Focused Regular/D-Hexa helper suites: `109 passed`; compile, UTF-8, and diff
+  checks passed.
+
+## Active Revision 2026-09-12 - D-Hexa performance audit and reuse
+
+Current state:
+- D-Hexa generation fingerprints exact `meshgen.inp`, `obs_site.dat`, optional
+  `topo.xyz`, and bundled executable bytes. Matching last-successful geometry
+  skips `makeDHexaMesh` and the repeat VTK cell-count read while rebuilding
+  current observe/control/archive outputs.
+- Cache is process-local, single-entry, locked, and backed by one managed
+  `TemporaryDirectory`. Failed candidates do not replace the last successful
+  state; successful misses replace and clean the previous state.
+- D-Hexa ZIP uses measured deflate level 3; Regular keeps its prior default.
+  Exact pointwise benchmark: 4.648 s / 23.023 MB at level 6 versus 1.914 s /
+  26.349 MB at level 3.
+- Controlled `/3` cold/warm: 20.269 s / 1.750 s, with 18.306 s executable time
+  cold and zero warm. All geometry/export members were byte-identical, with
+  251839 cells in both.
+- Full pipeline, duplicate-work, executable, archive, invalidation, identity,
+  and risk report: `docs/ai/DHEXA_PERFORMANCE_AUDIT.md`.
+
+Remaining:
+- Cold generation remains dominated by the serial bundled executable. Its
+  source/build files are absent, so no rebuild, parallel algorithm, or mesh
+  geometry/default change was attempted.
+
+## Active Revision 2026-09-12 - D-Hexa shared land relief completed
+
+Current state:
+- D-Hexa generation uses the existing shared relief switch and parsed XYZ
+  store. Geographic axes are reprojected once to the station/model EPSG and
+  the existing station-origin alignment is reused before native FEMTIC
+  serialization (`X=north`, `Y=east`, km, positive-down Z).
+- Final parsed/decimated relief receives one SHA-256 fingerprint at import.
+  Generated D-Hexa provenance now includes relief enabled/hash/source and the
+  three D-Hexa IDW controls. Relief/IDW changes mark the previous generated
+  mesh/archive stale; relief-off provenance ignores all relief parameters.
+- Relief runs report separate topography preparation, makeDHexaMesh,
+  postprocessing, and archive timings.
+- Bundled executable synthetic OFF/ON validation kept 64 cells and identical
+  connectivity/horizontal node coordinates; ON moved surface Z upward with
+  the correct positive-down sign and preserved north/east orientation.
+- Relief-off `/3` production inputs remain byte-identical to the retained
+  baseline: `meshgen.inp` SHA-256 `a95dfd7e...b712` and `obs_site.dat`
+  SHA-256 `a6b61366...9039`; `TOPO` is absent. Observe/control serializers and
+  the automatic plan/cuboids were not changed.
+
+Validation:
+- Focused D-Hexa/FEMTIC/parser/callback checks: `18 passed`.
+- UTF-8 scan: `29` files, no issues.
+
+Remaining:
+- D-Hexa bathymetry/ocean material handling remains intentionally separate;
+  the current supported path rejects negative elevations before execution.
+- No real relief input exists in this repository, so the requested real-data
+  D-Hexa run is pending.
+- Planned vertical slices have no existing shared relief-surface trace to
+  reuse; the shared map relief raster remains unchanged.
+
+## Active Revision 2026-09-12 - D-Hexa background policy selected
+
+Current state:
+- The automatic D-Hexa core/background target is now the characteristic
+  station spacing divided by `3`. This is an internal D-Hexa engineering
+  default, not a FEMTIC requirement or a Regular-style user control.
+- Production-relevant `global + automatic obs_site`, topography-off runs were
+  completed for the three unique new Silchar plans `/4`, `/3`, and `/2`.
+  The existing post-Z-center `/5` combined result remains the baseline.
+- Total/earth/air results are `/5 383536/303644/79892`, `/4
+  301509/239874/61635`, `/3 251839/199487/52352`, and `/2
+  172909/138485/34424`.
+- Actual nearest-neighbour path coverage favors `/3` as the coarsest balanced
+  candidate: all representative paths retain at least six surface cells;
+  `/2` drops the closest representative pair to four cells despite its larger
+  obs-site zone.
+- `/3` was selected because representative paths retain at least six actual
+  surface cells while total cells are `34.34%` below `/5`; `/2` dropped the
+  shortest representative path to four cells. Full report and retained
+  per-ratio inputs/VTKs are in `tmp/diagnostics/dhexa_ratio_sensitivity/`.
+- The earlier `/5` baseline VTK was not retained, so its actual path-cell
+  counts were not fabricated or replaced with an analytical proxy.
+
+## Active Revision 2026-09-11 - Automatic global CUBOID Z-center
+
+Current state:
+- The current 40-EDI Silchar callback plan was regenerated from raw periods
+  `0.06309148264984227..6309.148264984227 s`: `10 x 10 x 44` earth cells,
+  eight global cuboids, station spacing `4.851922810 km`, and rough earth
+  estimate `47408`.
+- The planner's previous `c = 2 * refinement_depth` at common `Z=0` meant that
+  `c/2` was the intended earth bottom and the same thickness was mirrored into
+  air. Automatic plans now use `Z = min(intended_bottom / 2)` and
+  `c = 2 * (intended_bottom - Z)`. Every old earth bottom, surface inclusion,
+  horizontal geometry, `lh`, and subdivision level is preserved.
+- Manual global center/c and custom obs-site settings remain literal. The
+  estimator, `station_spacing / 5`, and final finest-target policy were not
+  changed.
+
+Controlled executable evidence (flat/no topography, same serialized inputs):
+- Current global: `406948` total, `292052` earth, `114896` air; candidate:
+  `349384 / 287900 / 61484` (`-14.15%` total, `-46.49%` air).
+- Current global+obs: `432532 / 307796 / 124736`; candidate:
+  `383536 / 303644 / 79892` (`-11.33%` total, `-35.95%` air).
+- Minimum horizontal edges stayed `0.892690429688 km` global and
+  `0.446298828125 km` with obs. Actual refinement reached every previous
+  intended earth bottom; all global/obs horizontal levels were unchanged.
+- Exact serialized inputs and full metrics are in
+  `tmp/diagnostics/current_dhexa_z_center/`.
+
+Validation:
+- Focused planner tests: `18 passed`; changed files compile; diff check passed.
+
+Remaining:
+- The unchanged rough estimate `47408` still materially underestimates the new
+  same-provenance actual global earth count `287900`.
+- Do not continue automatically into estimator work or final finest-target
+  policy.
+
+## Active Revision 2026-09-11 - D-Hexa estimator/provenance contract
+
+Current state:
+- A fresh 40-EDI Silchar production callback chain with raw periods
+  `0.06309148264984227..6309.148264984227 s`, rho `100 Ohm m`, and depth
+  factor `4` produces an automatic `10 x 10 x 44` earth plan with eight global
+  cuboids and a rough estimate of `47408` earth cells.
+- The rough estimate is global-CUBOIDS-only and excludes air, obs-site
+  refinement, node-expanded membership, and 2:1 balancing. The UI no longer
+  presents it as a total or computes savings against a total Regular grid.
+- Generated counts are total element counts. They retain the complete active
+  plan, normalized obs enabled/template state, and the same-generation
+  equivalent Regular total. A changed plan or obs state marks the old result
+  as previous/stale and suppresses its percentage comparison.
+- The saved post-lh actuals (`411042` global-only / `436368` global+obs) belong
+  to the older serialized `15 x 11 x 33` earth plan, not the current raw-period
+  UI plan. Its exact-input earth estimate is reproducibly `444879`; the older
+  displayed `366687` is not reproducible from that serialized input.
+- Same-plan old-baseline comparison: `444879` estimated earth cells versus
+  `289506` actual earth cells, an overestimate of `155373` (`53.7%`). The
+  estimator was not expanded into a makeDHexaMesh simulation.
+
+Validation:
+- Focused planner/callback-state tests: `27 passed`.
+- Changed modules compile; UTF-8 scan passed.
+
+Remaining:
+- The current `47408` live-plan estimate has no same-provenance generated
+  actual yet. Regenerate before judging its accuracy.
+- Do not continue into Z-center or finest-target policy changes.
+
+## Active Revision 2026-09-11 - Serializer-safe automatic D-Hexa lh
+
+Current state:
+- Automatic global and obs-site `lh` values are now thresholds strictly inside
+  the serialized dyadic child/parent interval. Desired actual edge hierarchy,
+  cuboid/obs geometry, and physical targets are unchanged.
+- Manual global CUBOIDS and Custom obs-site keep literal user `lh` values.
+- Controlled production results are `411042` global-only cells and `436368`
+  global+obs cells, versus the `721600` equivalent Regular FEMTIC baseline.
+
+Remaining:
+- Do not continue automatically into Z-center/air refinement, estimator or
+  provenance changes, or final finest-target policy tuning.
+
+
+## Active Revision 2026-09-11 - Regular / D-Hexa state separation
+
+Current state:
+- Commit `027ce8f` is the confirmed pre-D-Hexa Regular behavior boundary.
+- Stations/data, local origin, relief, initial resistivity, and data-export
+  settings are shared. Regular geometry, preview, FEMTIC controls, and download
+  remain Regular-owned.
+- D-Hexa now owns an independent recommendation seed, automatic/manual plan,
+  obs-site template, FEMTIC controls, download, and generation status. Its seed
+  uses stations plus shared origin and does not consume Regular cells-between,
+  depth-factor, or preview state.
+- The active tab selects presentation only. Regular renders the Regular model
+  without D-Hexa overlays; D-Hexa renders its planned initial grid plus the
+  selected cuboid/obs-site overlays. Cross-strategy store updates are ignored by
+  the inactive preview.
+- Regular FEMTIC generation follows the `027ce8f` control/model/air-layer path;
+  D-Hexa validation and generation no longer disable or replace the Regular
+  button/output.
+
+Validation:
+- Import and changed-module compilation passed.
+- Focused architecture/preview tests: `17 passed`.
+- Expanded layout, preview, planner, FEMTIC, helper, and runtime tests:
+  `95 passed`.
+
+## Active Revision 2026-09-10 - Recommendation-driven editable D-Hexa
+
+Current state:
+- Automatic global CUBOIDS derive from the shared Regular recommendation.
+  Manual rows/center/rotation persist across recommendation changes and are
+  re-evaluated against the new initial mesh; Copy Automatic is explicit.
+- Independent obs-site refinement supports disabled `0/0`, Automatic, and a
+  persistent Custom shared template. Generation serializes the current active
+  global plan and the exact selected observation-station subset with local
+  FEMTIC X=north/Y=east km and flat Z=0.
+- Map/slices show explicit Regular or Planned D-Hexa overlays. Generated D-Hexa
+  is not claimed because temporary `MeshData.vtk` output is not retained.
+
+Controlled evidence:
+- Silchar default (`cells-between=5`): Regular earth `905784`; rough global
+  estimate `47408`; actual global-only `891622`; actual global+automatic-obs
+  `964882`. The 40-site template added one actual local level (`0.470 ->
+  0.235 km`) and `73260` cells.
+- Synthetic flat `7 x 7 x 2` initial mesh with exact `H=8 km` confirms the
+  strict dyadic rule: equality stops subdivision, while any `lh` just below a
+  threshold selects the next level. Global CUBOID, equivalent obs-site CUBOID,
+  and both together produced the same localized mesh. Direct-only emulation
+  matched all counts, so 2:1 balancing did not add cells in this control.
+- The earlier one-level Silchar result is consistent with exact-threshold
+  floating-point sensitivity: independently serialized coordinates can yield
+  an edge infinitesimally greater than the serialized `lh`. A non-decimal
+  synthetic equality probe reproduced mixed extra subdivision; a positive
+  `1e-9 km` probe offset removed it. This is not a different physical `lh` rule.
+- The estimator is a rough direct-refinement estimate, not an actual predictor;
+  makeDHexaMesh node membership and 2:1 balancing dominate the difference.
+  The cells-between=7 estimate exceeding Regular is surfaced as a warning and
+  was not tuned away.
+
+Validation:
+- Focused D-Hexa/state tests: `76 passed`; full suite: `311 passed`.
+- Compile/import, UTF-8 scan, and diff check passed.
+- Threshold follow-up: bundled binary sweep completed; focused
+  planner/export/callback/layout tests `40 passed`; compile, UTF-8, and diff
+  checks passed.
+
+Remaining:
+- Manual visual acceptance of the editor and overlays.
+- Generated VTK preview/output retention is a separate future change.
+- Automatic thresholds still sit exactly on dyadic boundaries. Do not add an
+  arbitrary compensation factor; if exact-boundary sensitivity becomes a
+  practical issue, choose a serializer-aware value strictly inside the proven
+  interval for the same desired dyadic level.
+
 ## Active Revision 2026-08-27 - Stable 3D station anchors
 
 Current task:
@@ -1878,7 +2132,35 @@ Latest active note 2026-06-03 - ModEM `.dat` error-floor semantics:
 - Open risk: decide whether old consumers need the previous
   `impedance_error_floor` header key preserved as compatibility metadata.
 
-Текущая рабочая область: анализ результатов ModEM-инверсии в Dash.
+Текущая рабочая область: recommendation-driven adaptive D-Hexa mesh workflow.
+
+## Active Revision 2026-09-10 - Adaptive D-Hexa planner
+
+Implemented scope:
+- `mtvis/dhexa_planner.py`
+- `mtvis/femtic_export.py`
+- `mtvis/callbacks/model_building_callbacks.py`
+- `mtvis/layout/main_layout.py`
+- focused planner/FEMTIC/layout tests
+
+Pipeline:
+1. Existing `_recommend_ws_parameters` and Regular preview remain the physical
+   source of truth.
+2. The planner treats current `dx/dy/dz`, outer extents, and core cell size as
+   the reference resolution envelope.
+3. It creates a coarser exact-domain initial X/Y mesh and nested dyadic
+   CUBOIDS, retaining the existing Z coordinates and recommended depth.
+4. The current FEMTIC exporter serializes CUBOIDS, runs the packaged binary,
+   and reports both estimated and actual element counts.
+5. Global CUBOIDS and future local `obs_site.dat` refinement remain separate.
+
+Open checks:
+- browser acceptance of the Regular/D-Hexa subview layout;
+- real-survey comparison of the `dz <= lh` cuboid-depth rule;
+- future observation-site refinement.
+
+Do not add a second recommendation engine or tune physical depth/padding/core
+resolution solely to improve D-Hexa reduction metrics.
 
 ## Goal
 

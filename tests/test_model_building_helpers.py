@@ -7,6 +7,10 @@ import numpy as np
 import pytest
 
 from mtvis import model_building_helpers as helpers
+from mtvis.femtic_export import (
+    build_femtic_minimal_obs_site,
+    build_femtic_rectangular_meshgen,
+)
 from mtvis.io_parsers import build_modem_ws_model_from_stations
 from mtvis.mt_data_structures import Component, ComponentData, FrequencyData, StationData
 
@@ -48,6 +52,263 @@ def test_run_make_dhexa_mesh_package(monkeypatch, tmp_path):
             "depth.vtk",
             "makeDHexaMesh.log",
         }
+    assert result["executable_seconds"] >= 0.0
+    assert result["postprocessing_seconds"] >= 0.0
+    assert result["archive_seconds"] >= 0.0
+
+
+@pytest.fixture
+def cached_dhexa_runner(monkeypatch, tmp_path):
+    from mtvis.callbacks.model_building_callbacks import (
+        _clear_dhexa_geometry_cache,
+        _run_make_dhexa_mesh_package,
+    )
+
+    _clear_dhexa_geometry_cache()
+    executable_path = tmp_path / "makeDHexaMesh.exe"
+    executable_path.write_bytes(b"test executable")
+    calls = []
+    failures = set()
+
+    def fake_run(command, *, cwd, **kwargs):
+        meshgen = (cwd / "meshgen.inp").read_text(encoding="utf-8")
+        calls.append(meshgen)
+        if meshgen in failures:
+            return subprocess.CompletedProcess(command, 1, stdout="", stderr="failed")
+        for file_name in ("mesh.dat", "resistivity_block_iter0.dat"):
+            (cwd / file_name).write_text(
+                f"{file_name}:{meshgen}", encoding="utf-8"
+            )
+        (cwd / "MeshData.vtk").write_text(
+            "# vtk DataFile Version 2.0\nCELLS 7 0\n", encoding="utf-8"
+        )
+        if (cwd / "topo.xyz").is_file():
+            (cwd / "depth.vtk").write_text("depth", encoding="utf-8")
+        return subprocess.CompletedProcess(command, 0, stdout="completed", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    def run(files):
+        return _run_make_dhexa_mesh_package(
+            files,
+            executable_path=executable_path,
+            reuse_geometry=True,
+        )
+
+    run.executable_path = executable_path
+    yield run, calls, failures
+    _clear_dhexa_geometry_cache()
+
+
+def _cached_dhexa_inputs(**changes):
+    files = {
+        "meshgen.inp": "geometry A\n",
+        "obs_site.dat": "site A\n",
+        "observe.dat": "observe A\n",
+        "control.dat": "control A\n",
+    }
+    files.update(changes)
+    return files
+
+
+def test_dhexa_geometry_reuse_calls_executable_once_for_identical_input(
+    cached_dhexa_runner,
+):
+    run, calls, _ = cached_dhexa_runner
+
+    cold = run(_cached_dhexa_inputs())
+    warm = run(_cached_dhexa_inputs())
+
+    assert len(calls) == 1
+    assert cold["geometry_reused"] is False
+    assert warm["geometry_reused"] is True
+    assert warm["executable_seconds"] == 0.0
+
+
+def test_dhexa_geometry_reuse_rebuilds_export_only_files(cached_dhexa_runner):
+    run, calls, _ = cached_dhexa_runner
+    run(_cached_dhexa_inputs())
+
+    warm = run(_cached_dhexa_inputs(**{"observe.dat": "observe B\n"}))
+
+    with zipfile.ZipFile(
+        io.BytesIO(base64.b64decode(warm["download"]["content"]))
+    ) as archive:
+        assert archive.read("observe.dat") == b"observe B\n"
+    assert len(calls) == 1
+    assert warm["geometry_reused"] is True
+
+
+def test_dhexa_geometry_reuse_ignores_control_and_regular_only_changes(
+    cached_dhexa_runner,
+):
+    run, calls, _ = cached_dhexa_runner
+    run(_cached_dhexa_inputs())
+
+    # Regular-only state never enters the D-Hexa package inputs.
+    warm = run(_cached_dhexa_inputs(**{"control.dat": "control B\n"}))
+
+    assert len(calls) == 1
+    assert warm["geometry_reused"] is True
+
+
+def test_dhexa_geometry_reuse_invalidates_for_meshgen_change(cached_dhexa_runner):
+    run, calls, _ = cached_dhexa_runner
+    run(_cached_dhexa_inputs())
+
+    changed = run(_cached_dhexa_inputs(**{"meshgen.inp": "geometry B\n"}))
+
+    assert len(calls) == 2
+    assert changed["geometry_reused"] is False
+
+
+def test_dhexa_geometry_reuse_invalidates_for_topography_hash_change(
+    cached_dhexa_runner,
+):
+    run, calls, _ = cached_dhexa_runner
+    run(_cached_dhexa_inputs(**{"topo.xyz": "0 0 1\n"}))
+
+    changed = run(_cached_dhexa_inputs(**{"topo.xyz": "0 0 2\n"}))
+
+    assert len(calls) == 2
+    assert changed["geometry_reused"] is False
+
+
+def test_dhexa_geometry_reuse_invalidates_for_obs_site_change(cached_dhexa_runner):
+    run, calls, _ = cached_dhexa_runner
+    run(_cached_dhexa_inputs())
+
+    changed = run(_cached_dhexa_inputs(**{"obs_site.dat": "site B\n"}))
+
+    assert len(calls) == 2
+    assert changed["geometry_reused"] is False
+
+
+def test_dhexa_geometry_reuse_invalidates_for_executable_change(
+    cached_dhexa_runner,
+):
+    run, calls, _ = cached_dhexa_runner
+    run(_cached_dhexa_inputs())
+    run.executable_path.write_bytes(b"changed executable")
+    changed = run(_cached_dhexa_inputs())
+
+    assert len(calls) == 2
+    assert changed["geometry_reused"] is False
+
+
+def test_failed_dhexa_generation_does_not_replace_reusable_geometry(
+    cached_dhexa_runner,
+):
+    run, calls, failures = cached_dhexa_runner
+    run(_cached_dhexa_inputs())
+    failures.add("geometry B\n")
+
+    with pytest.raises(RuntimeError, match="failed"):
+        run(_cached_dhexa_inputs(**{"meshgen.inp": "geometry B\n"}))
+    recovered = run(_cached_dhexa_inputs())
+
+    assert len(calls) == 2
+    assert recovered["geometry_reused"] is True
+
+
+def test_successful_dhexa_generation_replaces_previous_reusable_geometry(
+    cached_dhexa_runner,
+):
+    run, calls, _ = cached_dhexa_runner
+    run(_cached_dhexa_inputs())
+    replacement = run(_cached_dhexa_inputs(**{"meshgen.inp": "geometry B\n"}))
+
+    old_again = run(_cached_dhexa_inputs())
+
+    assert replacement["geometry_reused"] is False
+    assert old_again["geometry_reused"] is False
+    assert calls == ["geometry A\n", "geometry B\n", "geometry A\n"]
+
+
+def test_make_dhexa_mesh_synthetic_land_relief_preserves_topology_and_axes():
+    from mtvis.callbacks.model_building_callbacks import (
+        _run_make_dhexa_mesh_package,
+    )
+
+    model = {
+        "dx": [2000.0, 2000.0],
+        "dy": [2000.0, 2000.0],
+        "dz": [500.0, 1500.0],
+        "origin": (-2000.0, -2000.0, 0.0),
+        "topography_center_east": 500_000.0,
+        "topography_center_north": 6_000_000.0,
+    }
+    cuboids = {
+        "center_x_km": 0.0,
+        "center_y_km": 0.0,
+        "center_z_km": 0.0,
+        "rotation_deg": 0.0,
+        "items": [{"a_km": 4.0, "b_km": 4.0, "c_km": 4.0, "lh_km": 1.0}],
+    }
+    topography = {
+        "x_values": [498_000.0, 500_000.0, 502_000.0],
+        "y_values": [5_998_000.0, 6_000_000.0, 6_002_000.0],
+        "z_grid": [
+            [100.0, 100.0, 100.0],
+            [200.0, 200.0, 200.0],
+            [400.0, 400.0, 400.0],
+        ],
+    }
+    flat = build_femtic_rectangular_meshgen(
+        model=model,
+        initial_resistivity=100.0,
+        cuboids=cuboids,
+    )
+    relief = build_femtic_rectangular_meshgen(
+        model=model,
+        initial_resistivity=100.0,
+        cuboids=cuboids,
+        topography=topography,
+        topography_max_points=3,
+        topography_search_radius_km=10.0,
+        topography_epsilon_km=0.001,
+    )
+    obs_site = build_femtic_minimal_obs_site()["text"]
+
+    def _run(meshgen, include_topography):
+        files = {"meshgen.inp": meshgen["text"], "obs_site.dat": obs_site}
+        if include_topography:
+            files["topo.xyz"] = meshgen["topography_text"]
+        result = _run_make_dhexa_mesh_package(files, timeout_seconds=60)
+        with zipfile.ZipFile(
+            io.BytesIO(base64.b64decode(result["download"]["content"]))
+        ) as archive:
+            lines = archive.read("MeshData.vtk").decode("utf-8").splitlines()
+        points_index = next(
+            index for index, line in enumerate(lines) if line.startswith("POINTS ")
+        )
+        point_count = int(lines[points_index].split()[1])
+        cells_index = next(
+            index for index, line in enumerate(lines) if line.startswith("CELLS ")
+        )
+        point_values = np.asarray(
+            " ".join(lines[points_index + 1 : cells_index]).split(), dtype=float
+        )
+        points = point_values[: 3 * point_count].reshape((-1, 3))
+        cell_count = int(lines[cells_index].split()[1])
+        cells = [
+            tuple(int(value) for value in line.split()[1:])
+            for line in lines[cells_index + 1 : cells_index + 1 + cell_count]
+        ]
+        return points, cells
+
+    flat_points, flat_cells = _run(flat, False)
+    relief_points, relief_cells = _run(relief, True)
+
+    assert len(relief_cells) == len(flat_cells)
+    assert relief_cells == flat_cells
+    np.testing.assert_allclose(relief_points[:, :2], flat_points[:, :2])
+    surface = np.isclose(flat_points[:, 2], 0.0)
+    assert np.any(surface)
+    assert np.all(relief_points[surface, 2] < 0.0)
+    south = relief_points[surface & np.isclose(flat_points[:, 0], -2000.0), 2]
+    north = relief_points[surface & np.isclose(flat_points[:, 0], 2000.0), 2]
+    assert np.mean(north) < np.mean(south)
 
 
 def test_relief_bounds_in_station_frame_projected_and_geographic():
@@ -99,6 +360,113 @@ def test_relief_bounds_in_station_frame_projected_and_geographic():
             float(np.max(north_axis)),
         )
     )
+
+
+def test_prepare_dhexa_topography_projects_each_geographic_point_once():
+    pyproj = pytest.importorskip("pyproj")
+    from mtvis.callbacks.model_building_callbacks import _prepare_dhexa_topography
+    from mtvis.io_parsers import (
+        project_stations_to_model_xy_m,
+        read_topography_xyz_content,
+    )
+
+    stations = [
+        StationData(name="A", lat=25.60, lon=92.00, x=0.0, y=0.0, z=0.0),
+        StationData(name="B", lat=25.70, lon=92.10, x=0.0, y=0.0, z=0.0),
+    ]
+    projection = project_stations_to_model_xy_m(stations=stations, model_epsg=32646)
+    for station, east, north in zip(
+        stations, projection["east"], projection["north"]
+    ):
+        station.x = float(east)
+        station.y = float(north)
+    topography = read_topography_xyz_content(
+        "\n".join(
+            [
+                f"{lon} {lat} {elevation}"
+                for lat, elevations in (
+                    (23.0, (100, 200, 300)),
+                    (25.0, (400, 500, 600)),
+                    (27.0, (700, 800, 900)),
+                )
+                for lon, elevation in zip((89.0, 92.0, 95.0), elevations)
+            ]
+        ),
+        source_name="wide_geographic.xyz",
+    )
+    model = {
+        "projection_epsg": 32646,
+        "center_east": projection["center_east"],
+        "center_north": projection["center_north"],
+        "topography_center_east": projection["center_east"],
+        "topography_center_north": projection["center_north"],
+    }
+
+    prepared, prepared_model = _prepare_dhexa_topography(
+        topography, model, stations, project_stations_to_model_xy_m
+    )
+    result = build_femtic_rectangular_meshgen(
+        model={
+            "dx": [1000.0],
+            "dy": [1000.0],
+            "dz": [1000.0],
+            "origin": (0.0, 0.0, 0.0),
+            **prepared_model,
+        },
+        initial_resistivity=500.0,
+        topography=prepared,
+    )
+    serialized = np.asarray(
+        [
+            [float(value) for value in line.split()]
+            for line in result["topography_text"].splitlines()
+        ]
+    )
+    lon_grid, lat_grid = np.meshgrid((89.0, 92.0, 95.0), (23.0, 25.0, 27.0))
+    transformer = pyproj.Transformer.from_crs(4326, 32646, always_xy=True)
+    expected_east, expected_north = transformer.transform(lon_grid, lat_grid)
+    recovered_east = (
+        serialized[:, 1] * 1000.0 + prepared_model["topography_center_east"]
+    )
+    recovered_north = (
+        serialized[:, 0] * 1000.0 + prepared_model["topography_center_north"]
+    )
+
+    np.testing.assert_allclose(
+        recovered_east, np.asarray(expected_east).ravel(), atol=1e-6
+    )
+    np.testing.assert_allclose(
+        recovered_north, np.asarray(expected_north).ravel(), atol=1e-6
+    )
+    np.testing.assert_allclose(
+        serialized[:, 2], -np.arange(100.0, 1000.0, 100.0) / 1000.0
+    )
+    assert prepared_model["topography_center_east"] == pytest.approx(
+        projection["center_east"]
+    )
+    assert prepared_model["topography_center_north"] == pytest.approx(
+        projection["center_north"]
+    )
+
+
+def test_prepare_dhexa_topography_keeps_projected_input_unchanged():
+    from mtvis.callbacks.model_building_callbacks import _prepare_dhexa_topography
+
+    topography = {
+        "x_values": [499_000.0, 501_000.0],
+        "y_values": [5_999_000.0, 6_001_000.0],
+        "z_grid": [[100.0, 200.0], [300.0, 400.0]],
+        "meta": {"coordinate_system": "projected"},
+    }
+    model = {
+        "projection_epsg": 32646,
+        "center_east": 500_000.0,
+        "center_north": 6_000_000.0,
+    }
+
+    prepared, _ = _prepare_dhexa_topography(topography, model, [], lambda **_: {})
+
+    assert prepared is topography
 
 
 def test_topography_alignment_warning_text_thresholds():
@@ -459,7 +827,7 @@ def test_station_store_payload_roundtrip_supports_east_north_aliases():
     assert restored[0].y == -250.0
 
 
-def test_recommend_dat_period_grid_keeps_exact_decade_maximum():
+def test_recommend_dat_period_grid_keeps_raw_data_bounds():
     station = StationData(
         name="ST01",
         lat=0.0,
@@ -469,19 +837,19 @@ def test_recommend_dat_period_grid_keeps_exact_decade_maximum():
         z=0.0,
         frequencies=[
             FrequencyData(
-                period=10.0,
-                zxy=ComponentData(10.0, Component.ZXY, 1.0, 0.0, 0.1),
+                period=12.5,
+                zxy=ComponentData(12.5, Component.ZXY, 1.0, 0.0, 0.1),
             ),
             FrequencyData(
-                period=10000.0,
-                zxy=ComponentData(10000.0, Component.ZXY, 1.0, 0.0, 0.1),
+                period=9876.5,
+                zxy=ComponentData(9876.5, Component.ZXY, 1.0, 0.0, 0.1),
             ),
         ],
     )
 
     result = helpers._recommend_dat_period_grid([station])
-    assert result["period_min"] == 10.0
-    assert result["period_max"] == 10000.0
+    assert result["period_min"] == 12.5
+    assert result["period_max"] == 9876.5
     assert result["periods_per_decade"] == 5.0
 
 
@@ -630,3 +998,98 @@ def test_recommend_ws_parameters_uses_depth_factor_for_vertical_count():
 
     assert rec_3["vertical_first"] == rec_5["vertical_first"]
     assert rec_5["vertical_count"] > rec_3["vertical_count"]
+
+
+def test_selected_periods_and_rho_update_shared_physical_targets():
+    stations = [
+        StationData(name="S1", lat=0.0, lon=0.0, x=0.0, y=0.0, z=0.0),
+        StationData(name="S2", lat=0.0, lon=0.0, x=5000.0, y=0.0, z=0.0),
+    ]
+    base = helpers._recommend_ws_parameters(
+        stations,
+        default_rho=100.0,
+        period_min=0.01,
+        period_max=100.0,
+        short_period_pd_q10=1.0e9,
+    )
+    lower_maximum_frequency = helpers._recommend_ws_parameters(
+        stations,
+        default_rho=100.0,
+        period_min=1.0,
+        period_max=100.0,
+        short_period_pd_q10=1.0e9,
+    )
+    lower_minimum_frequency = helpers._recommend_ws_parameters(
+        stations,
+        default_rho=100.0,
+        period_min=0.01,
+        period_max=1000.0,
+        short_period_pd_q10=1.0e9,
+    )
+    higher_rho = helpers._recommend_ws_parameters(
+        stations,
+        default_rho=400.0,
+        period_min=0.01,
+        period_max=100.0,
+        short_period_pd_q10=1.0e9,
+    )
+
+    assert lower_maximum_frequency["recommended_first_dz_m"] > base["recommended_first_dz_m"]
+    assert lower_minimum_frequency["target_depth_m"] > base["target_depth_m"]
+    assert (
+        lower_minimum_frequency["target_padding_each_side_m"]
+        > base["target_padding_each_side_m"]
+    )
+    assert higher_rho["recommended_first_dz_m"] > base["recommended_first_dz_m"]
+    assert higher_rho["target_depth_m"] > base["target_depth_m"]
+    assert higher_rho["target_padding_each_side_m"] > base["target_padding_each_side_m"]
+
+
+def test_shared_physical_payload_is_reused_without_regular_grid_state():
+    stations = [
+        StationData(name="S1", lat=0.0, lon=0.0, x=0.0, y=0.0, z=0.0),
+        StationData(name="S2", lat=0.0, lon=0.0, x=5000.0, y=0.0, z=0.0),
+    ]
+    physical = helpers._recommend_ws_parameters(
+        stations,
+        default_rho=400.0,
+        period_min=1.0,
+        period_max=1000.0,
+        short_period_pd_q10=1.0e9,
+    )
+    shared_names = (
+        "period_min",
+        "period_max",
+        "initial_resistivity",
+        "rho_ref",
+        "short_period_pd_q10",
+        "station_spacing_m",
+        "recommended_first_dz_m",
+        "target_depth_m",
+        "target_padding_each_side_m",
+    )
+    payload = {name: physical[name] for name in shared_names}
+
+    reference = helpers._recommend_ws_parameters(
+        stations,
+        default_rho=1.0,
+        cells_between_points=5.0,
+        period_min=0.001,
+        period_max=0.01,
+        physical_recommendations=payload,
+    )
+    fallback_reference = helpers._recommend_ws_parameters(
+        stations,
+        default_rho=100.0,
+        cells_between_points=5.0,
+        period_min=0.01,
+        period_max=100.0,
+    )
+
+    for name in shared_names:
+        assert reference[name] == physical[name]
+    assert reference["vertical_count"] != fallback_reference["vertical_count"]
+    assert (
+        reference["horizontal_pad_count_x"]
+        > fallback_reference["horizontal_pad_count_x"]
+    )
