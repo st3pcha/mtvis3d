@@ -192,6 +192,78 @@ def test_create_edi_map_figure_can_skip_outer_model_outline():
     assert "Ядро сетки модели" in trace_names
 
 
+def test_create_edi_map_figure_adds_planned_dhexa_and_obs_overlays(monkeypatch):
+    def fake_project(
+        stations,
+        model_epsg=None,
+        local_origin_east=None,
+        local_origin_north=None,
+    ):
+        east = np.asarray([station.x for station in stations], dtype=float)
+        north = np.asarray([station.y for station in stations], dtype=float)
+        return {
+            "x": east - 100000.0,
+            "y": north - 50000.0,
+            "east": east,
+            "north": north,
+            "center_lat": 50.0,
+            "center_lon": 100.0,
+            "center_east": 100000.0,
+            "center_north": 50000.0,
+        }
+
+    plotly_views.configure_map_runtime(project_stations_to_model_xy_m_fn=fake_project)
+    monkeypatch.setattr(
+        plotly_views.io_parsers,
+        "model_local_bounds_to_latlon",
+        lambda east, north, *_args: (
+            50.0 + np.asarray(north) * 1.0e-5,
+            100.0 + np.asarray(east) * 1.0e-5,
+        ),
+    )
+    station = StationData(
+        name="S1", lat=50.0, lon=100.0, x=100000.0, y=50000.0, z=0.0
+    )
+    model = {
+        "dx": [1000.0, 1000.0],
+        "dy": [1000.0, 1000.0],
+        "origin": [-1000.0, -1000.0, 0.0],
+        "core_nx": 2,
+        "core_ny": 2,
+        "center_east": 100000.0,
+        "center_north": 50000.0,
+    }
+    plan = {
+        "initial_model": model,
+        "cuboids": {
+            "center_x_km": 0.0,
+            "center_y_km": 0.0,
+            "center_z_km": 0.0,
+            "rotation_deg": 0.0,
+            "items": [
+                {"a_km": 2.0, "b_km": 2.0, "c_km": 2.0, "lh_km": 0.5}
+            ],
+        },
+    }
+    template = {
+        "items": [{"length_km": 1.0, "lh_km": 0.25, "oblateness": 0.0}]
+    }
+
+    figure = plotly_views.create_edi_map_figure(
+        MTDataset(stations=[station]),
+        core_model=model,
+        dhexa_plan=plan,
+        obs_site_template=template,
+        show_dhexa_cuboids=True,
+        show_obs_site=True,
+    )
+
+    trace_names = {trace.name for trace in figure.data if getattr(trace, "name", None)}
+    assert {"Global D-Hexa L0", "Obs-site refinement L0"} <= trace_names
+    assert "D-Hexa initial domain" not in trace_names
+    assert "D-Hexa initial grid" not in trace_names
+
+
 def test_create_edi_map_figure_focuses_on_core_bounds_not_topography_extent():
     def fake_project_stations_to_model_xy_m(
         stations,

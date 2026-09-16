@@ -1,8 +1,10 @@
 from collections import Counter
+import hashlib
 from pathlib import Path
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
+import matplotlib.tri as mtri
 import numpy as np
 try:
     from pyproj import CRS, Transformer
@@ -20,6 +22,7 @@ from mtvis.mt_data_structures import (
     ordered_component_names,
 )
 from mtvis.app_logging import get_logger
+from mtvis.error_policy import resolve_error_policy
 
 logger = get_logger(__name__)
 
@@ -218,6 +221,8 @@ def read_topography_xyz_content(
     content: str,
     source_name: str = "uploaded_topography.xyz",
     decimation: int = 1,
+    *,
+    source_only: bool = False,
 ) -> Dict[str, Any]:
     """
     Parse a regular XYZ surface grid from plain text.
@@ -231,11 +236,15 @@ def read_topography_xyz_content(
 
     Blank lines and comment lines are ignored. The resulting grid is returned
     in ascending y/x order as plain Python lists so it can be stored in Dash.
+    ``source_only=True`` returns full native coordinates without decimation or
+    projection; consumers then call ``process_topography_source``.
     """
     if content is None:
         raise ValueError("Topography content is empty")
 
-    content = _convert_asc_grid_to_xyz_content(content)
+    converted_content = _convert_asc_grid_to_xyz_content(content)
+    source_kind = "esri_ascii" if converted_content != content else "regular_xyz"
+    content = converted_content
 
     rows: List[Tuple[float, float, float]] = []
     skipped_lines = 0
@@ -341,6 +350,65 @@ def read_topography_xyz_content(
     if np.any(missing_mask):
         raise ValueError(f"XYZ file does not define a complete regular grid; missing nodes: {int(missing_mask.sum())}")
 
+    digest = hashlib.sha256()
+    digest.update(b"geographic:EPSG:4326" if looks_like_geographic else b"projected:unspecified")
+    digest.update(np.asarray([nx_nodes, ny_nodes], dtype="<i8").tobytes())
+    for values in (x_values, y_values, z_grid):
+        digest.update(np.ascontiguousarray(values, dtype="<f8").tobytes())
+    source_meta = {
+        "source_name": str(source_name or "uploaded_topography.xyz"),
+        "format": "regular_xyz",
+        "parser": "read_topography_xyz_content",
+        "source_kind": source_kind,
+        "coordinate_system": "geographic" if looks_like_geographic else "projected",
+        "source_crs": "EPSG:4326" if looks_like_geographic else None,
+        "center_lon": center_lon_candidate if looks_like_geographic else None,
+        "center_lat": center_lat_candidate if looks_like_geographic else None,
+        "rows_count": int(len(rows)),
+        "skipped_lines_count": int(skipped_lines),
+        "nx": nx_nodes,
+        "ny": ny_nodes,
+        "x_min": float(x_values[0]),
+        "x_max": float(x_values[-1]),
+        "y_min": float(y_values[0]),
+        "y_max": float(y_values[-1]),
+        "spacing_x": float(spacing_x),
+        "spacing_y": float(spacing_y),
+        "z_min": float(np.min(z_array)),
+        "z_max": float(np.max(z_array)),
+        "has_bathymetry": bool(np.min(z_array) < 0.0),
+        "has_relief": bool(np.max(z_array) > 0.0),
+        "is_regular_grid": True,
+        "source_sha256": digest.hexdigest(),
+    }
+    source = {
+        "source_name": source_meta["source_name"],
+        "x_values": x_values.tolist(),
+        "y_values": y_values.tolist(),
+        "z_grid": z_grid.tolist(),
+        "meta": source_meta,
+    }
+    if source_only:
+        return source
+    return process_topography_source(source, decimation)
+
+
+def process_topography_source(source: Dict[str, Any], decimation: int = 1) -> Dict[str, Any]:
+    """Derive the legacy effective grid, averaging native nodes before projection.
+
+    The source contains full native axes/Z and is never modified. ``content_sha256``
+    remains the legacy effective-grid hash; ``source_sha256`` identifies the source.
+    """
+    source_meta = source["meta"]
+    source_name = source["source_name"]
+    x_values = np.array(source["x_values"], dtype=float, copy=True)
+    y_values = np.array(source["y_values"], dtype=float, copy=True)
+    z_grid = np.array(source["z_grid"], dtype=float, copy=True)
+    spacing_x = source_meta["spacing_x"]
+    spacing_y = source_meta["spacing_y"]
+    looks_like_geographic = source_meta["coordinate_system"] == "geographic"
+    center_lon_candidate = source_meta["center_lon"]
+    center_lat_candidate = source_meta["center_lat"]
     decimation_factor = max(1, int(decimation)) if decimation else 1
     if decimation_factor > 1:
         x_values, y_values, z_grid = _decimate_regular_grid(
@@ -415,16 +483,16 @@ def read_topography_xyz_content(
         "center_lat": center_lat,
         "center_east": None if center_east is None else float(center_east),
         "center_north": None if center_north is None else float(center_north),
-        "rows_count": int(len(rows)),
-        "skipped_lines_count": int(skipped_lines),
+        "rows_count": source_meta["rows_count"],
+        "skipped_lines_count": source_meta["skipped_lines_count"],
         "nx": int(x_values.size),
         "ny": int(y_values.size),
         "x_min": float(x_values[0]),
         "x_max": float(x_values[-1]),
         "y_min": float(y_values[0]),
         "y_max": float(y_values[-1]),
-        "z_min": float(np.min(z_array)),
-        "z_max": float(np.max(z_array)),
+        "z_min": source_meta["z_min"],
+        "z_max": source_meta["z_max"],
         "spacing_x": float(spacing_x),
         "spacing_y": float(spacing_y),
         "input_x_min": float(original_x_values[0]),
@@ -433,11 +501,16 @@ def read_topography_xyz_content(
         "input_y_max": float(original_y_values[-1]),
         "input_spacing_x": float(np.median(np.diff(original_x_values))),
         "input_spacing_y": float(np.median(np.diff(original_y_values))),
-        "has_bathymetry": bool(np.min(z_array) < 0.0),
-        "has_relief": bool(np.max(z_array) > 0.0),
+        "has_bathymetry": source_meta["has_bathymetry"],
+        "has_relief": source_meta["has_relief"],
         "is_regular_grid": True,
         "decimation_factor": int(decimation_factor),
     }
+    digest = hashlib.sha256()
+    for values in (original_x_values, original_y_values, z_grid):
+        digest.update(np.ascontiguousarray(values, dtype="<f8").tobytes())
+    meta["content_sha256"] = digest.hexdigest()
+    meta["source_sha256"] = source_meta["source_sha256"]
 
     return {
         "source_name": meta["source_name"],
@@ -1777,6 +1850,113 @@ def _aggregate_regular_surface_to_grid(
     return sampled, clipped_cells
 
 
+def _sample_scattered_surfaces_to_grid(
+    x_grid: np.ndarray,
+    y_grid: np.ndarray,
+    value_grids: np.ndarray,
+    query_x: np.ndarray,
+    query_y: np.ndarray,
+    *,
+    x_edges: Optional[np.ndarray] = None,
+    y_edges: Optional[np.ndarray] = None,
+) -> Tuple[np.ndarray, int]:
+    """Sample projected surfaces at Regular cell centers with edge continuation."""
+    x_points = np.asarray(x_grid, dtype=float).ravel()
+    y_points = np.asarray(y_grid, dtype=float).ravel()
+    values = np.asarray(value_grids, dtype=float)
+    qx = np.asarray(query_x, dtype=float)
+    qy = np.asarray(query_y, dtype=float)
+    if values.ndim == 2:
+        values = values[None, ...]
+    if values.ndim != 3 or values.shape[1:] != np.asarray(x_grid).shape:
+        raise ValueError("Scattered topography value grids have inconsistent shapes")
+
+    triangulation = mtri.Triangulation(x_points, y_points)
+    query_x_grid, query_y_grid = np.meshgrid(qx, qy)
+    sampled = np.empty((values.shape[0], qy.size, qx.size), dtype=float)
+    outside = None
+    for index, value_grid in enumerate(values):
+        interpolated = mtri.LinearTriInterpolator(
+            triangulation, value_grid.ravel()
+        )(query_x_grid, query_y_grid)
+        sampled[index] = np.ma.filled(interpolated, np.nan)
+        if outside is None:
+            outside = np.ma.getmaskarray(interpolated) | ~np.isfinite(sampled[index])
+
+    outside = np.asarray(outside, dtype=bool)
+    clipped_cells = int(np.count_nonzero(outside))
+    if clipped_cells:
+        triangles = np.asarray(triangulation.triangles, dtype=int)
+        edges = np.sort(
+            np.vstack((triangles[:, :2], triangles[:, 1:], triangles[:, ::2])),
+            axis=1,
+        )
+        unique_edges, counts = np.unique(edges, axis=0, return_counts=True)
+        boundary_edges = unique_edges[counts == 1]
+        points = np.column_stack((x_points, y_points))
+        edge_start = points[boundary_edges[:, 0]]
+        edge_delta = points[boundary_edges[:, 1]] - edge_start
+        edge_length_squared = np.sum(edge_delta * edge_delta, axis=1)
+        outside_points = np.column_stack(
+            (query_x_grid[outside], query_y_grid[outside])
+        )
+        outside_flat = np.flatnonzero(outside)
+        flat_sampled = sampled.reshape(values.shape[0], -1)
+        flat_values = values.reshape(values.shape[0], -1)
+
+        for start in range(0, outside_points.shape[0], 512):
+            query = outside_points[start : start + 512]
+            relative = query[:, None, :] - edge_start[None, :, :]
+            weight = np.clip(
+                np.einsum("qei,ei->qe", relative, edge_delta)
+                / edge_length_squared[None, :],
+                0.0,
+                1.0,
+            )
+            closest = edge_start[None, :, :] + weight[:, :, None] * edge_delta[None, :, :]
+            nearest = np.argmin(
+                np.sum((query[:, None, :] - closest) ** 2, axis=2), axis=1
+            )
+            selected_weight = weight[np.arange(query.shape[0]), nearest]
+            selected_edges = boundary_edges[nearest]
+            targets = outside_flat[start : start + query.shape[0]]
+            flat_sampled[:, targets] = (
+                (1.0 - selected_weight)[None, :] * flat_values[:, selected_edges[:, 0]]
+                + selected_weight[None, :] * flat_values[:, selected_edges[:, 1]]
+            )
+
+    if x_edges is not None and y_edges is not None:
+        x_edge_arr = np.asarray(x_edges, dtype=float)
+        y_edge_arr = np.asarray(y_edges, dtype=float)
+        nx = x_edge_arr.size - 1
+        ny = y_edge_arr.size - 1
+        inside = (
+            (x_points >= x_edge_arr[0])
+            & (x_points <= x_edge_arr[-1])
+            & (y_points >= y_edge_arr[0])
+            & (y_points <= y_edge_arr[-1])
+        )
+        cell_x = np.searchsorted(x_edge_arr, x_points[inside], side="right") - 1
+        cell_y = np.searchsorted(y_edge_arr, y_points[inside], side="right") - 1
+        cell_x = np.clip(cell_x, 0, nx - 1)
+        cell_y = np.clip(cell_y, 0, ny - 1)
+        flat_cells = cell_y * nx + cell_x
+        point_counts = np.bincount(flat_cells, minlength=nx * ny)
+        aggregate_cells = point_counts >= 4
+        for index, value_grid in enumerate(values):
+            sums = np.bincount(
+                flat_cells,
+                weights=value_grid.ravel()[inside],
+                minlength=nx * ny,
+            )
+            sampled_flat = sampled[index].ravel()
+            sampled_flat[aggregate_cells] = (
+                sums[aggregate_cells] / point_counts[aggregate_cells]
+            )
+
+    return sampled, clipped_cells
+
+
 def _apply_positive_edge_taper(
     surface_grid: np.ndarray,
     taper_cells: Any,
@@ -1903,6 +2083,44 @@ def _reproject_geographic_surface_axes(
     ):
         return None
     return easting_axis, northing_axis
+
+
+def _reproject_geographic_surface_points(
+    meta: Dict[str, Any],
+    nx: int,
+    ny: int,
+    target_epsg: Optional[int],
+) -> Optional[Tuple[np.ndarray, np.ndarray]]:
+    """Project every geographic relief point into the station CRS."""
+    if str(meta.get("coordinate_system", "")).lower() != "geographic":
+        return None
+    if target_epsg is None or CRS is None or Transformer is None:
+        return None
+    if nx < 2 or ny < 2:
+        return None
+
+    try:
+        lon_axis = np.linspace(
+            float(meta["input_x_min"]), float(meta["input_x_max"]), int(nx)
+        )
+        lat_axis = np.linspace(
+            float(meta["input_y_min"]), float(meta["input_y_max"]), int(ny)
+        )
+        lon_grid, lat_grid = np.meshgrid(lon_axis, lat_axis)
+        transformer = Transformer.from_crs(
+            CRS.from_epsg(4326),
+            CRS.from_user_input(int(target_epsg)),
+            always_xy=True,
+        )
+        east_grid, north_grid = transformer.transform(lon_grid, lat_grid)
+    except (KeyError, TypeError, ValueError, RuntimeError):
+        return None
+
+    east_grid = np.asarray(east_grid, dtype=float)
+    north_grid = np.asarray(north_grid, dtype=float)
+    if not (np.all(np.isfinite(east_grid)) and np.all(np.isfinite(north_grid))):
+        return None
+    return east_grid, north_grid
 
 
 def model_local_bounds_to_latlon(
@@ -2426,15 +2644,24 @@ def build_modem_ws_model_from_stations(
             if topography_projection is not None
             else None
         )
-        reprojected_axes = _reproject_geographic_surface_axes(
+        reprojected_points = _reproject_geographic_surface_points(
             meta=topography_meta,
             nx=int(surface_x.size),
             ny=int(surface_y.size),
             target_epsg=station_epsg,
         )
-        if reprojected_axes is not None:
-            surface_x, surface_y = reprojected_axes
+        if reprojected_points is not None:
             topography_projected_with_epsg = station_epsg
+        else:
+            reprojected_axes = _reproject_geographic_surface_axes(
+                meta=topography_meta,
+                nx=int(surface_x.size),
+                ny=int(surface_y.size),
+                target_epsg=station_epsg,
+            )
+            if reprojected_axes is not None:
+                surface_x, surface_y = reprojected_axes
+                topography_projected_with_epsg = station_epsg
 
         if topography_projection is not None:
             topography_alignment = _estimate_projected_origin_from_local_station_xy(
@@ -2465,7 +2692,26 @@ def build_modem_ws_model_from_stations(
         sampling_mode = str(topography_sampling_mode or "adaptive").strip().lower()
         source_water_depth = np.maximum(0.0, -surface_z)
         topography_negative_node_count = int(np.count_nonzero(surface_z < 0.0))
-        if sampling_mode in {"adaptive", "footprint", "mean", "average"}:
+        if reprojected_points is not None:
+            surface_east, surface_north = reprojected_points
+            sample_kwargs = {}
+            if sampling_mode in {"adaptive", "footprint", "mean", "average"}:
+                sample_kwargs = {
+                    "x_edges": _cell_edges_from_origin(origin_x, dx),
+                    "y_edges": _cell_edges_from_origin(origin_y, dy),
+                }
+            elif sampling_mode != "bilinear":
+                raise ValueError("topography_sampling_mode must be 'bilinear' or 'adaptive'")
+            sampled_surfaces, topography_clipped_cells = _sample_scattered_surfaces_to_grid(
+                surface_east - topography_center_east,
+                surface_north - topography_center_north,
+                np.stack((surface_z, source_water_depth)),
+                model_x_centers,
+                model_y_centers,
+                **sample_kwargs,
+            )
+            topography_surface_grid, topography_water_depth_grid = sampled_surfaces
+        elif sampling_mode in {"adaptive", "footprint", "mean", "average"}:
             topography_surface_grid, topography_clipped_cells = _aggregate_regular_surface_to_grid(
                 surface_x_local,
                 surface_y_local,
@@ -3335,13 +3581,18 @@ def build_modem_data_from_stations(
     wave_sign_tipper: str = "+",
     wave_sign_magnetic: str = "+",
     model_metadata: Optional[Dict[str, Any]] = None,
+    impedance_error_ceil_value: float = 1.0,
+    tipper_error_ceil_value: Optional[float] = None,
+    component_error_overrides: Optional[Dict[str, Dict[str, Optional[float]]]] = None,
 ) -> Dict[str, Any]:
     if not stations:
         raise ValueError("No stations available for .dat generation")
 
+    error_policy = resolve_error_policy(
+        impedance_error_value, impedance_error_ceil_value,
+        tipper_default_error, tipper_error_ceil_value, component_error_overrides,
+    )
     error_value = float(impedance_error_value)
-    if error_value <= 0:
-        raise ValueError("impedance_error_value must be > 0")
     use_error_floor = bool(impedance_error_floor)
     tipper_error_default = float(tipper_default_error)
     magnetic_error_default = float(magnetic_default_error)
@@ -3827,12 +4078,7 @@ def build_modem_data_from_stations(
                 amp_xy = amp_yx
             if not np.isfinite(amp_yx) and np.isfinite(amp_xy):
                 amp_yx = amp_xy
-            gm_error = (
-                error_value * np.sqrt(abs(amp_xy * amp_yx))
-                if np.isfinite(amp_xy) and np.isfinite(amp_yx)
-                else np.nan
-            )
-            gm_error_ceil = (
+            z_reference = (
                 np.sqrt(abs(amp_xy * amp_yx))
                 if np.isfinite(amp_xy) and np.isfinite(amp_yx)
                 else np.nan
@@ -3851,18 +4097,22 @@ def build_modem_data_from_stations(
 
                     measured_error = float(per_period_errors[comp_name][period_idx])
                     if comp_name in {"ZXX", "ZXY", "ZYX", "ZYY"}:
+                        policy = error_policy[comp_name.lower()]
                         model_error = _compute_impedance_error(
                             measured_error=measured_error,
-                            gm_error=gm_error,
-                            gm_error_ceil=gm_error_ceil,
+                            gm_error=policy["floor"] * z_reference,
+                            gm_error_ceil=policy["ceil"] * z_reference,
                         )
                     elif comp_name in {"TX", "TY"}:
+                        policy = error_policy[comp_name.lower()]
                         model_error = _component_error(
                             measured_error,
-                            tipper_error_default,
+                            policy["floor"],
                             ignore_input_error=ignore_input_tipper_errors,
                             use_floor=use_error_floor,
                         )
+                        if impedance_error_ceil and policy["ceil"] is not None:
+                            model_error = min(model_error, policy["ceil"])
                     else:
                         model_error = _component_error(
                             measured_error,

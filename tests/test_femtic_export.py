@@ -4,6 +4,7 @@ import pytest
 from mtvis.femtic_export import (
     build_femtic_basic_control,
     build_femtic_minimal_obs_site,
+    build_femtic_obs_site,
     build_femtic_observe_data_from_stations,
     build_femtic_rectangular_meshgen,
 )
@@ -79,6 +80,69 @@ def test_build_femtic_rectangular_meshgen_falls_back_to_local_km():
     assert result["air_layer_count"] == 1
 
 
+def test_build_femtic_rectangular_meshgen_writes_nested_cuboids():
+    model = {
+        "dx": [4000.0, 4000.0],
+        "dy": [4000.0, 4000.0],
+        "dz": [100.0, 300.0],
+        "origin": (-4000.0, -4000.0, 0.0),
+    }
+    cuboids = {
+        "center_x_km": 0.5,
+        "center_y_km": -0.25,
+        "center_z_km": 0.0,
+        "rotation_deg": 0.0,
+        "items": [
+            {"a_km": 2.0, "b_km": 4.0, "c_km": 1.0, "lh_km": 0.5},
+            {"a_km": 4.0, "b_km": 8.0, "c_km": 2.0, "lh_km": 1.0},
+        ],
+    }
+
+    result = build_femtic_rectangular_meshgen(
+        model=model,
+        initial_resistivity=100.0,
+        cuboids=cuboids,
+    )
+    lines = result["text"].splitlines()
+    start = lines.index("CUBOIDS")
+
+    assert lines[start : start + 6] == [
+        "CUBOIDS",
+        "0.5 -0.25 0",
+        "0",
+        "2",
+        "2 4 1 0.5",
+        "4 8 2 1",
+    ]
+    assert result["cuboid_count"] == 2
+
+
+def test_build_femtic_rectangular_meshgen_rejects_non_nested_cuboids():
+    model = {
+        "dx": [4000.0],
+        "dy": [4000.0],
+        "dz": [100.0],
+        "origin": (0.0, 0.0, 0.0),
+    }
+    cuboids = {
+        "center_x_km": 0.0,
+        "center_y_km": 0.0,
+        "center_z_km": 0.0,
+        "rotation_deg": 0.0,
+        "items": [
+            {"a_km": 2.0, "b_km": 2.0, "c_km": 2.0, "lh_km": 0.5},
+            {"a_km": 1.0, "b_km": 3.0, "c_km": 3.0, "lh_km": 1.0},
+        ],
+    }
+
+    with pytest.raises(ValueError, match="must be non-decreasing"):
+        build_femtic_rectangular_meshgen(
+            model=model,
+            initial_resistivity=100.0,
+            cuboids=cuboids,
+        )
+
+
 def test_build_femtic_rectangular_meshgen_writes_land_topography():
     model = {
         # The outer padding is intentionally far beyond the local DEM. The IDW
@@ -134,6 +198,54 @@ def test_build_femtic_minimal_obs_site_matches_empty_example():
     result = build_femtic_minimal_obs_site()
     assert result["text"] == "0\n0\n"
     assert result["site_count"] == 0
+
+
+def test_build_femtic_obs_site_writes_shared_nested_template_in_femtic_xy():
+    stations = [
+        StationData(name="A", lat=0.0, lon=0.0, x=1000.0, y=2000.0, z=123.0),
+        StationData(name="B", lat=0.0, lon=0.0, x=3000.0, y=4000.0, z=456.0),
+    ]
+    template = {
+        "items": [
+            {"length_km": 4.0, "lh_km": 1.25, "oblateness": 0.0},
+            {"length_km": 8.0, "lh_km": 2.5, "oblateness": 0.25},
+        ]
+    }
+
+    result = build_femtic_obs_site(stations=stations, template=template)
+
+    assert result["text"].splitlines() == [
+        "2",
+        "2 1 0",
+        "2",
+        "4 1.25 0",
+        "8 2.5 0.25",
+        "4 3 0",
+        "2",
+        "4 1.25 0",
+        "8 2.5 0.25",
+        "0",
+    ]
+    assert result["site_count"] == 2
+
+
+def test_build_femtic_obs_site_rejects_invalid_oblateness_and_nesting():
+    station = StationData(name="A", lat=0.0, lon=0.0, x=1000.0, y=2000.0, z=0.0)
+    with pytest.raises(ValueError, match="smaller than 1"):
+        build_femtic_obs_site(
+            stations=[station],
+            template={"items": [{"length_km": 4.0, "lh_km": 1.0, "oblateness": 1.0}]},
+        )
+    with pytest.raises(ValueError, match="non-decreasing"):
+        build_femtic_obs_site(
+            stations=[station],
+            template={
+                "items": [
+                    {"length_km": 4.0, "lh_km": 1.0, "oblateness": 0.0},
+                    {"length_km": 3.0, "lh_km": 2.0, "oblateness": 0.0},
+                ]
+            },
+        )
 
 
 def test_build_femtic_basic_control_writes_minimal_dhexa_defaults():

@@ -148,6 +148,10 @@ def test_read_topography_xyz_content_reads_regular_grid():
     assert topo["meta"]["spacing_y"] == pytest.approx(5.0)
     assert topo["meta"]["has_relief"] is True
     assert topo["meta"]["has_bathymetry"] is True
+    assert len(topo["meta"]["content_sha256"]) == 64
+    assert topo["meta"]["content_sha256"] == read_topography_xyz_content(
+        content, source_name="renamed.xyz"
+    )["meta"]["content_sha256"]
     np.testing.assert_allclose(
         np.asarray(topo["z_grid"], dtype=float),
         np.array([[10.0, 20.0], [-2.0, 0.0]]),
@@ -315,6 +319,97 @@ def test_aggregate_regular_surface_to_grid_keeps_fine_cells_bilinear():
     assert aggregate[0, 0] == pytest.approx(90.0)
 
 
+def test_scattered_sampling_matches_exact_projection_on_wide_geographic_grid():
+    from mtvis.io_parsers import (
+        _interpolate_regular_surface_to_grid,
+        _reproject_geographic_surface_axes,
+        _reproject_geographic_surface_points,
+        _sample_scattered_surfaces_to_grid,
+    )
+
+    pytest.importorskip("pyproj")
+    meta = {
+        "coordinate_system": "geographic",
+        "input_x_min": 88.0,
+        "input_x_max": 96.0,
+        "input_y_min": 20.0,
+        "input_y_max": 30.0,
+        "center_lon": 92.0,
+        "center_lat": 25.0,
+    }
+    east, north = _reproject_geographic_surface_points(meta, 17, 21, 32646)
+    rectified_east, rectified_north = _reproject_geographic_surface_axes(
+        meta, 17, 21, 32646
+    )
+    elevation = 500.0 + 0.02 * east - 0.01 * north
+    query_east = np.linspace(np.percentile(east, 40), np.percentile(east, 60), 7)
+    query_north = np.linspace(np.percentile(north, 40), np.percentile(north, 60), 7)
+
+    sampled, clipped = _sample_scattered_surfaces_to_grid(
+        east, north, elevation, query_east, query_north
+    )
+    expected = 500.0 + 0.02 * query_east[None, :] - 0.01 * query_north[:, None]
+    old_rectified, _ = _interpolate_regular_surface_to_grid(
+        rectified_east,
+        rectified_north,
+        elevation,
+        query_east,
+        query_north,
+    )
+
+    assert clipped == 0
+    np.testing.assert_allclose(sampled[0], expected, atol=1e-9)
+    assert np.max(np.abs(old_rectified - expected)) > 10.0
+
+
+def test_scattered_adaptive_sampling_averages_points_in_actual_model_cell():
+    from mtvis.io_parsers import _sample_scattered_surfaces_to_grid
+
+    east = np.array([[0.0, 1.0, 2.0], [0.1, 1.1, 2.1], [0.2, 1.2, 2.2]])
+    north = np.array([[0.0, 0.1, 0.2], [1.0, 1.1, 1.2], [2.0, 2.1, 2.2]])
+    elevation = np.arange(9, dtype=float).reshape(3, 3)
+
+    sampled, clipped = _sample_scattered_surfaces_to_grid(
+        east,
+        north,
+        np.stack((elevation, elevation * 2.0)),
+        np.array([1.1]),
+        np.array([1.1]),
+        x_edges=np.array([-0.1, 2.3]),
+        y_edges=np.array([-0.1, 2.3]),
+    )
+
+    assert clipped == 0
+    assert sampled[:, 0, 0] == pytest.approx([4.0, 8.0])
+
+
+def test_scattered_sampling_continues_nearest_boundary_without_nan():
+    from mtvis.io_parsers import _sample_scattered_surfaces_to_grid
+
+    east, north = np.meshgrid(np.array([0.0, 1.0]), np.array([0.0, 1.0]))
+    elevation = np.array([[0.0, 10.0], [20.0, 30.0]])
+
+    first, clipped = _sample_scattered_surfaces_to_grid(
+        east,
+        north,
+        elevation,
+        np.array([-1.0, 0.5, 2.0]),
+        np.array([0.5]),
+    )
+    second, _ = _sample_scattered_surfaces_to_grid(
+        east,
+        north,
+        elevation,
+        np.array([-1.0, 0.5, 2.0]),
+        np.array([0.5]),
+    )
+
+    assert clipped == 2
+    assert first[0, 0] == pytest.approx([10.0, 15.0, 20.0])
+    assert np.all(np.isfinite(first))
+    np.testing.assert_array_equal(second, first)
+
+
 def test_apply_positive_edge_taper_leaves_negative_cells_unchanged():
     from mtvis.io_parsers import _apply_positive_edge_taper
 
@@ -430,8 +525,22 @@ def test_topography_display_latlon_uses_believed_coordinate_system():
     np.testing.assert_allclose(lat_grid[:, 0], np.linspace(25.5, 25.9, 5)[y_idx])
 
 
-def test_build_modem_ws_model_geographic_relief_reports_station_epsg():
+def test_build_modem_ws_model_geographic_relief_reports_station_epsg(monkeypatch):
+    import mtvis.io_parsers as io_parsers
+
     pytest.importorskip("pyproj")
+    scattered_calls = []
+    sample_scattered = io_parsers._sample_scattered_surfaces_to_grid
+
+    def record_scattered_call(*args, **kwargs):
+        scattered_calls.append((args, kwargs))
+        return sample_scattered(*args, **kwargs)
+
+    monkeypatch.setattr(
+        io_parsers,
+        "_sample_scattered_surfaces_to_grid",
+        record_scattered_call,
+    )
     stations = [
         StationData(
             name="ST01", lat=25.69, lon=92.19, x=np.nan, y=np.nan, z=0.0,
@@ -494,6 +603,10 @@ def test_build_modem_ws_model_geographic_relief_reports_station_epsg():
     assert model["topography_coordinate_system"] == "geographic"
     assert model["topography_projected_with_epsg"] == projection["model_epsg"]
     assert model["topography_alignment_residual_m"] < 1.0
+    assert len(scattered_calls) == 1
+    assert np.asarray(scattered_calls[0][0][2]).shape == (2, 3, 3)
+    assert scattered_calls[0][1]["x_edges"].size == model["dx"].size + 1
+    assert scattered_calls[0][1]["y_edges"].size == model["dy"].size + 1
 
 
 def test_fit_air_to_relief_uniform_matches_existing_trim():
