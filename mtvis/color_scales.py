@@ -84,6 +84,8 @@ SCALES.update(
 )
 
 # Один и тот же список (имена и порядок) в обеих вкладках.
+# Шкала по умолчанию в обеих вкладках.
+DEFAULT_SCALE = "logS"
 SCALE_OPTIONS = [{"value": name, "label": name} for name in SCALES]
 
 

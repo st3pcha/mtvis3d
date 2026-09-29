@@ -9,7 +9,7 @@ from mtvis.mt_data_structures import ordered_component_names
 from mtvis.dhexa_planner import cuboid_plan_view_polygon
 
 
-DEFAULT_COLORSCALE = "Rainbow"
+DEFAULT_COLORSCALE = color_scales.DEFAULT_SCALE
 
 
 def get_custom_color_map(
