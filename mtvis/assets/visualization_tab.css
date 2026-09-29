@@ -1,40 +1,98 @@
-/* Visualization tab: soft data-load buttons, the only coloured spot of the sidebar.
+/* Visualization tab, palette «Графит и медь»: white controls, graphite text,
+   colour only in the data-type marks of the load buttons and in the copper focus ring.
    Colours are set here because Mantine's own button variables override inline ones. */
+.vis-sidebar,
+.vis-load-btn,
+.vis-secondary-btn {
+  --vis-ink: #1f2937;
+  --vis-graphite: #3d4650;
+  --vis-line: #dfe3e8;
+  --vis-line-hover: #c9cfd6;
+  --vis-hover: #f6f7f8;
+  --vis-active: #eef0f2;
+  --vis-copper: #b86b3c;
+  --vis-copper-ring: rgba(184, 107, 60, 0.35);
+}
+
+/* Data-load buttons */
 .vis-load-btn {
-  background-color: var(--vis-btn-bg) !important;
-  color: var(--vis-btn-fg) !important;
-  border: 1px solid var(--vis-btn-bd) !important;
+  background-color: #ffffff !important;
+  color: var(--vis-ink) !important;
+  border: 1px solid var(--vis-line) !important;
   font-weight: 500;
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
 
 .vis-load-btn:hover {
-  background-color: var(--vis-btn-hover) !important;
+  background-color: var(--vis-hover) !important;
+  border-color: var(--vis-line-hover) !important;
+}
+
+.vis-load-btn:active {
+  background-color: var(--vis-active) !important;
+}
+
+.vis-load-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 10px;
+  background-color: var(--vis-mark);
+}
+
+.vis-load-ext {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--vis-mark);
 }
 
 .vis-load-btn--model {
-  --vis-btn-bg: #e8f0fb;
-  --vis-btn-hover: #dae6f8;
-  --vis-btn-bd: #cddcf2;
-  --vis-btn-fg: #34507a;
+  --vis-mark: #5b6fa6;
 }
 
 .vis-load-btn--observed {
-  --vis-btn-bg: #e5f3ec;
-  --vis-btn-hover: #d6ece1;
-  --vis-btn-bd: #c9e3d6;
-  --vis-btn-fg: #2f6650;
+  --vis-mark: #4f8a73;
 }
 
 .vis-load-btn--modelled {
-  --vis-btn-bg: #f8eee2;
-  --vis-btn-hover: #f2e3d0;
-  --vis-btn-bd: #ecd9c2;
-  --vis-btn-fg: #7a5a3a;
+  --vis-mark: #b8793f;
 }
 
 .vis-load-btn--neutral {
-  --vis-btn-bg: #f3f4f6;
-  --vis-btn-hover: #e8ebee;
-  --vis-btn-bd: #dfe3e8;
-  --vis-btn-fg: #4b5563;
+  --vis-mark: #9ca3af;
+  color: #4b5563 !important;
+  font-weight: 400;
+}
+
+/* Secondary buttons and icon buttons */
+.vis-secondary-btn {
+  background-color: #ffffff !important;
+  color: var(--vis-graphite) !important;
+  border: 1px solid var(--vis-line) !important;
+}
+
+.vis-secondary-btn:hover {
+  background-color: var(--vis-hover) !important;
+  border-color: var(--vis-line-hover) !important;
+}
+
+.vis-secondary-btn:active {
+  background-color: var(--vis-active) !important;
+}
+
+/* Copper focus ring: inputs, buttons, checkboxes, segmented controls */
+.vis-sidebar .mantine-Input-input:focus,
+.vis-sidebar .mantine-Input-input:focus-within {
+  border-color: var(--vis-copper);
+  box-shadow: 0 0 0 3px var(--vis-copper-ring);
+}
+
+.vis-sidebar :focus-visible,
+.vis-load-btn:focus-visible,
+.vis-secondary-btn:focus-visible {
+  outline: 2px solid var(--vis-copper) !important;
+  outline-offset: 2px;
 }
