@@ -43,6 +43,49 @@ def _help_icon(help_text):
     )
 
 
+def _build_clip_km_block():
+    """Km clip bounds for unstructured (FEMTIC) grids; hidden for ModEM."""
+    label_style = {"fontSize": "11px"}
+    input_styles = {
+        "input": {"height": "24px", "minHeight": "24px", "fontSize": "11px"}
+    }
+    rows = []
+    for axis, axis_label in (("x", "X, км:"), ("y", "Y, км:"), ("z", "Z, км (вниз):")):
+        fields = []
+        for bound, bound_label in (("min", "от:"), ("max", "до:")):
+            fields.append(html.Label(bound_label, style=label_style))
+            fields.append(
+                dmc.NumberInput(
+                    id=f"clip-km-{axis}-{bound}",
+                    value=None,
+                    step=1,
+                    decimalScale=3,
+                    size="xs",
+                    w="100%",
+                    style={"minWidth": 0},
+                    styles=input_styles,
+                )
+            )
+        rows.append(
+            html.Div(
+                [
+                    html.Label(axis_label, style={"fontWeight": "bold"}),
+                    html.Div(
+                        fields,
+                        style={
+                            "display": "grid",
+                            "gridTemplateColumns": "repeat(2, 24px minmax(0, 1fr))",
+                            "columnGap": "4px",
+                            "alignItems": "center",
+                        },
+                    ),
+                ],
+                style={"marginBottom": "10px"},
+            )
+        )
+    return html.Div(rows, id="clip-km-block", style={"display": "none"})
+
+
 def build_app_layout(
     field_options,
     max_x,
@@ -721,6 +764,10 @@ def build_app_layout(
                                                                         "color": "#666",
                                                                     },
                                                                 ),
+                                                                _build_clip_km_block(),
+                                                                html.Div(
+                                                                    id="clip-cells-block",
+                                                                    children=[
                                                                 html.Div(
                                                                     [
                                                                         html.Label(
@@ -970,11 +1017,19 @@ def build_app_layout(
                                                                         "marginBottom": "10px"
                                                                     },
                                                                 ),
+                                                                    ],
+                                                                ),
                                                                 dmc.Group(
                                                                     [
                                                                         dmc.Button(
                                                                             "Обрезать до ядра",
                                                                             id="clip-to-core-button",
+                                                                            variant="outline",
+                                                                            size="xs",
+                                                                        ),
+                                                                        dmc.Button(
+                                                                            "Сбросить",
+                                                                            id="clip-reset-button",
                                                                             variant="outline",
                                                                             size="xs",
                                                                         ),
@@ -990,6 +1045,7 @@ def build_app_layout(
                                                                     align="center",
                                                                 ),
                                                                 dcc.Store(id="clip-to-core-trigger"),
+                                                                dcc.Store(id="clip-km-dataset-id"),
                                                             ],
                                                             style={
                                                                 "backgroundColor": "#f0f0f0",

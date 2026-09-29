@@ -1041,6 +1041,44 @@ def _clip_unstructured_by_vertical_centers(
     return result
 
 
+# Box faces come from km fields rounded to 3 decimals; a cell only touching a face
+# within this distance does not count as reaching into the box.
+_CLIP_BOX_TOLERANCE = 1e-3
+
+
+def clip_unstructured_by_box_overlap(dataset, bounds):
+    """Keep whole cells inside (xmin, xmax, ymin, ymax, zmin, zmax).
+
+    X/Y: a cell is kept when it reaches into the box, so nothing inside is lost and
+    coarse cells crossing a side face stick out of it. Z: the cell centre must be
+    inside, because relief deforms the layers and a Z face snapped to the median
+    layer edge would otherwise keep random deep cells that reach in by a few metres.
+    """
+    grid = pv.wrap(dataset)
+    offsets = np.asarray(grid.offset)
+    cell_points = np.asarray(grid.points, dtype=float)[np.asarray(grid.cell_connectivity)]
+    cell_min = np.minimum.reduceat(cell_points, offsets[:-1], axis=0)
+    cell_max = np.maximum.reduceat(cell_points, offsets[:-1], axis=0)
+    overlaps = np.ones(grid.n_cells, dtype=bool)
+    for axis in range(2):
+        overlaps &= (cell_max[:, axis] > float(bounds[2 * axis]) + _CLIP_BOX_TOLERANCE) & (
+            cell_min[:, axis] < float(bounds[2 * axis + 1]) - _CLIP_BOX_TOLERANCE
+        )
+    z_centers = np.add.reduceat(cell_points[:, 2], offsets[:-1]) / np.diff(offsets)
+    overlaps &= (z_centers >= float(bounds[4])) & (z_centers <= float(bounds[5]))
+    keep_indices = np.flatnonzero(overlaps)
+    if keep_indices.size == grid.n_cells:
+        return dataset
+    if keep_indices.size == 0:
+        logger.warning("Clip box %s contains no cells; clipping skipped", bounds)
+        return dataset
+
+    clipped = grid.extract_cells(keep_indices)
+    result = vtk.vtkUnstructuredGrid()
+    result.ShallowCopy(clipped)
+    return result
+
+
 def configure_visualization_runtime(
     *,
     cache_dataset_value=None,
@@ -2285,6 +2323,8 @@ def create_vtk_visualization(
                 clip_cells_y=(clip_y_start, clip_y_end),
                 clip_cells_z=(clip_z_start, clip_z_end),
             )
+        elif clip_bounds is not None and len(clip_bounds) == 6:
+            clipped_dataset = clip_unstructured_by_box_overlap(dataset, clip_bounds)
         else:
             bounds = (
                 list(clip_bounds)

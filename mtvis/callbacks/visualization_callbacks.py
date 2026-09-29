@@ -7,16 +7,14 @@ from typing import List
 import dash
 import numpy as np
 import plotly.graph_objects as go
+import pyvista as pv
 from dash import Input, Output, State, ctx, html, no_update
 
 from mtvis import callbacks_utils
 from mtvis.vtk_render import (
     AIR_RESISTIVITY_MIN,
-    _axis_extent,
     compute_auto_axes_style,
     get_unstructured_air_visible_z_bounds,
-    get_unstructured_horizontal_clip_bounds,
-    get_unstructured_horizontal_edges,
     get_unstructured_vertical_edges,
 )
 
@@ -123,7 +121,35 @@ _VTK_STYLE_ONLY_TRIGGER_PROPS = {
     "lighting-diffuse.value",
 }
 
+CLIP_KM_INPUT_IDS = (
+    "clip-km-x-min",
+    "clip-km-x-max",
+    "clip-km-y-min",
+    "clip-km-y-max",
+    "clip-km-z-min",
+    "clip-km-z-max",
+)
+
+
+def _km_clip_bounds(values) -> tuple[float, ...] | None:
+    """Validated (xmin, xmax, ymin, ymax, zmin, zmax) from the km fields, else None."""
+    try:
+        bounds = tuple(float(value) for value in values)
+    except (TypeError, ValueError):
+        return None
+    if len(bounds) != 6 or not all(np.isfinite(bounds)):
+        return None
+    if any(bounds[2 * axis] >= bounds[2 * axis + 1] for axis in range(3)):
+        return None
+    return bounds
+
+
+def _rounded_km_bounds(bounds) -> list[float]:
+    return [round(float(value), 3) for value in bounds]
+
+
 _VTK_CAMERA_REFIT_TRIGGER_PROPS = {
+    *(f"{component_id}.value" for component_id in CLIP_KM_INPUT_IDS),
     "model-file-info.children",
     "clip-x-start.value",
     "clip-x-end.value",
@@ -458,23 +484,29 @@ def _detect_core_run_from_widths(widths: np.ndarray, rtol: float = 0.02) -> tupl
     return int(core_start), int(core_end)
 
 
-def _suggest_bottom_clip_for_target_depth(z_coords: np.ndarray, target_depth: float) -> int:
-    coords = np.asarray(z_coords, dtype=float)
-    if coords.ndim != 1 or coords.size < 2 or not np.isfinite(target_depth) or target_depth <= 0.0:
-        return 0
+CORE_MAX_DEPTH_KM = 150.0
+CORE_PADDING_LAYER_FRACTION = 0.15
+CORE_STATION_MARGIN_FRACTION = 0.10
 
-    z_widths = np.abs(np.diff(coords))
-    positive_widths = z_widths[np.isfinite(z_widths) & (z_widths > 0.0)]
-    if positive_widths.size == 0:
-        return 0
 
-    cumulative_depths = np.cumsum(z_widths)
-    total_depth = float(cumulative_depths[-1])
-    if target_depth >= total_depth:
-        return 0
+def _core_bottom_edge(earth_z_edges: np.ndarray, core_width: float) -> float | None:
+    """Core bottom: min(width, 150 km, top of the lowest 15 % of layers), snapped to the nearest edge.
 
-    keep_cells = int(np.argmin(np.abs(cumulative_depths - target_depth))) + 1
-    return max(int(z_widths.size - keep_cells), 0)
+    ``earth_z_edges`` are ascending layer edges starting at z = 0 (Z positive down).
+    """
+    edges = np.asarray(earth_z_edges, dtype=float)
+    if edges.ndim != 1 or edges.size < 2 or not np.isfinite(core_width) or core_width <= 0.0:
+        return None
+
+    padding_layers = int(np.floor(CORE_PADDING_LAYER_FRACTION * (edges.size - 1)))
+    target = min(
+        edges[0] + core_width,
+        edges[0] + CORE_MAX_DEPTH_KM,
+        edges[-1 - padding_layers],
+    )
+    # Nearest edge below the surface edge; a tie goes to the deeper edge.
+    candidates = edges[1:][::-1]
+    return float(candidates[int(np.argmin(np.abs(candidates - target)))])
 
 
 def _compute_start_camera_from_bounds(
@@ -496,134 +528,106 @@ def _compute_start_camera_from_bounds(
     return camera_position, [0.0, 0.0, -1.0]
 
 
-def _unstructured_vertical_clip_counts(
-    vertical_edges: np.ndarray,
-    z_min: float,
-    z_max: float,
-) -> tuple[int, int, float, float] | None:
-    edges = np.asarray(vertical_edges, dtype=float)
-    if edges.ndim != 1 or edges.size < 2 or not np.all(np.diff(edges) > 0.0):
+def _station_core_xy_bounds(station_coords) -> tuple[float, float, float, float] | None:
+    """Station bbox widened by 10 % of its longer side on every side."""
+    if station_coords is None:
         return None
+    coords = np.asarray(station_coords, dtype=float)
+    if coords.ndim != 2 or coords.shape[0] == 0 or coords.shape[1] < 2:
+        return None
+    coords = coords[np.all(np.isfinite(coords[:, :2]), axis=1), :2]
+    if coords.shape[0] == 0:
+        return None
+    low = coords.min(axis=0)
+    high = coords.max(axis=0)
+    margin = CORE_STATION_MARGIN_FRACTION * float(np.max(high - low))
+    if margin <= 0.0:
+        return None
+    return (
+        float(low[0] - margin),
+        float(high[0] + margin),
+        float(low[1] - margin),
+        float(high[1] + margin),
+    )
 
-    max_point = edges.size - 1
-    low = int(np.searchsorted(edges, float(z_min), side="right") - 1)
-    high = int(np.searchsorted(edges, float(z_max), side="left"))
-    low = max(0, min(low, max_point - 1))
-    high = max(low + 1, min(high, max_point))
-    return low, max_point - high, float(edges[low]), float(edges[high])
 
-
-def _detect_unstructured_core_bounds(dataset) -> tuple[float, ...] | None:
-    level_array = dataset.GetCellData().GetArray("Level")
+def _hexa_core_xy_bounds(dataset) -> tuple[float, float, float, float] | None:
+    """XY extent of earth cells no larger than the most common horizontal cell size."""
     from vtk.util.numpy_support import vtk_to_numpy
 
     cell_count = int(dataset.GetNumberOfCells())
     cells = vtk_to_numpy(dataset.GetCells().GetData())
-    if cells.size != cell_count * 9:
+    if cell_count == 0 or cells.size != cell_count * 9:
         return None
     cells = cells.reshape((cell_count, 9))
     if not np.all(cells[:, 0] == 8):
         return None
 
     points = vtk_to_numpy(dataset.GetPoints().GetData())
-    cell_points = points[cells[:, 1:]]
-    full_bounds = dataset.GetBounds()
-
-    if level_array is not None:
-        levels = vtk_to_numpy(level_array)
-        base_level = np.nanmin(levels)
-        base_mask = levels == base_level
-        refined_mask = levels > base_level
-        if not np.any(base_mask) or not np.any(refined_mask):
-            return None
-        base_widths = np.ptp(cell_points[base_mask], axis=1)
-        margins = []
-        for axis in (0, 1):
-            positive = base_widths[:, axis][base_widths[:, axis] > 0.0]
-            if positive.size == 0:
-                return None
-            margins.append(float(np.min(positive)))
-    else:
-        cell_mins = cell_points.min(axis=1)
-        cell_maxs = cell_points.max(axis=1)
-        cell_widths = cell_maxs - cell_mins
-        xy_span = max(
-            float(full_bounds[1] - full_bounds[0]),
-            float(full_bounds[3] - full_bounds[2]),
-            1.0,
-        )
-        tolerance = xy_span * 1e-9
-        outer_y = np.isclose(cell_mins[:, 1], full_bounds[2], rtol=0.0, atol=tolerance)
-        outer_y |= np.isclose(cell_maxs[:, 1], full_bounds[3], rtol=0.0, atol=tolerance)
-        outer_x = np.isclose(cell_mins[:, 0], full_bounds[0], rtol=0.0, atol=tolerance)
-        outer_x |= np.isclose(cell_maxs[:, 0], full_bounds[1], rtol=0.0, atol=tolerance)
-        boundary_x_widths = cell_widths[outer_y & (cell_widths[:, 0] > 0.0), 0]
-        boundary_y_widths = cell_widths[outer_x & (cell_widths[:, 1] > 0.0), 1]
-        if boundary_x_widths.size == 0 or boundary_y_widths.size == 0:
-            return None
-        margins = [
-            float(np.min(boundary_x_widths)),
-            float(np.min(boundary_y_widths)),
-        ]
-        refined_mask = (cell_widths[:, 0] < margins[0] - tolerance) | (
-            cell_widths[:, 1] < margins[1] - tolerance
-        )
-        if not np.any(refined_mask) or np.any(refined_mask & (outer_x | outer_y)):
-            return None
-
-    refined_points = cell_points[refined_mask]
-    x_min = max(float(refined_points[:, :, 0].min()) - margins[0], full_bounds[0])
-    x_max = min(float(refined_points[:, :, 0].max()) + margins[0], full_bounds[1])
-    y_min = max(float(refined_points[:, :, 1].min()) - margins[1], full_bounds[2])
-    y_max = min(float(refined_points[:, :, 1].max()) + margins[1], full_bounds[3])
-    if (
-        x_min <= full_bounds[0]
-        or x_max >= full_bounds[1]
-        or y_min <= full_bounds[2]
-        or y_max >= full_bounds[3]
-    ):
-        return None
-
-    centers = cell_points.mean(axis=1)
-    core_cells = (
-        (centers[:, 0] >= x_min)
-        & (centers[:, 0] <= x_max)
-        & (centers[:, 1] >= y_min)
-        & (centers[:, 1] <= y_max)
-    )
+    cell_xy = points[cells[:, 1:], :2]
+    sizes = np.ptp(cell_xy, axis=1).max(axis=1)
+    earth = sizes > 0.0
     resistivity = dataset.GetCellData().GetArray("resistivity")
     if resistivity is not None and resistivity.GetNumberOfTuples() == cell_count:
         values = vtk_to_numpy(resistivity)
-        core_cells &= (
-            np.isfinite(values)
-            & (values > 0.0)
-            & (values < AIR_RESISTIVITY_MIN)
-        )
-    if not np.any(core_cells):
+        earth &= np.isfinite(values) & (values > 0.0) & (values < AIR_RESISTIVITY_MIN)
+    if not np.any(earth):
         return None
 
-    z_min = float(cell_points[core_cells, :, 2].min())
-    target_depth = 0.5 * ((x_max - x_min) + (y_max - y_min))
-    z_max = min(z_min + target_depth, float(full_bounds[5]))
-    if z_max <= z_min:
+    # DHEXA cell sizes are dyadic, so log2 classes group 3.999 and 4.0 together.
+    size_classes = np.round(np.log2(sizes[earth])).astype(int)
+    classes, counts = np.unique(size_classes, return_counts=True)
+    core_xy = cell_xy[earth][size_classes <= classes[np.argmax(counts)]]
+    return (
+        float(core_xy[:, :, 0].min()),
+        float(core_xy[:, :, 0].max()),
+        float(core_xy[:, :, 1].min()),
+        float(core_xy[:, :, 1].max()),
+    )
+
+
+def _detect_unstructured_core_bounds(dataset, station_coords=None) -> tuple[float, ...] | None:
+    full_bounds = [float(value) for value in dataset.GetBounds()]
+    xy_bounds = _station_core_xy_bounds(station_coords) or _hexa_core_xy_bounds(dataset)
+    if xy_bounds is None:
         return None
-    return x_min, x_max, y_min, y_max, z_min, z_max
+
+    x_min = max(xy_bounds[0], full_bounds[0])
+    x_max = min(xy_bounds[1], full_bounds[1])
+    y_min = max(xy_bounds[2], full_bounds[2])
+    y_max = min(xy_bounds[3], full_bounds[3])
+    if x_max <= x_min or y_max <= y_min:
+        return None
+
+    core_width = max(x_max - x_min, y_max - y_min)
+    vertical_edges = get_unstructured_vertical_edges(dataset)
+    z_max = _core_bottom_edge(vertical_edges[vertical_edges >= 0.0], core_width)
+    if z_max is None:
+        z_max = min(core_width, CORE_MAX_DEPTH_KM)
+    z_max = min(z_max, full_bounds[5])
+    return x_min, x_max, y_min, y_max, _earth_top_z(dataset, full_bounds[4]), z_max
 
 
-def _detect_visualization_core_clip(dataset) -> dict[str, object] | None:
+def _earth_top_z(dataset, default: float) -> float:
+    """Highest ground point: top of the non-air cells (Z positive down)."""
+    hexa_bounds = get_unstructured_air_visible_z_bounds(dataset)
+    if hexa_bounds is not None:
+        return hexa_bounds[0]
+    grid = pv.wrap(dataset)
+    if "resistivity" not in grid.cell_data:
+        return default
+    values = np.asarray(grid.cell_data["resistivity"], dtype=float)
+    earth = np.flatnonzero(np.isfinite(values) & (values > 0.0) & (values < AIR_RESISTIVITY_MIN))
+    if earth.size == 0:
+        return default
+    return float(grid.extract_cells(earth).bounds[4])
+
+
+def _detect_visualization_core_clip(dataset, station_coords=None) -> dict[str, object] | None:
     if dataset is None:
         return None
     if dataset.IsA("vtkUnstructuredGrid"):
-        x_coords, y_coords = get_unstructured_horizontal_edges(dataset)
-        logical_clip = _detect_logical_core_clip(
-            x_coords,
-            y_coords,
-            get_unstructured_vertical_edges(dataset),
-            preserve_top=True,
-        )
-        if logical_clip is not None:
-            return logical_clip
-        bounds = _detect_unstructured_core_bounds(dataset)
+        bounds = _detect_unstructured_core_bounds(dataset, station_coords)
         return {"clip_bounds": bounds} if bounds is not None else None
     if not dataset.IsA("vtkRectilinearGrid"):
         return None
@@ -638,8 +642,6 @@ def _detect_logical_core_clip(
     x_coords: np.ndarray,
     y_coords: np.ndarray,
     z_coords: np.ndarray,
-    *,
-    preserve_top: bool = False,
 ) -> dict[str, int] | None:
     x_coords = np.asarray(x_coords, dtype=float)
     y_coords = np.asarray(y_coords, dtype=float)
@@ -670,20 +672,24 @@ def _detect_logical_core_clip(
     kept_y_span = abs(
         float(y_coords[y_coords.size - 1 - clip_y_end] - y_coords[clip_y_start])
     )
-    target_depth = 0.5 * (kept_x_span + kept_y_span)
     surface_index = 0
     if np.any(z_coords >= -1e-6):
         surface_index = int(np.argmax(z_coords >= -1e-6))
-    clip_z_end = _suggest_bottom_clip_for_target_depth(
+    bottom = _core_bottom_edge(
         z_coords[surface_index:],
-        target_depth,
+        max(kept_x_span, kept_y_span),
+    )
+    clip_z_end = (
+        0
+        if bottom is None
+        else int(z_coords.size - 1 - np.searchsorted(z_coords, bottom))
     )
     return {
         "clip_x_start": clip_x_start,
         "clip_x_end": clip_x_end,
         "clip_y_start": clip_y_start,
         "clip_y_end": clip_y_end,
-        "clip_z_start": 0 if preserve_top else surface_index,
+        "clip_z_start": surface_index,
         "clip_z_end": clip_z_end,
         "core_nx": int(x_end - x_start),
         "core_ny": int(y_end - y_start),
@@ -702,27 +708,6 @@ def _bounds_for_cell_clip(
     if dataset is None:
         return None
     try:
-        if dataset.IsA("vtkUnstructuredGrid"):
-            horizontal_bounds = get_unstructured_horizontal_clip_bounds(
-                dataset,
-                clip_cells_x=(clip_x_start, clip_x_end),
-                clip_cells_y=(clip_y_start, clip_y_end),
-            )
-            if horizontal_bounds is None:
-                return dataset.GetBounds()
-            bounds = list(dataset.GetBounds())
-            bounds[:4] = horizontal_bounds
-            vertical_edges = get_unstructured_vertical_edges(dataset)
-            if vertical_edges.size >= 2:
-                z_low, z_high = _axis_extent(
-                    vertical_edges.size,
-                    (clip_z_start, clip_z_end),
-                )
-                if (clip_z_start or 0) > 0:
-                    bounds[4] = max(bounds[4], float(vertical_edges[z_low]))
-                if (clip_z_end or 0) > 0:
-                    bounds[5] = min(bounds[5], float(vertical_edges[z_high]))
-            return tuple(bounds)
         if not dataset.IsA("vtkRectilinearGrid"):
             return dataset.GetBounds()
         x_coords = _vtk_array_to_numpy(dataset.GetXCoordinates())
@@ -1470,63 +1455,72 @@ def register_visualization_callbacks(
             Output("clip-y-end", "value", allow_duplicate=True),
             Output("clip-z-start", "value", allow_duplicate=True),
             Output("clip-z-end", "value", allow_duplicate=True),
+            *[
+                Output(component_id, "value", allow_duplicate=True)
+                for component_id in CLIP_KM_INPUT_IDS
+            ],
             Output("clip-to-core-status", "children"),
             Output("clip-to-core-trigger", "data"),
         ],
-        Input("clip-to-core-button", "n_clicks"),
+        [
+            Input("clip-to-core-button", "n_clicks"),
+            Input("clip-reset-button", "n_clicks"),
+        ],
         prevent_initial_call=True,
     )
-    def clip_visualization_to_core(_n_clicks):
-        del _n_clicks
-        cache_dataset = get_runtime_state()["cache_dataset"]
-        core_clip = _detect_visualization_core_clip(cache_dataset)
+    def clip_visualization_to_core(_core_clicks, _reset_clicks):
+        del _core_clicks, _reset_clicks
+        state = get_runtime_state()
+        cache_dataset = state["cache_dataset"]
+        if cache_dataset is None:
+            raise dash.exceptions.PreventUpdate
+        unchanged_cells = [no_update] * 6
+        unchanged_km = [no_update] * 6
+        is_unstructured = cache_dataset.IsA("vtkUnstructuredGrid")
+
+        if ctx.triggered_id == "clip-reset-button":
+            if is_unstructured:
+                return (
+                    *unchanged_cells,
+                    *_rounded_km_bounds(cache_dataset.GetBounds()),
+                    "",
+                    no_update,
+                )
+            return (0, 0, 0, 0, 0, 0, *unchanged_km, "", no_update)
+
+        station_dataset = _pick_profile_dataset(state["model_data"], state["obs_data"])
+        station_coords = (
+            station_dataset.coordinates
+            if station_dataset is not None and station_dataset.stations
+            else None
+        )
+        core_clip = _detect_visualization_core_clip(cache_dataset, station_coords)
         if core_clip is None:
-            return (
-                no_update,
-                no_update,
-                no_update,
-                no_update,
-                no_update,
-                no_update,
-                "Не удалось детерминировать ядро по сетке модели.",
-                no_update,
+            message = (
+                "Ядро для этой сетки не определено — задайте границы вручную."
+                if is_unstructured
+                else "Не удалось детерминировать ядро по сетке модели."
             )
+            return (*unchanged_cells, *unchanged_km, message, no_update)
 
         if "clip_bounds" in core_clip:
-            bounds = list(core_clip["clip_bounds"])
-            vertical_clip = _unstructured_vertical_clip_counts(
-                get_unstructured_vertical_edges(cache_dataset),
-                bounds[4],
-                bounds[5],
+            bounds = core_clip["clip_bounds"]
+            source = (
+                "по пикетам"
+                if _station_core_xy_bounds(station_coords) is not None
+                else "по сетке"
             )
-            render_bounds = list(bounds)
-            if vertical_clip is None:
-                clip_z_start = 0
-                clip_z_end = 0
-            else:
-                clip_z_start, clip_z_end, bounds[4], bounds[5] = vertical_clip
-                full_bounds = cache_dataset.GetBounds()
-                render_bounds[4] = float(full_bounds[4])
-                render_bounds[5] = float(full_bounds[5])
             status_text = (
-                "Обрезка DHexa до ядра: "
+                f"Ядро ({source}): "
                 f"X {bounds[0]:.1f}…{bounds[1]:.1f} км, "
                 f"Y {bounds[2]:.1f}…{bounds[3]:.1f} км, "
                 f"Z {bounds[4]:.1f}…{bounds[5]:.1f} км."
             )
             return (
-                0,
-                0,
-                0,
-                0,
-                clip_z_start,
-                clip_z_end,
+                *unchanged_cells,
+                *_rounded_km_bounds(bounds),
                 status_text,
-                {
-                    "token": time.time_ns(),
-                    "dataset_id": id(cache_dataset),
-                    "bounds": render_bounds,
-                },
+                no_update,
             )
 
         status_text = (
@@ -1542,8 +1536,37 @@ def register_visualization_callbacks(
             core_clip["clip_y_end"],
             core_clip["clip_z_start"],
             core_clip["clip_z_end"],
+            *unchanged_km,
             status_text,
             time.time_ns(),
+        )
+
+    @app.callback(
+        [
+            Output("clip-cells-block", "style"),
+            Output("clip-km-block", "style"),
+            *[
+                Output(component_id, "value", allow_duplicate=True)
+                for component_id in CLIP_KM_INPUT_IDS
+            ],
+            Output("clip-km-dataset-id", "data"),
+        ],
+        Input("model-file-info", "children"),
+        State("clip-km-dataset-id", "data"),
+        prevent_initial_call=True,
+    )
+    def sync_clip_km_block(_model_file_info, known_dataset_id):
+        del _model_file_info
+        cache_dataset = get_runtime_state()["cache_dataset"]
+        if cache_dataset is None or id(cache_dataset) == known_dataset_id:
+            raise dash.exceptions.PreventUpdate
+        if not cache_dataset.IsA("vtkUnstructuredGrid"):
+            return ({}, {"display": "none"}, *[None] * 6, id(cache_dataset))
+        return (
+            {"display": "none"},
+            {},
+            *_rounded_km_bounds(cache_dataset.GetBounds()),
+            id(cache_dataset),
         )
 
     @app.callback(
@@ -1566,6 +1589,7 @@ def register_visualization_callbacks(
             Input("clip-z-end", "value"),
             Input("clip-to-core-trigger", "data"),
             Input("hide-air-cells-checkbox", "value"),
+            *[Input(component_id, "value") for component_id in CLIP_KM_INPUT_IDS],
         ],
     )
     def populate_axis_style_controls(
@@ -1578,33 +1602,16 @@ def register_visualization_callbacks(
         clip_z_end,
         _clip_to_core_trigger,
         hide_air_cells,
+        *clip_km_values,
     ):
-        del _model_file_info
+        del _model_file_info, _clip_to_core_trigger
         cache_dataset = get_runtime_state()["cache_dataset"]
         if cache_dataset is None:
             return (no_update, no_update, no_update, no_update, no_update, no_update, no_update)
         try:
-            bounds = (
-                _clip_to_core_trigger.get("bounds")
-                if (
-                    isinstance(_clip_to_core_trigger, dict)
-                    and _clip_to_core_trigger.get("dataset_id") == id(cache_dataset)
-                )
-                else None
-            )
-            if bounds is not None and cache_dataset.IsA("vtkUnstructuredGrid"):
-                bounds = list(bounds)
-                vertical_edges = get_unstructured_vertical_edges(cache_dataset)
-                if vertical_edges.size >= 2:
-                    z_low, z_high = _axis_extent(
-                        vertical_edges.size,
-                        (clip_z_start, clip_z_end),
-                    )
-                    if (clip_z_start or 0) > 0:
-                        bounds[4] = max(bounds[4], float(vertical_edges[z_low]))
-                    if (clip_z_end or 0) > 0:
-                        bounds[5] = min(bounds[5], float(vertical_edges[z_high]))
-            if bounds is None:
+            if cache_dataset.IsA("vtkUnstructuredGrid"):
+                bounds = _km_clip_bounds(clip_km_values) or cache_dataset.GetBounds()
+            else:
                 bounds = _bounds_for_cell_clip(
                     cache_dataset,
                     clip_x_start=clip_x_start,
@@ -1708,6 +1715,7 @@ def register_visualization_callbacks(
             Input("active-profile-store", "data"),
             Input("profile-stations-info", "children"),
             Input("clip-to-core-trigger", "data"),
+            *[Input(component_id, "value") for component_id in CLIP_KM_INPUT_IDS],
         ],
     )
     def update_visualization(
@@ -1748,8 +1756,9 @@ def register_visualization_callbacks(
         active_profile,
         _profile_stations_info,
         _clip_to_core_trigger,
+        *clip_km_values,
     ):
-        del _model_file_info, _profile_stations_info
+        del _model_file_info, _profile_stations_info, _clip_to_core_trigger
         field_name = None
         data_type = "Point"
 
@@ -1793,11 +1802,8 @@ def register_visualization_callbacks(
                 resolved_profile_direction = "x" if x_span >= y_span else "y"
 
         clip_bounds = (
-            _clip_to_core_trigger.get("bounds")
-            if (
-                isinstance(_clip_to_core_trigger, dict)
-                and _clip_to_core_trigger.get("dataset_id") == id(cache_dataset)
-            )
+            _km_clip_bounds(clip_km_values)
+            if cache_dataset is not None and cache_dataset.IsA("vtkUnstructuredGrid")
             else None
         )
         payload = create_vtk_visualization(

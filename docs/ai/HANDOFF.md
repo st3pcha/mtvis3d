@@ -1,5 +1,22 @@
 # HANDOFF
 
+## Checkpoint 2026-09-29 - FEMTIC km clipping and core detection
+
+- Spec: `docs/ai/FEATURE_SPEC_FEMTIC_CLIP.md`. Branch `femtic-km-clipping`.
+- Unstructured (FEMTIC DHEXA/tetra) grids now use km clip fields
+  (`clip-km-{x,y,z}-{min,max}`) instead of hidden cell-count fields; whole cells
+  are kept if they reach into the box in X/Y and have their centre inside in Z
+  (`vtk_render.clip_unstructured_by_box_overlap`).
+- "Обрезать до ядра": FEMTIC X/Y from stations (+10 % of the longer side) or
+  from the most common hexa cell size; tetra without stations → message.
+  Z bottom for ModEM and FEMTIC = `min(W, 150 km, L15)` snapped to the nearest layer
+  edge (`_core_bottom_edge`). ModEM X/Y and top unchanged. New "Сбросить".
+- `result_0_iter9.vtk`: core X −207.9…96.1, Y −57.4…150.6, Z bottom 177.9 km;
+  370169 → 308590 cells. Tests: visualization callbacks/vtk_render/layout
+  58 passed; encoding scan clean; app import registers the new callbacks.
+- Not done: browser/UI acceptance (manual); top-of-model rule for ModEM files
+  with negative origin_z (postponed by the user).
+
 ## Checkpoint 2026-09-12 - Regular geographic relief exact-point sampling
 
 - Regular geographic relief now projects every retained lon/lat source node to
