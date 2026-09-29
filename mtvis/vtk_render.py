@@ -4090,8 +4090,8 @@ def create_matplotlib_colorbar(
 ):
     # Drawn as SVG at its display size, so 10 pt text shows as ~13 px on screen
     # in the same sans-serif font as the 3D axes labels.
-    fig = plt.figure(figsize=(1.2, 6.0), facecolor="white")
-    ax = fig.add_axes([0.15, 0.05, 0.25, 0.9])
+    fig = plt.figure(figsize=(1.0, 4.2), facecolor="white")
+    ax = fig.add_axes([0.15, 0.05, 0.21, 0.9])
 
     cmap = make_matplotlib_cmap(colormap_name, reverse=invert_colors)
     if cmap is None:

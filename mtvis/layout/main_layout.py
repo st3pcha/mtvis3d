@@ -54,14 +54,8 @@ _INFO_BOX_STYLE = {
     "lineHeight": "1.5",
     "color": "#374151",
 }
-# Soft tones of the three load buttons (bg, hover, border, text): the only
-# coloured accent of the visualization sidebar.
-_SOFT_BUTTON_TONES = {
-    "model": ("#E8F0FB", "#DCE7F8", "#D3E0F4", "#34507A"),
-    "observed": ("#E6F4EE", "#D8EDE3", "#CFE6DA", "#2F6650"),
-    "modelled": ("#F8EEE2", "#F2E3D1", "#EEDCC6", "#7A5A3A"),
-    "neutral": ("#F4F5F7", "#E9ECEF", "#E3E6EA", "#495057"),
-}
+# Muted green accent of the visualization sidebar (checkboxes, secondary buttons).
+_VIS_ACCENT = "#3b7d68"
 _UPLOAD_WRAPPER_STYLE = {
     "width": "100%",
     "border": "none",
@@ -78,7 +72,7 @@ def _vis_section(value, title, icon, children):
         children=[
             dmc.AccordionControl(
                 title,
-                icon=DashIconify(icon=icon, width=18, color="#6b7280"),
+                icon=DashIconify(icon=icon, width=18, color=_VIS_ACCENT),
             ),
             dmc.AccordionPanel(dmc.Stack(children, gap="md")),
         ],
@@ -94,23 +88,10 @@ def _checkbox(component_id, option_value, label, checked=False):
             value=option_value,
             label=label,
             size="xs",
-            color="gray.7",
+            color=_VIS_ACCENT,
             styles={"label": {"fontSize": "var(--mantine-font-size-sm)"}},
         ),
     )
-
-
-def _soft_button_styles(tone):
-    bg, hover, border, text = _SOFT_BUTTON_TONES[tone]
-    return {
-        "root": {
-            "--button-bg": bg,
-            "--button-hover": hover,
-            "--button-color": text,
-            "--button-bd": f"1px solid {border}",
-            "fontWeight": 500,
-        }
-    }
 
 
 def _field_caption(text):
@@ -196,11 +177,12 @@ def _upload_button(component_id, label, extensions, accept, multiple, tone):
         accept=accept,
         children=dmc.Button(
             label,
-            variant="filled",
+            variant="default",
             fullWidth=True,
             justify="space-between",
             rightSection=dmc.Text(extensions, size="xs", style={"opacity": 0.65}),
-            styles=_soft_button_styles(tone),
+            # Colours: mtvis/assets/visualization_tab.css
+            className=f"vis-load-btn vis-load-btn--{tone}",
         ),
         style=_UPLOAD_WRAPPER_STYLE,
     )
@@ -216,7 +198,8 @@ def _path_input(component_id, label, placeholder):
         rightSection=dmc.ActionIcon(
             DashIconify(icon="tabler:arrow-right", width=16),
             id=f"{component_id}-btn",
-            variant="default",
+            variant="light",
+            color=_VIS_ACCENT,
             size="md",
         ),
     )
@@ -770,9 +753,9 @@ def build_app_layout(
                 dmc.Button(
                     "Очистить все данные",
                     id="vis-clear-loaded-data",
-                    variant="filled",
                     fullWidth=True,
-                    styles=_soft_button_styles("neutral"),
+                    variant="default",
+                    className="vis-load-btn vis-load-btn--neutral",
                 ),
                 dcc.Location(id="vis-reset-location", refresh=True),
                 dmc.Group(
@@ -802,13 +785,15 @@ def build_app_layout(
                         dmc.Button(
                             "Обрезать до ядра",
                             id="clip-to-core-button",
-                            variant="default",
+                            variant="light",
+                            color=_VIS_ACCENT,
                             size="xs",
                         ),
                         dmc.Button(
                             "Сбросить",
                             id="clip-reset-button",
-                            variant="default",
+                            variant="light",
+                            color=_VIS_ACCENT,
                             size="xs",
                         ),
                     ],
@@ -1114,6 +1099,7 @@ def build_app_layout(
                             ],
                             value="dark",
                             fullWidth=True,
+                            color=_VIS_ACCENT,
                         ),
                     ]
                 ),
@@ -1183,7 +1169,8 @@ def build_app_layout(
                         dmc.Button(
                             "Модель (.vtk)",
                             id="download-model-vtk-button",
-                            variant="default",
+                            variant="light",
+                            color=_VIS_ACCENT,
                             size="xs",
                             fullWidth=True,
                             disabled=True,
@@ -1192,7 +1179,8 @@ def build_app_layout(
                         dmc.Button(
                             "Пункты (.vtk)",
                             id="download-sites-vtk-button",
-                            variant="default",
+                            variant="light",
+                            color=_VIS_ACCENT,
                             size="xs",
                             fullWidth=True,
                             disabled=True,
@@ -1221,6 +1209,7 @@ def build_app_layout(
                                 {"label": "X — восток", "value": "east_north"},
                             ],
                             fullWidth=True,
+                            color=_VIS_ACCENT,
                         ),
                         dmc.Text(
                             "Учитывается при следующей загрузке файлов.",
@@ -1240,7 +1229,11 @@ def build_app_layout(
                 variant="separated",
                 radius="md",
                 styles={
-                    "item": {"backgroundColor": "#ffffff", "border": "1px solid #e5e7eb"},
+                    "item": {
+                        "backgroundColor": "#ffffff",
+                        "border": "1px solid #d5dbe1",
+                        "boxShadow": "0 1px 2px rgba(16, 24, 40, 0.05)",
+                    },
                     "control": {"paddingLeft": "16px", "paddingRight": "16px"},
                     "content": {"padding": "4px 16px 18px"},
                 },
@@ -1274,10 +1267,12 @@ def build_app_layout(
             children=[
                 dmc.Text("Выбор профиля", fw=600, mb=4),
                 dmc.Text(
-                    "Щелкайте по пикетам, чтобы добавить вершины профиля, или "
-                    "нарисуйте ломаную инструментом «Draw open path». Профиль и "
-                    "ширина коридора используются также во вкладках «2D срезы», "
-                    "«Псевдоразрезы» и при обрезке 3D-модели.",
+                    "Постройте профиль на карте: последовательно щелкайте по пунктам "
+                    "МТЗ — каждый щелчок добавляет вершину ломаной, — или нарисуйте "
+                    "линию вручную инструментом «Draw open path» на панели над картой. "
+                    "Пункты МТЗ, попадающие в коридор заданной ширины, проецируются "
+                    "на профиль. Профиль используется во вкладках «2D срезы» и "
+                    "«Псевдоразрезы», а также для обрезки 3D-модели.",
                     size="xs",
                     c="dimmed",
                     mb="xs",
@@ -1312,15 +1307,17 @@ def build_app_layout(
                             w=200,
                         ),
                         dmc.Button(
-                            "Удалить последнюю точку",
+                            "Удалить последнюю вершину",
                             id="profile-selection-undo-button",
-                            variant="default",
+                            variant="light",
+                            color=_VIS_ACCENT,
                             leftSection=DashIconify(icon="tabler:arrow-back-up", width=16),
                         ),
                         dmc.Button(
                             "Очистить профиль",
                             id="profile-selection-clear-button",
-                            variant="default",
+                            variant="light",
+                            color=_VIS_ACCENT,
                             leftSection=DashIconify(icon="tabler:trash", width=16),
                         ),
                     ],
