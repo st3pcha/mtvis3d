@@ -3,6 +3,7 @@ import dash_mantine_components as dmc
 from dash_iconify import DashIconify
 import dash_vtk
 import numpy as np
+from mtvis.color_scales import SCALE_OPTIONS
 from mtvis.error_policy import ERROR_COMPONENTS
 from mtvis.vtk_render import FACING_AXES_DEFAULT_PERCENTS
 
@@ -642,17 +643,7 @@ def build_app_layout(
             ],
         )
 
-    colormap_options = [
-        {"label": "Rainbow Desaturated", "value": "Rainbow Desaturated"},
-        {"label": "jet", "value": "jet"},
-        {"label": "Cool to Warm (Extended)", "value": "Cool to Warm (Extended)"},
-        {"label": "BuRd", "value": "BuRd"},
-        {"label": "nic_Edge", "value": "nic_Edge"},
-        {"label": "Rainbow Blended Grey", "value": "Rainbow Blended Grey"},
-        {"label": "erdc_rainbow_bright", "value": "erdc_rainbow_bright"},
-        {"label": "erdc_rainbow_dark", "value": "erdc_rainbow_dark"},
-        {"label": "Spectral_lowBlue", "value": "Spectral_lowBlue"},
-    ]
+    colormap_options = [dict(option) for option in SCALE_OPTIONS]
 
     def _axis_settings_block(block_id, children, style=None):
         return html.Div(

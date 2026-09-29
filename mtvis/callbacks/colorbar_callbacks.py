@@ -90,14 +90,11 @@ def register_colorbar_callbacks(app, logger):
         State("colorscale-stops", "data"),
         prevent_initial_call=True,
     )
-    def sync_stops_on_cmap_or_reset(cmap_name, _reset_clicks, stops):
-        cmap = cmap_name or "rainbow_new"
-        target = plotly_views.CMAP_DEFAULT_NODES.get(cmap, [0.0, 1.0])
-        ctx = callback_context
-        trigger = ctx.triggered[0]["prop_id"].split(".")[0] if ctx.triggered else ""
-        if trigger == "reset-nodes":
-            return target
-        return plotly_views.remap_stops(stops, len(target))
+    def sync_stops_on_cmap_or_reset(cmap_name, _reset_clicks, _stops):
+        # Scales differ in node count and spacing, so a new scale (like
+        # «Сбросить узлы») starts from its own default nodes.
+        base = plotly_views.get_custom_color_map(cmap_name)
+        return [node for node, _ in base]
 
     @app.callback(
         Output("colorbar-editor", "figure"),
@@ -116,15 +113,12 @@ def register_colorbar_callbacks(app, logger):
         Input("colorbar-editor", "relayoutData"),
         State("colorscale-stops", "data"),
         State("colorscale-name", "value"),
+        State("invert-colors", "checked"),
         prevent_initial_call=True,
     )
-    def on_colorbar_drag(relayout, stops, cmap_name):
+    def on_colorbar_drag(relayout, stops, cmap_name, invert):
         if not relayout:
             raise dash.exceptions.PreventUpdate
-
-        cmap = cmap_name or "rainbow_new"
-        target = plotly_views.CMAP_DEFAULT_NODES.get(cmap, [0.0, 1.0])
-        interior_len = len(target) - 2
 
         moved = {}
         for key, value in relayout.items():
@@ -140,16 +134,11 @@ def register_colorbar_callbacks(app, logger):
         if not moved:
             raise dash.exceptions.PreventUpdate
 
-        prev_full = plotly_views.remap_stops(stops, len(target))
-        eps = max(1e-6, 1.0 / (5000 * max(1, interior_len)))
-        full = prev_full.copy()
-
-        for idx, new_x in moved.items():
-            j = idx + 1
-            left = full[j - 1]
-            right = full[j + 1]
-            full[j] = min(max(new_x, left + eps), right - eps)
-
+        full = plotly_views.move_colorscale_nodes(
+            stops, cmap_name, moved, invert=bool(invert)
+        )
+        if full is None:
+            raise dash.exceptions.PreventUpdate
         return full
 
     @app.callback(

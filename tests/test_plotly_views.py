@@ -4,18 +4,10 @@ from mtvis import plotly_views
 from mtvis.mt_data_structures import MTDataset, StationData
 
 
-def test_remap_stops_changes_length():
-    old_stops = [0.0, 0.5, 1.0]
-    remapped = plotly_views.remap_stops(old_stops, 5)
-    assert len(remapped) == 5
-    assert remapped[0] == 0.0
-    assert remapped[-1] == 1.0
-
-
-def test_get_custom_color_map_invert_keeps_nodes():
+def test_get_custom_color_map_invert_mirrors_scale():
     normal = plotly_views.get_custom_color_map("RdBl")
     inverted = plotly_views.get_custom_color_map("RdBl", invert=True)
-    assert [n for n, _ in normal] == [n for n, _ in inverted]
+    assert [n for n, _ in inverted] == [1.0 - n for n, _ in reversed(normal)]
     assert [c for _, c in normal] == list(reversed([c for _, c in inverted]))
 
 

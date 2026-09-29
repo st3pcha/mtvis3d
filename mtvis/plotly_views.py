@@ -4,65 +4,46 @@ from pathlib import Path
 import numpy as np
 import plotly.graph_objects as go
 
+from mtvis import color_scales
 from mtvis.mt_data_structures import ordered_component_names
 from mtvis.dhexa_planner import cuboid_plan_view_polygon
 
 
+DEFAULT_COLORSCALE = "rainbow_new"
+
+
+def _sanitize_nodes(nodes, count: int) -> list[float] | None:
+    """Возрастающие узлы 0..1 длины count или None, если узлы не подходят."""
+    try:
+        values = np.clip(np.asarray(nodes, dtype=float), 0.0, 1.0)
+    except (TypeError, ValueError):
+        return None
+    if values.ndim != 1 or values.size != count or not np.all(np.isfinite(values)):
+        return None
+    values = np.sort(values)
+    values[0], values[-1] = 0.0, 1.0
+    return values.tolist()
+
+
 def get_custom_color_map(
-    name: str, nodes: list[float] | None = None, invert: bool = False
+    name: str | None, nodes: list[float] | None = None, invert: bool = False
 ):
-    def normalize_stops_for_colormap(
-        stops: list[float], target_len: int
-    ) -> list[float]:
-        stops = sorted(np.clip(stops or [0.0, 1.0], 0, 1))
-        old_len = len(stops)
-        if old_len == target_len:
-            return stops
-        xi = np.linspace(0, 1, old_len)
-        xj = np.linspace(0, 1, target_len)
-        return np.interp(xj, xi, stops).tolist()
+    """Plotly-шкала [(узел, цвет), ...] из mtvis.color_scales.
 
-    if name == "rainbow_new":
-        c_list = [
-            "rgb(171,18,18)",
-            "rgb(255,125,86)",
-            "rgb(255,183,48)",
-            "rgb(254,255,110)",
-            "rgb(188,221,122)",
-            "rgb(153,255,255)",
-            "rgb(105,175,207)",
-            "rgb(43,72,145)",
-            "rgb(13,20,101)",
-            "rgb(105,34,141)",
-        ]
-        default_nodes = [0.0, 0.11, 0.22, 0.33, 0.44, 0.55, 0.66, 0.77, 0.88, 1.0]
-    elif name == "RdBl":
-        c_list = [
-            "rgb(98,22,3)",
-            "rgb(192,16,70)",
-            "rgb(249,196,211)",
-            "rgb(255,255,255)",
-            "rgb(170,217,229)",
-            "rgb(46,90,162)",
-            "rgb(29,3,97)",
-        ]
-        default_nodes = [0.0, 0.17, 0.34, 0.5, 0.67, 0.84, 1.0]
-    else:
-        c_list = ["rgb(0,0,0)", "rgb(255,255,255)"]
-        default_nodes = [0.0, 1.0]
-
-    if nodes is None:
-        nodes = default_nodes
-    nodes = np.clip(nodes, 0, 1).tolist()
-
+    Узлы хранятся для неинвертированной шкалы. Узлы другой длины (например,
+    от прежней шкалы) заменяются узлами шкалы по умолчанию. Инверсия зеркалит
+    шкалу целиком, как reversed() у matplotlib-шкалы 3D-вида.
+    """
+    if name not in color_scales.SCALES:
+        name = DEFAULT_COLORSCALE
+    colors = color_scales.scale_colors(name)
+    checked_nodes = _sanitize_nodes(nodes, len(colors)) if nodes is not None else None
+    if checked_nodes is None:
+        checked_nodes = color_scales.default_nodes(name)
     if invert:
-        c_list = list(reversed(c_list))
-
-    nodes = sorted(np.clip(nodes, 0, 1).tolist())
-    if len(nodes) != len(c_list):
-        nodes = np.linspace(0, 1, len(c_list)).tolist()
-    nodes = normalize_stops_for_colormap(nodes, len(c_list))
-    return list(zip(nodes, c_list))
+        checked_nodes = [1.0 - node for node in reversed(checked_nodes)]
+        colors = list(reversed(colors))
+    return list(zip(checked_nodes, colors))
 
 
 def make_colorbar_editor_figure(colors: List[str], nodes: list[float]):
@@ -124,21 +105,35 @@ def make_colorbar_editor_figure(colors: List[str], nodes: list[float]):
     return fig
 
 
-CMAP_DEFAULT_NODES = {
-    "rainbow_new": [0.0, 0.11, 0.22, 0.33, 0.44, 0.55, 0.66, 0.77, 0.88, 1.0],
-    "RdBl": [0.0, 0.17, 0.34, 0.50, 0.67, 0.84, 1.0],
-}
+CMAP_DEFAULT_NODES = {name: color_scales.default_nodes(name) for name in color_scales.SCALES}
 
 
-def remap_stops(old_stops: list[float], new_len: int) -> list[float]:
-    if not old_stops:
-        return np.linspace(0, 1, new_len).tolist()
-    old = sorted(float(x) for x in old_stops)
-    if len(old) == new_len:
-        return old
-    xi = np.linspace(0, 1, len(old))
-    xj = np.linspace(0, 1, new_len)
-    return np.interp(xj, xi, old).tolist()
+def move_colorscale_nodes(
+    stops: list[float] | None,
+    name: str | None,
+    moved: dict[int, float],
+    invert: bool = False,
+) -> list[float] | None:
+    """Узлы шкалы после перетаскивания линий редактора (или None).
+
+    moved - {индекс линии: новая позиция}; линия i редактора - это
+    внутренний узел i + 1 отображаемой (возможно, инвертированной) шкалы.
+    Индексы вне шкалы (устаревшие после смены шкалы) пропускаются.
+    """
+    stored = [node for node, _ in get_custom_color_map(name, nodes=stops)]
+    shown = [node for node, _ in get_custom_color_map(name, nodes=stops, invert=invert)]
+    last = len(shown) - 1
+    eps = max(1e-6, 1.0 / (5000 * max(1, last - 1)))
+    changed = False
+    for index in sorted(moved):
+        if not 0 <= index < last - 1 or not np.isfinite(moved[index]):
+            continue
+        j = index + 1
+        shown[j] = min(max(float(moved[index]), shown[j - 1] + eps), shown[j + 1] - eps)
+        # Only the moved node changes, so untouched nodes keep exact values.
+        stored[last - j if invert else j] = 1.0 - shown[j] if invert else shown[j]
+        changed = True
+    return stored if changed else None
 
 
 import logging
