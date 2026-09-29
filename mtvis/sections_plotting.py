@@ -968,7 +968,7 @@ def _add_profile_station_markers(
                 "line": {"width": 2, "color": "white"},
                 "standoff": 0,
             },
-            name="\u0421\u0442\u0430\u043d\u0446\u0438\u0438 MT",
+            name="Пункты МТЗ",
             hovertemplate=(
                 "<b>%{customdata}</b><br>"
                 "<b>\u0420\u0430\u0441\u0441\u0442\u043e\u044f\u043d\u0438\u0435:</b> %{x:.2f} \u043a\u043c<extra></extra>"
@@ -2184,7 +2184,7 @@ def _build_unstructured_profile_heatmap_figure(
         f"\u2705 {status_name} heatmap: {profile_distances.size} "
         f"\u0442\u043e\u0447\u0435\u043a \u043f\u0440\u043e\u0444\u0438\u043b\u044f, "
         f"{depth_edges.size - 1} {depth_count_label}, "
-        f"{len(ordered_profile_stations)} \u0441\u0442\u0430\u043d\u0446\u0438\u0439"
+        f"{len(ordered_profile_stations)} пунктов МТЗ"
     )
     return fig, status
 

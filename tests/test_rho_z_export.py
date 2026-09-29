@@ -106,3 +106,18 @@ def test_slice_tab_has_station_select_and_download():
     for component_id in ("export-depth-station", "export-depth-res", "export-depth-download"):
         assert component_id in text
     assert "станицей" not in text
+
+
+def test_2d_slice_station_markers_are_named_mt_sites():
+    import plotly.graph_objects as go
+
+    fig = go.Figure()
+    sections_plotting._add_profile_station_markers(
+        fig,
+        heatmap_data=np.ones((2, 2)),
+        x_cell_edges=np.array([0.0, 1.0, 2.0]),
+        y_cell_edges=np.array([0.0, 1.0, 2.0]),
+        station_distances=np.array([0.5]),
+        ordered_profile_stations=[_station("A", 0.5, 0.0)],
+    )
+    assert fig.data[0].name == "Пункты МТЗ"
