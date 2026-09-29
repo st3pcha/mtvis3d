@@ -1,3 +1,4 @@
+import functools
 import math
 
 import numpy as np
@@ -258,6 +259,89 @@ _DEFAULT_PUBLICATION_AXIS_EDGES = {
     "z_edges": ["back_left"],
 }
 _DEFAULT_PUBLICATION_AXIS_LABELS = ["Y, km", "X, km", "Z, km"]
+
+AXES_MODE_LEGACY = "legacy"
+AXES_MODE_NATIVE = "native"
+AXES_MODE_FACING = "facing"
+AXES_MODE_OFF = "off"
+AXES_MODES = (AXES_MODE_LEGACY, AXES_MODE_FACING, AXES_MODE_NATIVE, AXES_MODE_OFF)
+# These modes render in a north/east/down frame. It is right-handed with Z down,
+# so the map is not mirrored and scene coordinates equal the displayed
+# X=north, Y=east, Z=depth values that the axes print.
+_NORTH_EAST_DOWN_AXES_MODES = {AXES_MODE_NATIVE, AXES_MODE_FACING, AXES_MODE_OFF}
+_NORTH_EAST_DOWN_AXIS_TITLES = ["X, km", "Y, km", "Z, km"]
+MODEL_SURFACE_REPRESENTATION_ID = "vtk-model-surface"
+# (frame and tick color, grid color). WebGL draws every line 1 px wide, so the
+# tone is the only way to make the axes look lighter.
+AXES_LINE_TONES = {
+    "light": ([0.4, 0.4, 0.4], [0.82, 0.82, 0.82]),
+    "dark": ([0.0, 0.0, 0.0], [0.6, 0.6, 0.6]),
+}
+DEFAULT_AXES_LINE_TONE = "dark"
+# Grid lines on a wall coincide with the model's outer faces and cell edges and
+# z-fight with them (dashed grey/black lines); they are moved this share of the
+# box diagonal outward from the wall.
+_GRID_WALL_OFFSET_PER_DIAGONAL = 1e-3
+
+
+def axes_line_colors(tone) -> tuple[list, list]:
+    return AXES_LINE_TONES.get(tone, AXES_LINE_TONES[DEFAULT_AXES_LINE_TONE])
+
+
+def normalize_axes_mode(axes_mode) -> str:
+    return axes_mode if axes_mode in AXES_MODES else AXES_MODE_FACING
+
+
+def compute_start_camera(
+    bounds,
+    *,
+    north_east_down: bool = False,
+) -> tuple[list[float], list[float]]:
+    """Start camera in scene coordinates for (east, north, depth) model bounds.
+
+    The view is from south-west and above. dash_vtk pairs the position with
+    focal point [0, 0, 0] and then resets the camera to the scene bounds.
+    """
+    xmin, xmax, ymin, ymax, zmin, zmax = [float(value) for value in bounds]
+    x_span = max(xmax - xmin, 1.0)
+    y_span = max(ymax - ymin, 1.0)
+    z_span = max(zmax - zmin, 1.0)
+    horizontal_span = max(x_span, y_span)
+    center_x = 0.5 * (xmin + xmax)
+    center_y = 0.5 * (ymin + ymax)
+    height = zmin - 0.35 * max(horizontal_span, z_span)
+
+    if north_east_down:
+        camera_position = [center_y - 1.1 * y_span, center_x - 0.4 * x_span, height]
+    else:
+        # The mirrored east axis puts west at +X in scene coordinates.
+        camera_position = [center_x + 0.4 * x_span, center_y - 1.1 * y_span, height]
+    return camera_position, [0.0, 0.0, -1.0]
+
+
+def _native_cube_axes_props(enabled: bool, style: dict | None) -> dict:
+    """GeometryRepresentation props for the built-in vtk.js cube axes."""
+    if not enabled:
+        return {"showCubeAxes": False}
+    style = style or {}
+    title_size = _coerce_float_setting(style.get("title_font_size"), 11.0, 6.0, 72.0)
+    tick_size = _coerce_float_setting(style.get("tick_font_size"), 11.0, 6.0, 72.0)
+    text_style = {
+        "fontColor": "black",
+        "fontStyle": "normal",
+        "fontFamily": "Helvetica, Arial, sans-serif",
+    }
+    return {
+        "showCubeAxes": True,
+        "cubeAxesStyle": {
+            "axisLabels": _NORTH_EAST_DOWN_AXIS_TITLES,
+            "gridLines": False,
+            "axisTextStyle": {**text_style, "fontSize": title_size},
+            "tickTextStyle": {**text_style, "fontSize": tick_size},
+            "tickLabelPixelOffset": round(0.9 * tick_size),
+            "axisTitlePixelOffset": round(2.7 * tick_size + 0.5 * title_size),
+        },
+    }
 
 
 def _format_axis_tick_label(value: float) -> str:
@@ -857,6 +941,15 @@ def _mirror_east_coordinates_for_visualization(coords, *, center_x: float):
     mirrored[..., 0] = 2.0 * float(center_x) - mirrored[..., 0]
     return mirrored
 
+
+def _swap_east_north_for_visualization(coords):
+    arr = np.asarray(coords, dtype=float)
+    if arr.size == 0 or arr.ndim < 2 or arr.shape[-1] < 2:
+        return arr
+    swapped = np.array(arr, dtype=float, copy=True)
+    swapped[..., [0, 1]] = arr[..., [1, 0]]
+    return swapped
+
 import logging
 import dash_vtk
 import vtk
@@ -1122,6 +1215,7 @@ def _vtk_visualization_payload(
     legend_children=None,
     status_children=None,
     bounds=None,
+    north_east_down=False,
 ):
     return {
         "scene_children": scene_children or [],
@@ -1129,6 +1223,7 @@ def _vtk_visualization_payload(
         "legend_children": legend_children or [],
         "status_children": status_children or [],
         "bounds": bounds,
+        "north_east_down": bool(north_east_down),
     }
 
 
@@ -1587,14 +1682,30 @@ def create_publication_axes_system(
             },
         }
 
+        # Move each wall's lines outward so they do not z-fight with model faces.
+        wall_offset = _GRID_WALL_OFFSET_PER_DIAGONAL * math.dist(
+            (xmin, ymin, zmin), (xmax, ymax, zmax)
+        )
+        wall_shifts = {
+            "bottom": (2, wall_offset),
+            "top": (2, -wall_offset),
+            "front": (1, -wall_offset),
+            "back": (1, wall_offset),
+            "left": (0, -wall_offset),
+            "right": (0, wall_offset),
+        }
         for wall in grid_walls:
             if wall in wall_configs:
+                shift_axis, shift = wall_shifts[wall]
                 for axis_name, values, point_gen, condition in wall_configs[wall][
                     "loops"
                 ]:
                     for val in values:
                         if condition(val):
-                            grid_points.extend(point_gen(val))
+                            line_points = point_gen(val)
+                            line_points[shift_axis] += shift
+                            line_points[shift_axis + 3] += shift
+                            grid_points.extend(line_points)
                             grid_lines.extend([2, pid, pid + 1])
                             pid += 2
 
@@ -1758,16 +1869,8 @@ def create_3d_text_label(
 
     text_direction: 'horizontal', 'vertical_y', 'vertical_z'
     """
-    text_source = vtk.vtkVectorText()
-    text_source.SetText(text)
-    text_source.Update()
-
-    triangulate = vtk.vtkTriangleFilter()
-    triangulate.SetInputConnection(text_source.GetOutputPort())
-    triangulate.Update()
-
     decimate = vtk.vtkDecimatePro()
-    decimate.SetInputConnection(triangulate.GetOutputPort())
+    decimate.SetInputData(_text_polydata(text))
     decimate.SetTargetReduction(decimation_factor)
     decimate.PreserveTopologyOn()
     decimate.Update()
@@ -2262,6 +2365,617 @@ def create_axis_labels_3d(
         return []
 
 
+# Sizes are percents of the box diagonal. The camera is reset to fit the box,
+# so a percent gives the same on-screen size for any model, unit scale or cut.
+FACING_AXES_DEFAULT_PERCENTS = {
+    "label_size_pct": 1.6,
+    "number_size_pct": 1.6,
+    "tick_length_pct": 1.0,
+    "gap_pct": 0.8,
+}
+_FACING_AXES_TARGET_TICKS = 5
+_FACING_AXES_MAX_TICKS = 200
+# vtk.js resetCamera: distance = (diagonal / 2) / sin(view angle / 2), angle 30 deg.
+_RESET_CAMERA_DISTANCE_PER_DIAGONAL = 0.5 / math.sin(math.radians(15.0))
+
+
+def _unit_vector(vector) -> np.ndarray:
+    vector = np.asarray(vector, dtype=float)
+    norm = float(np.linalg.norm(vector))
+    return vector / norm if norm > 1e-12 else np.zeros_like(vector)
+
+
+_SANS_FONT_FAMILIES = ("Arial", "Helvetica", "Liberation Sans", "DejaVu Sans")
+# Height of a vtkVectorText digit; sans glyphs are scaled to it so text sizes
+# and the layout tuned for vtkVectorText stay the same.
+_VECTOR_TEXT_DIGIT_HEIGHT = 1.12
+
+
+@functools.lru_cache(maxsize=1)
+def _sans_font():
+    """(FontProperties, scale) of the first installed Helvetica-like font, or None."""
+    from matplotlib.font_manager import FontProperties, findfont
+    from matplotlib.textpath import TextPath
+
+    for family in _SANS_FONT_FAMILIES:
+        try:
+            font = FontProperties(fname=findfont(FontProperties(family=family), fallback_to_default=False))
+        except ValueError:
+            continue
+        digit = TextPath((0, 0), "0", size=1.0, prop=font).get_extents()
+        return font, _VECTOR_TEXT_DIGIT_HEIGHT / digit.height
+    return None
+
+
+def _sans_text_polydata(text: str):
+    """Triangulated sans-serif text in the vtkVectorText frame (baseline at y=0), or None."""
+    from matplotlib.textpath import TextPath
+
+    sans_font = _sans_font()
+    if sans_font is None:
+        return None
+    font, scale = sans_font
+    points = vtk.vtkPoints()
+    contours = vtk.vtkCellArray()
+    for polygon in TextPath((0, 0), text, size=scale, prop=font).to_polygons(closed_only=True):
+        polygon = np.asarray(polygon, dtype=float)[:-1]
+        first = points.GetNumberOfPoints()
+        for x, y in polygon:
+            points.InsertNextPoint(x, y, 0.0)
+        contours.InsertNextCell(len(polygon) + 1)
+        for index in range(len(polygon)):
+            contours.InsertCellPoint(first + index)
+        contours.InsertCellPoint(first)
+    outlines = vtk.vtkPolyData()
+    outlines.SetPoints(points)
+    outlines.SetLines(contours)
+    triangulator = vtk.vtkContourTriangulator()
+    triangulator.SetInputData(outlines)
+    triangulator.Update()
+    if triangulator.GetTriangulationError():
+        return None
+    return triangulator.GetOutput()
+
+
+def _text_polydata(text: str):
+    """Triangulated label text: a Helvetica-like font, vtkVectorText as the fallback."""
+    output = _sans_text_polydata(text)
+    if output is not None and output.GetNumberOfPolys() > 0:
+        return output
+    source = vtk.vtkVectorText()
+    source.SetText(text)
+    triangles = vtk.vtkTriangleFilter()
+    triangles.SetInputConnection(source.GetOutputPort())
+    triangles.Update()
+    return triangles.GetOutput()
+
+
+@functools.lru_cache(maxsize=512)
+def _vector_text_glyphs(text: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Triangulated label text as 2D points centred on their box, polys and box size.
+
+    Digits are about one unit high, so callers scale them by the target height.
+    """
+    from vtk.util.numpy_support import vtk_to_numpy
+
+    output = _text_polydata(text)
+    if output.GetNumberOfPoints() == 0 or output.GetNumberOfPolys() == 0:
+        return np.zeros((0, 2)), np.zeros(0, dtype=np.int64), np.zeros(2)
+
+    points = vtk_to_numpy(output.GetPoints().GetData())[:, :2].astype(float)
+    polys = vtk_to_numpy(output.GetPolys().GetData()).astype(np.int64)
+    low, high = points.min(axis=0), points.max(axis=0)
+    points = points - 0.5 * (low + high)
+    size = high - low
+    for array in (points, polys, size):
+        array.setflags(write=False)
+    return points, polys, size
+
+
+def _nice_step_at_least(value: float) -> float:
+    """Smallest 1/2/5 x 10^n step that is not below `value`."""
+    exponent = math.floor(math.log10(value))
+    for fraction in (1.0, 2.0, 5.0, 10.0):
+        step = fraction * 10**exponent
+        if step >= value * (1.0 - 1e-9):
+            return step
+    return 10.0 ** (exponent + 1)
+
+
+def _facing_axis_ticks(vmin: float, vmax: float, step=None) -> tuple[np.ndarray, float]:
+    """Tick values at multiples of the step; blank or unusable steps use a nice step."""
+    span = float(vmax) - float(vmin)
+    auto_step = _nice_step(span / _FACING_AXES_TARGET_TICKS)
+    step = _positive_override(step, auto_step)
+    if span / step > _FACING_AXES_MAX_TICKS:
+        step = auto_step
+    first = math.ceil(float(vmin) / step - 1e-9)
+    last = math.floor(float(vmax) / step + 1e-9)
+    return np.arange(first, last + 1) * step, step
+
+
+def _tick_label_stride(step_on_screen: np.ndarray, label_size: np.ndarray, gap: float, count: int) -> int:
+    """Smallest stride so that labels that many ticks apart do not overlap on screen."""
+    spacing = np.abs(np.asarray(step_on_screen, dtype=float))
+    for stride in range(1, max(count, 1) + 1):
+        if (
+            spacing[0] * stride >= label_size[0] + gap
+            or spacing[1] * stride >= label_size[1] + gap
+        ):
+            return stride
+    return max(count, 1)
+
+
+def _line_segments_representation(segments, color) -> "dash_vtk.GeometryRepresentation":
+    points = np.asarray(segments, dtype=float).reshape((-1, 3))
+    count = len(segments)
+    lines = np.column_stack(
+        [np.full(count, 2), np.arange(0, 2 * count, 2), np.arange(1, 2 * count, 2)]
+    )
+    return dash_vtk.GeometryRepresentation(
+        [dash_vtk.PolyData(points=points.ravel().tolist(), lines=lines.ravel().tolist())],
+        property={"color": color, "lineWidth": 1, "opacity": 1.0},
+    )
+
+
+def _box_edge_segments(box: np.ndarray) -> list:
+    """All 12 edges of an axis-aligned box given as a (3, 2) array."""
+    segments = []
+    for axis in range(3):
+        p_axis, q_axis = (axis + 1) % 3, (axis + 2) % 3
+        for p_side in (0, 1):
+            for q_side in (0, 1):
+                start = np.empty(3)
+                start[axis] = box[axis, 0]
+                start[p_axis] = box[p_axis, p_side]
+                start[q_axis] = box[q_axis, q_side]
+                end = start.copy()
+                end[axis] = box[axis, 1]
+                segments.append((start, end))
+    return segments
+
+
+def _box_wall_grid_segments(box: np.ndarray, ticks_per_axis) -> list:
+    """Grid lines at tick values on every box wall except the top (Z minimum).
+
+    Same walls as the fixed-mode grid; the top stays open for the relief.
+    Each wall's lines are moved slightly outward so they do not z-fight with
+    the model faces lying on the wall.
+    """
+    wall_offset = _GRID_WALL_OFFSET_PER_DIAGONAL * float(np.linalg.norm(box[:, 1] - box[:, 0]))
+    segments = []
+    for axis in range(3):
+        for side in (0, 1):
+            if axis == 2 and side == 0:
+                continue
+            wall = box[axis, side] + (wall_offset if side else -wall_offset)
+            for in_plane, across in (
+                ((axis + 1) % 3, (axis + 2) % 3),
+                ((axis + 2) % 3, (axis + 1) % 3),
+            ):
+                for value in ticks_per_axis[in_plane]:
+                    if not box[in_plane, 0] < value < box[in_plane, 1]:
+                        continue
+                    start = np.empty(3)
+                    start[axis] = wall
+                    start[in_plane] = value
+                    start[across] = box[across, 0]
+                    end = start.copy()
+                    end[across] = box[across, 1]
+                    segments.append((start, end))
+    return segments
+
+
+def _vtk_js_axis_ticks(vmin: float, vmax: float, count: int = 5) -> np.ndarray:
+    """Tick values of d3 `scaleLinear().ticks(count)`, which vtk.js cube axes use."""
+    span = float(vmax) - float(vmin)
+    if not math.isfinite(span) or span <= 0.0:
+        return np.zeros(0)
+    raw_step = span / count
+    power = math.floor(math.log10(raw_step))
+    error = raw_step / 10**power
+    if error >= math.sqrt(50):
+        factor = 10
+    elif error >= math.sqrt(10):
+        factor = 5
+    elif error >= math.sqrt(2):
+        factor = 2
+    else:
+        factor = 1
+    step = factor * 10.0**power
+    first = math.ceil(float(vmin) / step - 1e-9)
+    last = math.floor(float(vmax) / step + 1e-9)
+    return np.arange(first, last + 1) * step
+
+
+def create_native_axes_frame(
+    bounds,
+    *,
+    show_grid: bool = True,
+    frame_color=(0.0, 0.0, 0.0),
+    grid_color=(0.6, 0.6, 0.6),
+) -> list:
+    """Full box frame and wall grid drawn together with the vtk.js cube axes.
+
+    vtk.js draws its box lines and grid only on the faces turned away from
+    the camera; this frame keeps the whole box visible from any side.
+    """
+    box = np.asarray(bounds, dtype=float).reshape((3, 2))
+    if not np.all(np.isfinite(box)) or np.any(box[:, 1] <= box[:, 0]):
+        return []
+    representations = []
+    if show_grid:
+        ticks = [_vtk_js_axis_ticks(box[axis, 0], box[axis, 1]) for axis in range(3)]
+        grid_segments = _box_wall_grid_segments(box, ticks)
+        if grid_segments:
+            representations.append(_line_segments_representation(grid_segments, list(grid_color)))
+    representations.append(_line_segments_representation(_box_edge_segments(box), list(frame_color)))
+    return representations
+
+
+def create_camera_facing_axes(
+    bounds,
+    camera_position,
+    *,
+    focal_point=(0.0, 0.0, 0.0),
+    view_up=(0.0, 0.0, -1.0),
+    axis_titles=_NORTH_EAST_DOWN_AXIS_TITLES,
+    style: dict | None = None,
+    frame_color=(0.0, 0.0, 0.0),
+    grid_color=(0.6, 0.6, 0.6),
+) -> list:
+    """Box axes whose text faces the start camera.
+
+    `bounds` and the camera are scene coordinates as sent to dash_vtk before
+    its camera reset. Axes go on outline edges of the box (one adjacent face
+    turned towards the camera, one away), so the model never covers them. Frame
+    edges over the model's front are optional; grid lines sit just outside the walls.
+
+    Style keys: label_size_pct, number_size_pct, tick_length_pct, gap_pct
+    (percents of the box diagonal), x/y/z_tick_step (blank = automatic) and grid.
+    """
+    style = style or {}
+    box = np.asarray(bounds, dtype=float).reshape((3, 2))
+    spans = box[:, 1] - box[:, 0]
+    if not np.all(np.isfinite(box)) or np.any(spans <= 0.0):
+        return []
+    diagonal = float(np.linalg.norm(spans))
+    center = box.mean(axis=1)
+    axis_units = np.eye(3)
+
+    direction = _unit_vector(np.asarray(focal_point, dtype=float) - np.asarray(camera_position, dtype=float))
+    if not direction.any():
+        direction = np.array([1.0, 0.0, 0.0])
+    right = _unit_vector(np.cross(direction, view_up))
+    if not right.any():
+        right = _unit_vector(np.cross(direction, (1.0, 0.0, 0.0)))
+    up = np.cross(right, direction)
+    eye = center - direction * diagonal * _RESET_CAMERA_DISTANCE_PER_DIAGONAL
+
+    def size_setting(key: str) -> float:
+        percent = _coerce_float_setting(
+            style.get(key), FACING_AXES_DEFAULT_PERCENTS[key], 0.05, 20.0
+        )
+        return percent / 100.0 * diagonal
+
+    title_height = size_setting("label_size_pct")
+    number_height = size_setting("number_size_pct")
+    tick_length = size_setting("tick_length_pct")
+    gap = size_setting("gap_pct")
+
+    def to_screen(vector) -> np.ndarray:
+        return np.array([np.dot(vector, right), np.dot(vector, up)])
+
+    def screen_half_extent(box_size, normal) -> float:
+        return 0.5 * (box_size[0] * abs(normal[0]) + box_size[1] * abs(normal[1]))
+
+    def label_sizes(values) -> list:
+        return [
+            _vector_text_glyphs(_format_axis_tick_label(value))[2] * number_height
+            for value in values
+        ]
+
+    def label_stride(axis: int, values, step: float) -> int:
+        sizes = label_sizes(values)
+        largest = np.max(np.asarray(sizes), axis=0) if sizes else np.zeros(2)
+        return _tick_label_stride(to_screen(axis_units[axis]) * step, largest, gap, len(values))
+
+    ticks_and_steps = []
+    for axis, name in enumerate("xyz"):
+        manual_step = style.get(f"{name}_tick_step")
+        values, step = _facing_axis_ticks(box[axis, 0], box[axis, 1], manual_step)
+        if _positive_override(manual_step, 0.0) <= 0.0:
+            # An automatic step grows until its labels fit on screen; a manual
+            # step keeps every tick and only thins the labels below.
+            for _attempt in range(10):
+                stride = label_stride(axis, values, step)
+                if stride == 1:
+                    break
+                wider_values, wider_step = _facing_axis_ticks(
+                    box[axis, 0], box[axis, 1], _nice_step_at_least(step * stride)
+                )
+                if len(wider_values) < 2:
+                    # No nice step leaves two ticks: keep only the labelled ones.
+                    values = values[np.round(values / step).astype(int) % stride == 0]
+                    step *= stride
+                    break
+                values, step = wider_values, wider_step
+        ticks_and_steps.append((values, step))
+
+    # front[axis, side]: the face at box[axis, side] is turned towards the camera.
+    front = np.stack([eye < box[:, 0], eye > box[:, 1]], axis=1)
+    edges = []
+    for axis in range(3):
+        p_axis, q_axis = (axis + 1) % 3, (axis + 2) % 3
+        for p_side in (0, 1):
+            for q_side in (0, 1):
+                start = np.empty(3)
+                start[axis] = box[axis, 0]
+                start[p_axis] = box[p_axis, p_side]
+                start[q_axis] = box[q_axis, q_side]
+                end = start.copy()
+                end[axis] = box[axis, 1]
+                mid = 0.5 * (start + end)
+
+                along = to_screen(axis_units[axis])
+                radial = to_screen(mid - center)
+                if np.linalg.norm(along) < 1e-6:
+                    normal = _unit_vector(radial)
+                else:
+                    normal = _unit_vector(np.array([-along[1], along[0]]))
+                    if np.dot(normal, radial) < 0.0:
+                        normal = -normal
+                edges.append(
+                    {
+                        "axis": axis,
+                        "start": start,
+                        "end": end,
+                        "mid": mid,
+                        "front_faces": int(front[p_axis, p_side]) + int(front[q_axis, q_side]),
+                        "normal": normal,
+                        "offset": normal[0] * right + normal[1] * up,
+                    }
+                )
+
+    def axis_edge_candidates(axis: int) -> list:
+        same_axis = [edge for edge in edges if edge["axis"] == axis]
+        return (
+            [edge for edge in same_axis if edge["front_faces"] == 1]
+            or [edge for edge in same_axis if edge["front_faces"] == 0]
+            or same_axis
+        )
+
+    # Z goes on the leftmost outline edge, X and Y on the lowest ones.
+    axis_edges = {
+        axis: min(
+            axis_edge_candidates(axis),
+            key=lambda edge, axis=axis: to_screen(edge["mid"] - center)[0 if axis == 2 else 1],
+        )
+        for axis in (2, 0, 1)
+    }
+
+    # Edges between two camera-facing faces lie over the model front; they are
+    # drawn only with the full frame. Ticks and labels stay on outline edges.
+    frame_segments = [
+        (edge["start"], edge["end"])
+        for edge in edges
+        if edge["front_faces"] < 2 or style.get("front_edges", True)
+    ]
+    grid_segments = (
+        _box_wall_grid_segments(box, [values for values, _step in ticks_and_steps])
+        if style.get("grid", True)
+        else []
+    )
+
+    text_points = []
+    text_polys = []
+    text_point_count = 0
+    # Screen rectangles (centre, half size) of placed text; tick labels that
+    # would overlap one, e.g. at a corner shared by two axes, are skipped.
+    occupied = []
+
+    def claim_screen_area(anchor, box_size, required: bool) -> bool:
+        center_on_screen = to_screen(anchor - center)
+        half_size = 0.5 * np.asarray(box_size, dtype=float) + 0.25 * gap
+        overlaps = any(
+            np.all(np.abs(center_on_screen - other_center) < half_size + other_half)
+            for other_center, other_half in occupied
+        )
+        if overlaps and not required:
+            return False
+        occupied.append((center_on_screen, half_size))
+        return True
+
+    def add_text(text: str, anchor, height: float, text_right, text_up) -> None:
+        nonlocal text_point_count
+        glyph_points, glyph_polys, _size = _vector_text_glyphs(text)
+        if glyph_points.size == 0:
+            return
+        world = anchor + height * (
+            glyph_points[:, [0]] * np.asarray(text_right)
+            + glyph_points[:, [1]] * np.asarray(text_up)
+        )
+        # vtkTriangleFilter output: [3, i, j, k] per triangle.
+        cells = glyph_polys.reshape((-1, 4)).copy()
+        cells[:, 1:] += text_point_count
+        text_points.append(world)
+        text_polys.append(cells.ravel())
+        text_point_count += len(world)
+
+    for axis, edge in axis_edges.items():
+        values, step = ticks_and_steps[axis]
+        normal, offset = edge["normal"], edge["offset"]
+        labels = [_format_axis_tick_label(value) for value in values]
+        stride = label_stride(axis, values, step)
+
+        number_depth = 0.0
+        for value, label, label_size in zip(values, labels, label_sizes(values)):
+            point = edge["start"].copy()
+            point[axis] = value
+            frame_segments.append((point, point + offset * tick_length))
+            if round(value / step) % stride:
+                continue
+            half_extent = screen_half_extent(label_size, normal)
+            anchor = point + offset * (tick_length + gap + half_extent)
+            if not claim_screen_area(anchor, label_size, required=False):
+                continue
+            number_depth = max(number_depth, 2.0 * half_extent)
+            add_text(label, anchor, number_height, right, up)
+
+        title = axis_titles[axis]
+        title_size = _vector_text_glyphs(title)[2] * title_height
+        if axis == 2:
+            # Vertical axis: the title reads bottom-to-top along the edge.
+            title_right, title_up = up, -right
+            title_size = title_size[::-1]
+        else:
+            title_right, title_up = right, up
+        title_extent = screen_half_extent(title_size, normal)
+        anchor = edge["mid"] + offset * (tick_length + gap + number_depth + gap + title_extent)
+        claim_screen_area(anchor, title_size, required=True)
+        add_text(title, anchor, title_height, title_right, title_up)
+
+    representations = []
+    if grid_segments:
+        representations.append(_line_segments_representation(grid_segments, list(grid_color)))
+    representations.append(_line_segments_representation(frame_segments, list(frame_color)))
+    if text_points:
+        representations.append(
+            dash_vtk.GeometryRepresentation(
+                [
+                    dash_vtk.PolyData(
+                        points=np.concatenate(text_points).ravel().tolist(),
+                        polys=np.concatenate(text_polys).tolist(),
+                    )
+                ],
+                property={"color": [0, 0, 0], "opacity": 1.0, "representation": 2},
+            )
+        )
+    return representations
+
+
+SCENE_AXES_SLOT_COUNT = 4
+STATION_MARKERS_REPRESENTATION_ID = "vtk-station-markers"
+_POLYDATA_CELL_PROPS = ("verts", "lines", "polys", "strips")
+
+
+def _placeholder_representation(anchor_point) -> "dash_vtk.GeometryRepresentation":
+    """A representation that draws nothing: one point, no cells."""
+    return dash_vtk.GeometryRepresentation(
+        [dash_vtk.PolyData(points=[float(value) for value in anchor_point])],
+        showCubeAxes=False,
+    )
+
+
+def _scene_slots(surface_representation, axes_representations, marker_representation, anchor_point) -> list:
+    """Scene representations in fixed slots with stable ids for every render.
+
+    dash_vtk 0.0.9 leaves the vtkCubeAxesActor of a removed representation
+    subscribed to the camera; the next camera change throws in
+    `getViewMatrix`, and Dash then reverts the last UI change. With the same
+    slots in every axes mode React only updates representations and never
+    removes one. A reused PolyData keeps cell arrays that its new props omit,
+    so every slot sends all of them.
+    """
+    if len(axes_representations) > SCENE_AXES_SLOT_COUNT:
+        raise ValueError(f"At most {SCENE_AXES_SLOT_COUNT} axes representations fit the scene slots")
+
+    slots = [(MODEL_SURFACE_REPRESENTATION_ID, surface_representation)]
+    for index in range(SCENE_AXES_SLOT_COUNT):
+        representation = (
+            axes_representations[index] if index < len(axes_representations) else None
+        )
+        slots.append((f"vtk-axes-slot-{index}", representation))
+    slots.append((STATION_MARKERS_REPRESENTATION_ID, marker_representation))
+
+    scene_children = []
+    for slot_id, representation in slots:
+        if representation is None:
+            representation = _placeholder_representation(anchor_point)
+        representation.id = slot_id
+        for poly_data in representation.children:
+            if isinstance(poly_data, dash_vtk.PolyData):
+                for prop_name in _POLYDATA_CELL_PROPS:
+                    if getattr(poly_data, prop_name, None) is None:
+                        setattr(poly_data, prop_name, [])
+        scene_children.append(representation)
+    return scene_children
+
+
+def _build_axes_representations(
+    *,
+    show_axes: bool,
+    axes_mode: str,
+    bounds,
+    mirror_east_axis: bool,
+    legacy_overrides: dict,
+    facing_style: dict | None = None,
+    native_style: dict | None = None,
+    line_tone: str = DEFAULT_AXES_LINE_TONE,
+) -> list:
+    """Scene representations for the selected axes mode.
+
+    Native axes labels are props of the model surface representation (see
+    `_native_cube_axes_props`); here the native mode adds frame and grid.
+    """
+    if not show_axes or axes_mode == AXES_MODE_OFF:
+        return []
+
+    frame_color, grid_color = axes_line_colors(line_tone)
+    if axes_mode == AXES_MODE_NATIVE:
+        xmin, xmax, ymin, ymax, zmin, zmax = bounds
+        return create_native_axes_frame(
+            (ymin, ymax, xmin, xmax, zmin, zmax),
+            show_grid=bool((native_style or {}).get("grid", True)),
+            frame_color=frame_color,
+            grid_color=grid_color,
+        )
+
+    if axes_mode == AXES_MODE_FACING:
+        camera_position, view_up = compute_start_camera(bounds, north_east_down=True)
+        xmin, xmax, ymin, ymax, zmin, zmax = bounds
+        return create_camera_facing_axes(
+            (ymin, ymax, xmin, xmax, zmin, zmax),
+            camera_position,
+            view_up=view_up,
+            style=facing_style,
+            frame_color=frame_color,
+            grid_color=grid_color,
+        )
+
+    axes_style = _apply_axes_style_overrides(
+        compute_auto_axes_style(bounds),
+        **legacy_overrides,
+    )
+    return create_publication_axes_system(
+        bounds=bounds,
+        major_tick_spacing_x=axes_style["major_tick_spacing_x"],
+        major_tick_spacing_y=axes_style["major_tick_spacing_y"],
+        major_tick_spacing_z=axes_style["major_tick_spacing_z"],
+        minor_grid_divisions=1,
+        show_frame=True,
+        show_grid=True,
+        show_ticks=True,
+        show_labels=True,
+        show_numbers=True,
+        visible_edges=_DEFAULT_PUBLICATION_AXIS_EDGES,
+        grid_walls=["bottom", "front", "left", "right", "back"],
+        frame_color=frame_color,
+        grid_color=grid_color,
+        tick_color=frame_color,
+        tick_length=axes_style["tick_length"],
+        label_scale=axes_style["label_scale"],
+        number_scale=axes_style["number_scale"],
+        label_offset=axes_style["label_offset"],
+        number_offset=axes_style["number_offset"],
+        text_decimation=0.1,
+        tick_number_reduction=axes_style["tick_number_reduction"],
+        axis_labels=_DEFAULT_PUBLICATION_AXIS_LABELS,
+        mirror_east_axis=mirror_east_axis,
+        verbose=False,
+    )
+
+
 def create_vtk_visualization(
     dataset,
     field_name=None,
@@ -2302,6 +3016,10 @@ def create_vtk_visualization(
     axis_x_tick_spacing=None,
     axis_y_tick_spacing=None,
     axis_z_tick_spacing=None,
+    axes_mode=AXES_MODE_LEGACY,
+    native_axes_style=None,
+    facing_axes_style=None,
+    axes_line_tone=DEFAULT_AXES_LINE_TONE,
 ):
     """Визуализация как в OilCaseX - через PolyData напрямую"""
 
@@ -2443,13 +3161,34 @@ def create_vtk_visualization(
             else display_dataset.GetBounds()
         )
         mirror_center_x = 0.5 * (float(bounds[0]) + float(bounds[1]))
+        axes_mode = normalize_axes_mode(axes_mode)
+        north_east_down = axes_mode in _NORTH_EAST_DOWN_AXES_MODES
+        mirror_east_axis = bool(mirror_east_axis) and not north_east_down
+        surface_axes_props = _native_cube_axes_props(
+            show_axes and axes_mode == AXES_MODE_NATIVE,
+            native_axes_style,
+        )
+        legacy_axes_overrides = {
+            "label_scale": axis_label_scale,
+            "number_scale": axis_number_scale,
+            "tick_length": axis_tick_length,
+            "label_offset": axis_label_offset,
+            "x_tick_spacing": axis_x_tick_spacing,
+            "y_tick_spacing": axis_y_tick_spacing,
+            "z_tick_spacing": axis_z_tick_spacing,
+        }
 
         vtk_points = surface_data.GetPoints()
         points = []
         for i in range(vtk_points.GetNumberOfPoints()):
             point = vtk_points.GetPoint(i)
+            if north_east_down:
+                points.extend([point[1], point[0], point[2]])
+                continue
             x_value = 2.0 * mirror_center_x - point[0] if mirror_east_axis else point[0]
             points.extend([x_value, point[1], point[2]])
+        # Placeholder slots sit on a model point so they do not change the camera bounds.
+        scene_anchor = points[:3] if len(points) >= 3 else [0.0, 0.0, 0.0]
 
         polys = []
         for i in range(surface_data.GetNumberOfCells()):
@@ -2494,7 +3233,9 @@ def create_vtk_visualization(
                 if projected_station_coords is not None
                 else np.asarray(station_coords, dtype=float)
             )
-            if mirror_east_axis:
+            if north_east_down:
+                marker_coords = _swap_east_north_for_visualization(marker_coords)
+            elif mirror_east_axis:
                 marker_coords = _mirror_east_coordinates_for_visualization(
                     marker_coords,
                     center_x=mirror_center_x,
@@ -2656,54 +3397,26 @@ def create_vtk_visualization(
                             show_edges=show_edges,
                             edge_color=edge_color,
                         ),
-                        showCubeAxes=False,
+                        **surface_axes_props,
                     )
                 )
 
-                if show_axes:
-                    axes_style = _apply_axes_style_overrides(
-                        compute_auto_axes_style(bounds),
-                        label_scale=axis_label_scale,
-                        number_scale=axis_number_scale,
-                        tick_length=axis_tick_length,
-                        label_offset=axis_label_offset,
-                        x_tick_spacing=axis_x_tick_spacing,
-                        y_tick_spacing=axis_y_tick_spacing,
-                        z_tick_spacing=axis_z_tick_spacing,
-                    )
-
-                    axes_reps = create_publication_axes_system(
+                representations = _scene_slots(
+                    representations[0],
+                    _build_axes_representations(
+                        show_axes=show_axes,
+                        axes_mode=axes_mode,
                         bounds=bounds,
-                        major_tick_spacing_x=axes_style["major_tick_spacing_x"],
-                        major_tick_spacing_y=axes_style["major_tick_spacing_y"],
-                        major_tick_spacing_z=axes_style["major_tick_spacing_z"],
-                        minor_grid_divisions=1,
-                        show_frame=True,
-                        show_grid=True,
-                        show_ticks=True,
-                        show_labels=True,
-                        show_numbers=True,
-                        visible_edges=_DEFAULT_PUBLICATION_AXIS_EDGES,
-                        grid_walls=["bottom", "front", "left", "right", "back"],
-                        frame_color=[0, 0, 0],
-                        grid_color=[0.6, 0.6, 0.6],
-                        tick_color=[0, 0, 0],
-                        tick_length=axes_style["tick_length"],
-                        label_scale=axes_style["label_scale"],
-                        number_scale=axes_style["number_scale"],
-                        label_offset=axes_style["label_offset"],
-                        number_offset=axes_style["number_offset"],
-                        text_decimation=0.1,
-                        tick_number_reduction=axes_style["tick_number_reduction"],
-                        axis_labels=_DEFAULT_PUBLICATION_AXIS_LABELS,
                         mirror_east_axis=mirror_east_axis,
-                        verbose=False,
-                    )
-
-                    representations.extend(axes_reps)
-
+                        legacy_overrides=legacy_axes_overrides,
+                        facing_style=facing_axes_style,
+                        native_style=native_axes_style,
+                        line_tone=axes_line_tone,
+                    ),
+                    station_marker_representation,
+                    scene_anchor,
+                )
                 if station_marker_representation is not None:
-                    representations.append(station_marker_representation)
                     logger.info("Station markers added to colored view")
 
                 colorbar_img_src = create_matplotlib_colorbar(
@@ -2752,6 +3465,7 @@ def create_vtk_visualization(
                     ],
                     legend_children=[legend_info],
                     bounds=bounds,
+                    north_east_down=north_east_down,
                 )
             else:
                 neutral_cell_scalars = [0.0] * surface_data.GetNumberOfCells()
@@ -2783,51 +3497,24 @@ def create_vtk_visualization(
                             edge_color=edge_color,
                             color=[0.7, 0.7, 0.7],
                         ),
-                        showCubeAxes=False,
+                        **surface_axes_props,
                     )
                 ]
-                if show_axes:
-                    axes_style = _apply_axes_style_overrides(
-                        compute_auto_axes_style(bounds),
-                        label_scale=axis_label_scale,
-                        number_scale=axis_number_scale,
-                        tick_length=axis_tick_length,
-                        label_offset=axis_label_offset,
-                        x_tick_spacing=axis_x_tick_spacing,
-                        y_tick_spacing=axis_y_tick_spacing,
-                        z_tick_spacing=axis_z_tick_spacing,
-                    )
-                    missing_field_representations.extend(
-                        create_publication_axes_system(
-                            bounds=bounds,
-                            major_tick_spacing_x=axes_style["major_tick_spacing_x"],
-                            major_tick_spacing_y=axes_style["major_tick_spacing_y"],
-                            major_tick_spacing_z=axes_style["major_tick_spacing_z"],
-                            minor_grid_divisions=1,
-                            show_frame=True,
-                            show_grid=True,
-                            show_ticks=True,
-                            show_labels=True,
-                            show_numbers=True,
-                            visible_edges=_DEFAULT_PUBLICATION_AXIS_EDGES,
-                            grid_walls=["bottom", "front", "left", "right", "back"],
-                            frame_color=[0, 0, 0],
-                            grid_color=[0.6, 0.6, 0.6],
-                            tick_color=[0, 0, 0],
-                            tick_length=axes_style["tick_length"],
-                            label_scale=axes_style["label_scale"],
-                            number_scale=axes_style["number_scale"],
-                            label_offset=axes_style["label_offset"],
-                            number_offset=axes_style["number_offset"],
-                            text_decimation=0.1,
-                            tick_number_reduction=axes_style["tick_number_reduction"],
-                            axis_labels=_DEFAULT_PUBLICATION_AXIS_LABELS,
-                            mirror_east_axis=mirror_east_axis,
-                            verbose=False,
-                        )
-                    )
-                if station_marker_representation is not None:
-                    missing_field_representations.append(station_marker_representation)
+                missing_field_representations = _scene_slots(
+                    missing_field_representations[0],
+                    _build_axes_representations(
+                        show_axes=show_axes,
+                        axes_mode=axes_mode,
+                        bounds=bounds,
+                        mirror_east_axis=mirror_east_axis,
+                        legacy_overrides=legacy_axes_overrides,
+                        facing_style=facing_axes_style,
+                        native_style=native_axes_style,
+                        line_tone=axes_line_tone,
+                    ),
+                    station_marker_representation,
+                    scene_anchor,
+                )
 
                 legend_info = html.Div(
                     [
@@ -2841,6 +3528,7 @@ def create_vtk_visualization(
                     scene_children=missing_field_representations,
                     legend_children=[legend_info],
                     bounds=bounds,
+                    north_east_down=north_east_down,
                 )
         else:
 
@@ -2878,51 +3566,24 @@ def create_vtk_visualization(
                         edge_color=edge_color,
                         color=[0.6, 0.7, 0.9],
                     ),
-                    showCubeAxes=False,
+                    **surface_axes_props,
                 )
             ]
-            if show_axes:
-                axes_style = _apply_axes_style_overrides(
-                    compute_auto_axes_style(bounds),
-                    label_scale=axis_label_scale,
-                    number_scale=axis_number_scale,
-                    tick_length=axis_tick_length,
-                    label_offset=axis_label_offset,
-                    x_tick_spacing=axis_x_tick_spacing,
-                    y_tick_spacing=axis_y_tick_spacing,
-                    z_tick_spacing=axis_z_tick_spacing,
-                )
-                plain_representations.extend(
-                    create_publication_axes_system(
-                        bounds=bounds,
-                        major_tick_spacing_x=axes_style["major_tick_spacing_x"],
-                        major_tick_spacing_y=axes_style["major_tick_spacing_y"],
-                        major_tick_spacing_z=axes_style["major_tick_spacing_z"],
-                        minor_grid_divisions=1,
-                        show_frame=True,
-                        show_grid=True,
-                        show_ticks=True,
-                        show_labels=True,
-                        show_numbers=True,
-                        visible_edges=_DEFAULT_PUBLICATION_AXIS_EDGES,
-                        grid_walls=["bottom", "front", "left", "right", "back"],
-                        frame_color=[0, 0, 0],
-                        grid_color=[0.6, 0.6, 0.6],
-                        tick_color=[0, 0, 0],
-                        tick_length=axes_style["tick_length"],
-                        label_scale=axes_style["label_scale"],
-                        number_scale=axes_style["number_scale"],
-                        label_offset=axes_style["label_offset"],
-                        number_offset=axes_style["number_offset"],
-                        text_decimation=0.1,
-                        tick_number_reduction=axes_style["tick_number_reduction"],
-                        axis_labels=_DEFAULT_PUBLICATION_AXIS_LABELS,
-                        mirror_east_axis=mirror_east_axis,
-                        verbose=False,
-                    )
-                )
-            if station_marker_representation is not None:
-                plain_representations.append(station_marker_representation)
+            plain_representations = _scene_slots(
+                plain_representations[0],
+                _build_axes_representations(
+                    show_axes=show_axes,
+                    axes_mode=axes_mode,
+                    bounds=bounds,
+                    mirror_east_axis=mirror_east_axis,
+                    legacy_overrides=legacy_axes_overrides,
+                    facing_style=facing_axes_style,
+                    native_style=native_axes_style,
+                    line_tone=axes_line_tone,
+                ),
+                station_marker_representation,
+                scene_anchor,
+            )
 
             legend_info = html.Div(
                 [html.P("Без цветового кодирования", style={"color": "#666", "marginLeft": "10px"})]
@@ -2932,11 +3593,14 @@ def create_vtk_visualization(
                 scene_children=plain_representations,
                 legend_children=[legend_info],
                 bounds=bounds,
+                north_east_down=north_east_down,
             )
     except Exception as e:
         import traceback
 
         return _vtk_visualization_payload(
+            # Keep the slots mounted; see `_scene_slots`.
+            scene_children=_scene_slots(None, [], None, [0.0, 0.0, 0.0]),
             status_children=[
                 html.P(f"Ошибка: {str(e)}", style={"color": "red"}),
                 html.Pre(traceback.format_exc(), style={"fontSize": "10px"}),

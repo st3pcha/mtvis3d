@@ -4,6 +4,7 @@ from dash_iconify import DashIconify
 import dash_vtk
 import numpy as np
 from mtvis.error_policy import ERROR_COMPONENTS
+from mtvis.vtk_render import FACING_AXES_DEFAULT_PERCENTS
 
 
 def _help_icon(help_text):
@@ -50,9 +51,13 @@ def _build_clip_km_block():
         "input": {"height": "24px", "minHeight": "24px", "fontSize": "11px"}
     }
     rows = []
-    for axis, axis_label in (("x", "X, км:"), ("y", "Y, км:"), ("z", "Z, км (вниз):")):
+    for axis, axis_label, bound_labels in (
+        ("x", "Easting, км:", ("Запад:", "Восток:")),
+        ("y", "Northing, км:", ("Юг:", "Север:")),
+        ("z", "Ось глубин, км:", ("Верх:", "Низ:")),
+    ):
         fields = []
-        for bound, bound_label in (("min", "от:"), ("max", "до:")):
+        for bound, bound_label in zip(("min", "max"), bound_labels):
             fields.append(html.Label(bound_label, style=label_style))
             fields.append(
                 dmc.NumberInput(
@@ -541,6 +546,7 @@ def build_app_layout(
                     data={"points": [], "corridor_width_km": 5.0},
                 ),
                 dcc.Store(id="vtk-camera-refit-request"),
+                dcc.Store(id="vtk-native-axes-styled"),
                 dmc.Tabs(
                     id="main-tabs",
                     value="model-building",
@@ -771,7 +777,7 @@ def build_app_layout(
                                                                 html.Div(
                                                                     [
                                                                         html.Label(
-                                                                            "X-ось:",
+                                                                            "Easting, ячейки:",
                                                                             style={
                                                                                 "fontWeight": "bold"
                                                                             },
@@ -781,7 +787,7 @@ def build_app_layout(
                                                                                 html.Div(
                                                                                     [
                                                                                         html.Label(
-                                                                                            "Лево:",
+                                                                                            "Запад:",
                                                                                             style={
                                                                                                 "fontSize": "11px",
                                                                                             },
@@ -811,7 +817,7 @@ def build_app_layout(
                                                                                 html.Div(
                                                                                     [
                                                                                         html.Label(
-                                                                                            "Право:",
+                                                                                            "Восток:",
                                                                                             style={
                                                                                                 "fontSize": "11px",
                                                                                             },
@@ -854,7 +860,7 @@ def build_app_layout(
                                                                 html.Div(
                                                                     [
                                                                         html.Label(
-                                                                            "Y-ось:",
+                                                                            "Northing, ячейки:",
                                                                             style={
                                                                                 "fontWeight": "bold"
                                                                             },
@@ -864,7 +870,7 @@ def build_app_layout(
                                                                                 html.Div(
                                                                                     [
                                                                                         html.Label(
-                                                                                            "Лево:",
+                                                                                            "Юг:",
                                                                                             style={
                                                                                                 "fontSize": "11px",
                                                                                             },
@@ -894,7 +900,7 @@ def build_app_layout(
                                                                                 html.Div(
                                                                                     [
                                                                                         html.Label(
-                                                                                            "Право:",
+                                                                                            "Север:",
                                                                                             style={
                                                                                                 "fontSize": "11px",
                                                                                             },
@@ -937,7 +943,7 @@ def build_app_layout(
                                                                 html.Div(
                                                                     [
                                                                         html.Label(
-                                                                            "Z-ось:",
+                                                                            "Ось глубин, ячейки:",
                                                                             style={
                                                                                 "fontWeight": "bold"
                                                                             },
@@ -2205,15 +2211,63 @@ def build_app_layout(
                                                         ),
                                                         html.Div(
                                                             [
-                                                                dcc.Checklist(
-                                                                    id="show-cube-axes-checkbox",
+                                                                html.Div(
+                                                                    _label("axes_mode", "Axes display mode"),
+                                                                    style={"fontWeight": 600},
+                                                                ),
+                                                                dcc.RadioItems(
+                                                                    id="vtk-axes-mode",
                                                                     options=[
                                                                         {
-                                                                            "label": "Показать оси координат",
-                                                                            "value": "show",
+                                                                            "label": _label("axes_mode_legacy", "Fixed"),
+                                                                            "value": "legacy",
+                                                                        },
+                                                                        {
+                                                                            "label": _label("axes_mode_facing", "Flexible"),
+                                                                            "value": "facing",
+                                                                        },
+                                                                        {
+                                                                            "label": _label("axes_mode_native", "VTK"),
+                                                                            "value": "native",
+                                                                        },
+                                                                        {
+                                                                            "label": _label("axes_mode_off", "Hide axes"),
+                                                                            "value": "off",
+                                                                        },
+                                                                    ],
+                                                                    value="facing",
+                                                                    labelStyle={"display": "block"},
+                                                                ),
+                                                                html.Div(
+                                                                    _label("axes_line_tone", "Axes and grid lines"),
+                                                                    style={"fontWeight": 600, "marginTop": "8px"},
+                                                                ),
+                                                                dcc.RadioItems(
+                                                                    id="vtk-axes-line-tone",
+                                                                    options=[
+                                                                        {
+                                                                            "label": _label("axes_line_tone_light", "Light"),
+                                                                            "value": "light",
+                                                                        },
+                                                                        {
+                                                                            "label": _label("axes_line_tone_dark", "Dark"),
+                                                                            "value": "dark",
+                                                                        },
+                                                                    ],
+                                                                    value="dark",
+                                                                    inline=True,
+                                                                    labelStyle={"marginRight": "12px"},
+                                                                ),
+                                                                dcc.Checklist(
+                                                                    id="vtk-hidpi-checkbox",
+                                                                    options=[
+                                                                        {
+                                                                            "label": _label("vtk_hidpi", "Sharp rendering (HiDPI)"),
+                                                                            "value": "enabled",
                                                                         }
                                                                     ],
-                                                                    value=["show"],
+                                                                    value=["enabled"],
+                                                                    style={"marginTop": "8px"},
                                                                 ),
                                                             ],
                                                             style={"marginBottom": "20px"},
@@ -2265,7 +2319,8 @@ def build_app_layout(
                                                             style={"marginBottom": "20px"},
                                                         ),
                                                         html.Details(
-                                                            [
+                                                            id="vtk-legacy-axis-settings",
+                                                            children=[
                                                                 html.Summary(
                                                                     _label("axis_settings", "Axis settings"),
                                                                     style={
@@ -2365,6 +2420,145 @@ def build_app_layout(
                                                                 ),
                                                             ],
                                                             open=False,
+                                                            style={"display": "none"},
+                                                        ),
+                                                        html.Details(
+                                                            id="vtk-native-axis-settings",
+                                                            children=[
+                                                                html.Summary(
+                                                                    _label("axis_settings", "Axis settings"),
+                                                                    style={
+                                                                        "cursor": "pointer",
+                                                                        "fontWeight": 600,
+                                                                        "marginBottom": "8px",
+                                                                    },
+                                                                ),
+                                                                dmc.Grid(
+                                                                    gutter="xs",
+                                                                    children=[
+                                                                        dmc.GridCol(
+                                                                            dmc.NumberInput(
+                                                                                id="vtk-native-axis-title-size",
+                                                                                label=_label("native_axis_title_size", "Axis labels, px"),
+                                                                                value=11,
+                                                                                min=6,
+                                                                                max=72,
+                                                                                step=1,
+                                                                                debounce=500,
+                                                                                size="xs",
+                                                                            ),
+                                                                            span=6,
+                                                                        ),
+                                                                        dmc.GridCol(
+                                                                            dmc.NumberInput(
+                                                                                id="vtk-native-axis-tick-size",
+                                                                                label=_label("native_axis_tick_size", "Tick labels, px"),
+                                                                                value=11,
+                                                                                min=6,
+                                                                                max=72,
+                                                                                step=1,
+                                                                                debounce=500,
+                                                                                size="xs",
+                                                                            ),
+                                                                            span=6,
+                                                                        ),
+                                                                    ],
+                                                                ),
+                                                                dcc.Checklist(
+                                                                    id="vtk-native-axis-grid",
+                                                                    options=[
+                                                                        {
+                                                                            "label": _label("axis_grid", "Grid lines"),
+                                                                            "value": "show",
+                                                                        }
+                                                                    ],
+                                                                    value=["show"],
+                                                                    style={"marginTop": "6px"},
+                                                                ),
+                                                            ],
+                                                            open=True,
+                                                            style={"display": "none"},
+                                                        ),
+                                                        html.Details(
+                                                            id="vtk-facing-axis-settings",
+                                                            children=[
+                                                                html.Summary(
+                                                                    _label("axis_settings", "Axis settings"),
+                                                                    style={
+                                                                        "cursor": "pointer",
+                                                                        "fontWeight": 600,
+                                                                        "marginBottom": "8px",
+                                                                    },
+                                                                ),
+                                                                html.Div(
+                                                                    _label("facing_axis_sizes_hint", "Sizes are % of the model box diagonal"),
+                                                                    style={"fontSize": "12px", "color": "#6b7280", "marginBottom": "4px"},
+                                                                ),
+                                                                dmc.Grid(
+                                                                    gutter="xs",
+                                                                    children=[
+                                                                        *[
+                                                                            dmc.GridCol(
+                                                                                dmc.NumberInput(
+                                                                                    id=component_id,
+                                                                                    label=_label(label_key, fallback),
+                                                                                    value=FACING_AXES_DEFAULT_PERCENTS[style_key],
+                                                                                    min=0.1,
+                                                                                    max=20,
+                                                                                    step=0.1,
+                                                                                    decimalScale=2,
+                                                                                    debounce=500,
+                                                                                    size="xs",
+                                                                                ),
+                                                                                span=6,
+                                                                            )
+                                                                            for component_id, style_key, label_key, fallback in (
+                                                                                ("vtk-facing-axis-title-size", "label_size_pct", "facing_axis_title_size", "Axis labels, %"),
+                                                                                ("vtk-facing-axis-number-size", "number_size_pct", "facing_axis_number_size", "Tick labels, %"),
+                                                                                ("vtk-facing-axis-tick-length", "tick_length_pct", "facing_axis_tick_length", "Tick length, %"),
+                                                                                ("vtk-facing-axis-gap", "gap_pct", "facing_axis_gap", "Label gap, %"),
+                                                                            )
+                                                                        ],
+                                                                        *[
+                                                                            dmc.GridCol(
+                                                                                dmc.NumberInput(
+                                                                                    id=f"vtk-facing-axis-{axis_name}-step",
+                                                                                    label=_label(f"{axis_name}_tick_step", f"{axis_name.upper()} step, km"),
+                                                                                    value=None,
+                                                                                    placeholder=_label("auto_value", "auto"),
+                                                                                    min=0.001,
+                                                                                    debounce=500,
+                                                                                    size="xs",
+                                                                                ),
+                                                                                span=4,
+                                                                            )
+                                                                            for axis_name in ("x", "y", "z")
+                                                                        ],
+                                                                    ],
+                                                                ),
+                                                                dcc.Checklist(
+                                                                    id="vtk-facing-axis-grid",
+                                                                    options=[
+                                                                        {
+                                                                            "label": _label("axis_grid", "Grid lines"),
+                                                                            "value": "show",
+                                                                        }
+                                                                    ],
+                                                                    value=["show"],
+                                                                    style={"marginTop": "6px"},
+                                                                ),
+                                                                dcc.Checklist(
+                                                                    id="vtk-facing-axis-front-edges",
+                                                                    options=[
+                                                                        {
+                                                                            "label": _label("axis_front_edges", "Front frame edges"),
+                                                                            "value": "show",
+                                                                        }
+                                                                    ],
+                                                                    value=["show"],
+                                                                ),
+                                                            ],
+                                                            open=True,
                                                             style={"marginBottom": "20px"},
                                                         ),
                                                         html.Div(
