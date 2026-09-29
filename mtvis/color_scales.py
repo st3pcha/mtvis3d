@@ -95,12 +95,46 @@ def scale_colors(name: str) -> list[str]:
     return [color for _, color in SCALES[name]]
 
 
-def make_matplotlib_cmap(name: str, reverse: bool = False, n_samples: int = 256):
-    """matplotlib-шкала по узлам SCALES; None, если такой шкалы нет."""
+def _sanitize_nodes(nodes, count: int) -> list[float] | None:
+    """Возрастающие узлы 0..1 длины count или None, если узлы не подходят."""
+    try:
+        values = np.clip(np.asarray(nodes, dtype=float), 0.0, 1.0)
+    except (TypeError, ValueError):
+        return None
+    if values.ndim != 1 or values.size != count or not np.all(np.isfinite(values)):
+        return None
+    values = np.sort(values)
+    values[0], values[-1] = 0.0, 1.0
+    return values.tolist()
+
+
+def scale_stops(name: str, nodes=None, invert: bool = False) -> list[tuple[float, str]]:
+    """[(узел, цвет), ...] шкалы name с узлами редактора nodes.
+
+    Узлы хранятся для неинвертированной шкалы. Узлы другой длины (например,
+    от прежней шкалы) заменяются узлами шкалы по умолчанию. Инверсия зеркалит
+    шкалу целиком.
+    """
+    colors = scale_colors(name)
+    checked_nodes = _sanitize_nodes(nodes, len(colors)) if nodes is not None else None
+    if checked_nodes is None:
+        checked_nodes = default_nodes(name)
+    if invert:
+        checked_nodes = [1.0 - node for node in reversed(checked_nodes)]
+        colors = list(reversed(colors))
+    return list(zip(checked_nodes, colors))
+
+
+def make_matplotlib_cmap(
+    name: str, reverse: bool = False, n_samples: int = 256, nodes=None
+):
+    """matplotlib-шкала по узлам SCALES (или узлам редактора); None, если шкалы нет."""
     if name not in SCALES:
         return None
-    cmap = LinearSegmentedColormap.from_list(name, SCALES[name], N=n_samples)
-    return cmap.reversed() if reverse else cmap
+    stops = scale_stops(name, nodes=nodes, invert=reverse)
+    return LinearSegmentedColormap.from_list(
+        name + ("_r" if reverse else ""), stops, N=n_samples
+    )
 
 
 def rgb_bytes(values, value_range, cmap) -> list[int]:

@@ -31,12 +31,14 @@ def _find(component, target_id):
     return None
 
 
-def _colorbar_callbacks():
+def _colorbar_callbacks(tab="2d"):
+    """Node-editor callbacks of one tab: «2D срезы» ("2d") or «Визуализация» ("3d")."""
     app = dash.Dash(__name__)
     register_colorbar_callbacks(app, logging.getLogger(__name__))
     return {
         entry["callback"].__wrapped__.__name__: entry["callback"].__wrapped__
-        for entry in app.callback_map.values()
+        for output, entry in app.callback_map.items()
+        if ("vis-" in output) == (tab == "3d")
     }
 
 
@@ -61,6 +63,9 @@ def test_both_tabs_offer_the_same_scale_list():
         create_empty_mesh_slice_figure=lambda *_args, **_kwargs: go.Figure(),
     )
     vis_select = _find(layout, "colormap-dropdown")
+    for component_id in ("vis-colorbar-editor", "vis-reset-nodes", "vis-colorscale-stops"):
+        assert _find(layout, component_id) is not None
+    assert _find(layout, "vis-colorscale-stops").data == color_scales.default_nodes(vis_select.value)
     slice_select = _find(build_slice_tab_layout([1.0, 100.0]), "colorscale-name")
 
     assert vis_select.data == slice_select.data
@@ -233,3 +238,50 @@ def test_renamed_scales_are_reversed_and_pseudo_sections_keep_old_order():
 
 def test_invert_is_on_by_default_in_2d_tab():
     assert _find(build_slice_tab_layout([1.0, 100.0]), "invert-colors").checked is True
+
+
+def test_3d_tab_has_the_same_node_editor():
+    callbacks = _colorbar_callbacks("3d")
+    sync = callbacks["sync_stops_on_cmap_or_reset"]
+    drag = callbacks["on_colorbar_drag"]
+    refresh = callbacks["refresh_editor"]
+
+    stops = sync("haxby", None, None)
+    assert stops == color_scales.default_nodes("haxby")
+    # «Инвертировать» in 3D is a checkbox group value, not a bool.
+    stops = drag({"shapes[29].x0": 0.99}, stops, "haxby", ["show"])
+    assert stops[1] == pytest.approx(0.01)
+    assert refresh(stops, "haxby", ["show"]).layout.shapes[29].x0 == pytest.approx(0.99)
+    assert refresh(stops, "haxby", []).layout.shapes[0].x0 == pytest.approx(0.01)
+
+
+def test_3d_view_and_colorbar_follow_edited_nodes():
+    # BgR: the second colour (#152aea) moves from 1/6 to the middle of the scale.
+    name, nodes = "BgR", [0.0, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
+    cmap = color_scales.make_matplotlib_cmap(name, nodes=nodes, n_samples=4096)
+    assert cmap(0.5)[:3] == pytest.approx(to_rgb("#152aea"), abs=2e-2)
+
+    # 100 Ом·м is the middle of the log range 10..1000.
+    payload = vtk_render.create_vtk_visualization(
+        _one_cell_row_grid([10.0, 100.0]),
+        field_name="resistivity",
+        data_type="Cell",
+        colormap=name,
+        invert_colors=False,
+        colormap_nodes=nodes,
+        color_range=[10.0, 1000.0],
+        show_axes=False,
+        show_stations=False,
+    )
+    data_array = payload["scene_children"][0].children[0].children[0].children[0]
+    rgb = {tuple(int(v) for v in row) for row in np.asarray(data_array.values).reshape(-1, 3)}
+    second = tuple(int(round(c * 255)) for c in to_rgb(color_scales.SCALES[name][1][1]))
+    assert any(max(abs(a - b) for a, b in zip(row, second)) <= 3 for row in rgb)
+
+
+def test_3d_render_skips_palette_change_that_resets_nodes():
+    from mtvis.callbacks.visualization_callbacks import _is_palette_switch_only
+
+    assert _is_palette_switch_only({"colormap-dropdown.value": "haxby"})
+    assert not _is_palette_switch_only({"vis-colorscale-stops.data": [0, 1]})
+    assert not _is_palette_switch_only({"colormap-dropdown.value": "x", "vis-colorscale-stops.data": []})

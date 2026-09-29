@@ -3,7 +3,8 @@ import dash_mantine_components as dmc
 from dash_iconify import DashIconify
 import dash_vtk
 import numpy as np
-from mtvis.color_scales import SCALE_OPTIONS
+from mtvis.color_scales import SCALE_OPTIONS, default_nodes
+from mtvis.plotly_views import COLORBAR_EDITOR_CONFIG
 from mtvis.error_policy import ERROR_COMPONENTS
 from mtvis.vtk_render import FACING_AXES_DEFAULT_PERCENTS
 
@@ -873,6 +874,29 @@ def build_app_layout(
                     gap="sm",
                     align="flex-end",
                     wrap="nowrap",
+                ),
+                # Same node editor as in «2D срезы»: drag the lines to move palette nodes.
+                html.Div(
+                    [
+                        _field_caption("Узлы палитры"),
+                        dcc.Graph(
+                            id="vis-colorbar-editor",
+                            style={"height": "60px", "width": "100%"},
+                            config=COLORBAR_EDITOR_CONFIG,
+                        ),
+                        dmc.Button(
+                            "Сбросить узлы",
+                            id="vis-reset-nodes",
+                            variant="default",
+                            className="vis-secondary-btn",
+                            size="xs",
+                            mt=4,
+                        ),
+                        dcc.Store(
+                            id="vis-colorscale-stops",
+                            data=default_nodes("Rainbow Desaturated"),
+                        ),
+                    ]
                 ),
                 # Hidden range holder: callbacks keep the colour range in it.
                 html.Div(
