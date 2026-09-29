@@ -1,0 +1,40 @@
+/* Visualization tab: soft data-load buttons, the only coloured spot of the sidebar.
+   Colours are set here because Mantine's own button variables override inline ones. */
+.vis-load-btn {
+  background-color: var(--vis-btn-bg) !important;
+  color: var(--vis-btn-fg) !important;
+  border: 1px solid var(--vis-btn-bd) !important;
+  font-weight: 500;
+}
+
+.vis-load-btn:hover {
+  background-color: var(--vis-btn-hover) !important;
+}
+
+.vis-load-btn--model {
+  --vis-btn-bg: #e8f0fb;
+  --vis-btn-hover: #dae6f8;
+  --vis-btn-bd: #cddcf2;
+  --vis-btn-fg: #34507a;
+}
+
+.vis-load-btn--observed {
+  --vis-btn-bg: #e5f3ec;
+  --vis-btn-hover: #d6ece1;
+  --vis-btn-bd: #c9e3d6;
+  --vis-btn-fg: #2f6650;
+}
+
+.vis-load-btn--modelled {
+  --vis-btn-bg: #f8eee2;
+  --vis-btn-hover: #f2e3d0;
+  --vis-btn-bd: #ecd9c2;
+  --vis-btn-fg: #7a5a3a;
+}
+
+.vis-load-btn--neutral {
+  --vis-btn-bg: #f3f4f6;
+  --vis-btn-hover: #e8ebee;
+  --vis-btn-bd: #dfe3e8;
+  --vis-btn-fg: #4b5563;
+}
