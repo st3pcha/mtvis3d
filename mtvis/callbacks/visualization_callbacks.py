@@ -1855,7 +1855,6 @@ def register_visualization_callbacks(
             Output("vtk-viewer", "cameraViewUp"),
             Output("vtk-colorbar-container", "children"),
             Output("vtk-status-message", "children"),
-            Output("vtk-legend-info", "children"),
         ],
         [
             Input("model-file-info", "children"),
@@ -2102,5 +2101,4 @@ def register_visualization_callbacks(
             camera_view_up,
             payload.get("colorbar_children", []),
             payload.get("status_children", []),
-            payload.get("legend_children", []),
         )
