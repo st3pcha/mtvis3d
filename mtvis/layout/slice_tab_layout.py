@@ -2,6 +2,8 @@ from dash import dcc, html
 import dash_mantine_components as dmc
 import numpy as np
 
+from mtvis.color_scales import SCALE_OPTIONS, default_nodes
+
 
 def build_slice_tab_layout(clean_values, labels=None):
     labels = labels or {}
@@ -112,11 +114,10 @@ def build_slice_tab_layout(clean_values, labels=None):
                 id="colorscale-name",
                 label="Цветовая шкала",
                 value="rainbow_new",
-                data=[
-                    {"value": "rainbow_new", "label": "Радуга"},
-                    {"value": "RdBl", "label": "Сине-бело-красная"},
-                ],
+                data=[dict(option) for option in SCALE_OPTIONS],
+                searchable=True,
                 clearable=False,
+                allowDeselect=False,
                 mb=6,
             ),
             dmc.Checkbox(
@@ -144,7 +145,7 @@ def build_slice_tab_layout(clean_values, labels=None):
             dmc.Button("Сбросить узлы", id="reset-nodes", size="xs", variant="default"),
             dcc.Store(
                 id="colorscale-stops",
-                data=[0.0, 0.11, 0.22, 0.33, 0.44, 0.55, 0.66, 0.77, 0.88, 1.0],
+                data=default_nodes("rainbow_new"),
             ),
             dmc.Divider(),
             dmc.Button(

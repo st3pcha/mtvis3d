@@ -4,6 +4,7 @@ import pytest
 import vtk
 
 import mtvis.vtk_render as vtk_render
+from mtvis.color_scales import make_matplotlib_cmap
 from mtvis.vtk_render import (
     _apply_cell_blanking,
     _axis_extent,
@@ -229,9 +230,17 @@ def test_create_vtk_visualization_keeps_cell_scalars_flat_for_cell_data():
         invert_colors=False,
     )
     data_array = payload["scene_children"][0].children[0].children[0].children[0]
+    cmap = make_matplotlib_cmap("jet")
+    expected = {
+        tuple(int(round(channel * 255)) for channel in cmap(fraction)[:3])
+        for fraction in (0.0, 1.0)
+    }
 
-    assert set(data_array.values) == {1.0, 3.0}
-    assert len(data_array.values) == 10
+    assert data_array.type == "Uint8Array"
+    assert data_array.numberOfComponents == 3
+    assert len(data_array.values) == 10 * 3
+    rgb = np.asarray(data_array.values).reshape(-1, 3)
+    assert {tuple(int(v) for v in row) for row in rgb} == expected
 
 
 def test_create_vtk_visualization_uses_surface_edges_and_lighting_material():

@@ -3354,17 +3354,13 @@ def create_vtk_visualization(
 
                 representations = []
 
-                if invert_colors:
-                    range_low, range_high = (
-                        float(data_range_log[0]),
-                        float(data_range_log[1]),
-                    )
-                    cell_scalars_vtk = [
-                        range_low + range_high - float(value)
-                        for value in cell_scalars
-                    ]
-                else:
-                    cell_scalars_vtk = cell_scalars
+                # vtk.js knows only its built-in presets by name, so cells get
+                # ready RGB colours (Uint8 scalars are drawn as-is).
+                cell_rgb = rgb_bytes(
+                    cell_scalars,
+                    data_range_log,
+                    _resolve_colormap(colormap, invert_colors),
+                )
 
                 representations.append(
                     dash_vtk.GeometryRepresentation(
@@ -3377,8 +3373,10 @@ def create_vtk_visualization(
                                         [
                                             dash_vtk.DataArray(
                                                 registration="setScalars",
-                                                name="log10_resistivity",
-                                                values=cell_scalars_vtk,
+                                                name="resistivity_rgb",
+                                                type="Uint8Array",
+                                                numberOfComponents=3,
+                                                values=cell_rgb,
                                             )
                                         ]
                                     )
@@ -3386,8 +3384,6 @@ def create_vtk_visualization(
                             )
                         ],
                         mapper={"scalarVisibility": True},
-                        colorMapPreset=colormap,
-                        colorDataRange=data_range_log,
                         property=_surface_material_property(
                             lighting_enabled=lighting_enabled,
                             ambient=lighting_ambient,
@@ -3619,7 +3615,7 @@ import pyvista as pv
 from matplotlib.colorbar import ColorbarBase
 from matplotlib.ticker import LogLocator, NullFormatter
 
-from mtvis.vtk_color_maps import make_matplotlib_cmap
+from mtvis.color_scales import make_matplotlib_cmap, rgb_bytes
 
 
 def _axis_extent(axis_dim: int, clip_pair) -> tuple[int, int]:
@@ -4085,6 +4081,21 @@ def create_station_markers(
     )
 
 
+def _resolve_colormap(colormap_name, invert_colors=False):
+    cmap = make_matplotlib_cmap(colormap_name, reverse=invert_colors)
+    if cmap is not None:
+        return cmap
+    try:
+        cmap = plt.get_cmap(colormap_name)
+    except (ValueError, TypeError):
+        cmap = plt.get_cmap("jet")
+        logger.warning(
+            f"⚠ Colormap '{colormap_name}' не найден ни в mtvis.color_scales, "
+            f"ни в matplotlib — используется 'jet'."
+        )
+    return cmap.reversed() if invert_colors else cmap
+
+
 def create_matplotlib_colorbar(
     data_range, colormap_name, title=r"$\rho$, $\Omega\cdot$m", invert_colors=False
 ):
@@ -4093,20 +4104,7 @@ def create_matplotlib_colorbar(
     fig = plt.figure(figsize=(1.0, 4.2), facecolor="white")
     ax = fig.add_axes([0.15, 0.05, 0.21, 0.9])
 
-    cmap = make_matplotlib_cmap(colormap_name, reverse=invert_colors)
-    if cmap is None:
-        try:
-            cmap = plt.get_cmap(colormap_name)
-            if invert_colors:
-                cmap = cmap.reversed()
-        except BaseException:
-            cmap = plt.get_cmap("jet")
-            if invert_colors:
-                cmap = cmap.reversed()
-            logger.warning(
-                f"⚠ Colormap '{colormap_name}' не найден ни в vtk.js, "
-                f"ни в matplotlib — используется 'jet'."
-            )
+    cmap = _resolve_colormap(colormap_name, invert_colors)
 
     vmin, vmax = float(data_range[0]), float(data_range[1])
     if vmin <= 0 or not np.isfinite(vmin) or not np.isfinite(vmax) or vmin >= vmax:
