@@ -176,7 +176,7 @@ _VTK_CAMERA_REFIT_TRIGGER_PROPS = {
     "vtk-axes-mode.value",
 }
 
-_AXES_SETTINGS_BLOCK_STYLE = {"marginBottom": "20px"}
+_AXES_SETTINGS_BLOCK_STYLE = {}
 # Settings block ids in the order of `_axes_settings_block_styles` output.
 _AXES_SETTINGS_BLOCKS = (
     (AXES_MODE_LEGACY, "vtk-legacy-axis-settings"),
@@ -890,7 +890,6 @@ def register_visualization_callbacks(
     @app.callback(
         [
             Output("vis-load-status", "children"),
-            Output("field-dropdown", "options"),
             Output("field-dropdown", "value"),
             Output("clip-x-start", "max"),
             Output("clip-x-end", "max"),
@@ -1209,8 +1208,7 @@ def register_visualization_callbacks(
             )
             refresh_visualization_cache_state()
 
-            field_options, max_x, max_y, max_z, clean_values = get_visualization_meta()
-            field_options = [{"label": "Раскрасить по УЭС", "value": "Cell:resistivity"}]
+            _field_options, max_x, max_y, max_z, clean_values = get_visualization_meta()
             clip_x_max = max(0, max_x)
             clip_y_max = max(0, max_y)
             clip_z_max = max(0, max_z)
@@ -1246,9 +1244,9 @@ def register_visualization_callbacks(
 
             if status_messages:
                 axis_order_text = (
-                    "X=Northing, Y=Easting"
+                    "X — север, Y — восток"
                     if swap_xy_to_internal
-                    else "X=Easting, Y=Northing"
+                    else "X — восток, Y — север"
                 )
                 status_messages.append(f"оси файла: {axis_order_text}")
             status_text = (
@@ -1273,14 +1271,12 @@ def register_visualization_callbacks(
             profile_direction_value = "y" if reset_on_new_grid else no_update
             show_stations_value = ["show"] if reset_on_new_grid else no_update
             field_value = ["Cell:resistivity"] if reset_on_new_grid else no_update
-            field_options_output = field_options if reset_on_new_grid else no_update
             color_min_output = color_min if reset_on_new_grid else no_update
             color_max_output = color_max if reset_on_new_grid else no_update
             color_range_value = [color_min, color_max] if reset_on_new_grid else no_update
 
             return (
                 status_block,
-                field_options_output,
                 field_value,
                 clip_x_max_output,
                 clip_x_max_output,
@@ -1322,7 +1318,7 @@ def register_visualization_callbacks(
                 f"Ошибка загрузки: {error}",
                 style={"color": "#b91c1c", "fontWeight": 500},
             )
-            no_change = [no_update] * 32
+            no_change = [no_update] * 31
             return tuple([status_block] + no_change)
 
     @app.callback(

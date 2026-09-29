@@ -112,7 +112,7 @@ def test_axes_mode_switch_defaults_to_flexible_axes():
     axes_mode = _find_component_by_id(layout, "vtk-axes-mode")
 
     assert axes_mode.value == "facing"
-    assert [option["value"] for option in axes_mode.options] == ["legacy", "facing", "native", "off"]
+    assert [option["value"] for option in axes_mode.data] == ["legacy", "facing", "native", "off"]
     assert "show-cube-axes-checkbox" not in _collect_component_ids(layout)
     assert {
         "vtk-legacy-axis-settings",
@@ -135,9 +135,7 @@ def test_axes_mode_switch_defaults_to_flexible_axes():
     assert _find_component_by_id(layout, "vtk-native-axis-settings").style == {"display": "none"}
     assert _find_component_by_id(layout, "vtk-legacy-axis-settings").style == {"display": "none"}
     facing_settings = _find_component_by_id(layout, "vtk-facing-axis-settings")
-    assert facing_settings.open is True
     assert facing_settings.style != {"display": "none"}
-    assert _find_component_by_id(layout, "vtk-native-axis-settings").open is True
     assert _find_component_by_id(layout, "vtk-facing-axis-title-size").value == 1.6
     assert _find_component_by_id(layout, "vtk-native-axis-tick-size").value == 11
 
