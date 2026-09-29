@@ -92,6 +92,56 @@ def test_visualization_path_load_controls_exist_in_layout():
     assert _find_component_by_id(layout, "vis-file-axis-order").value == "north_east"
 
 
+def test_axes_mode_switch_defaults_to_flexible_axes():
+    layout = build_app_layout(
+        field_options=[{"label": "resistivity", "value": "Cell:resistivity"}],
+        max_x=0,
+        max_y=0,
+        max_z=0,
+        clean_values=[1.0, 10.0],
+        slice_tab_layout=[],
+        profile_station_info_text="",
+        loaded_grid_name=None,
+        cache_dataset=None,
+        error_message=None,
+        create_empty_edi_map_figure=lambda *_args, **_kwargs: go.Figure(),
+        make_padding_block_editor_rows=lambda *_args, **_kwargs: [],
+        create_empty_mesh_slice_figure=lambda *_args, **_kwargs: go.Figure(),
+    )
+
+    axes_mode = _find_component_by_id(layout, "vtk-axes-mode")
+
+    assert axes_mode.value == "facing"
+    assert [option["value"] for option in axes_mode.options] == ["legacy", "facing", "native", "off"]
+    assert "show-cube-axes-checkbox" not in _collect_component_ids(layout)
+    assert {
+        "vtk-legacy-axis-settings",
+        "vtk-native-axis-settings",
+        "vtk-native-axis-title-size",
+        "vtk-native-axis-tick-size",
+        "vtk-native-axis-grid",
+        "vtk-native-axes-styled",
+        "vtk-facing-axis-settings",
+        "vtk-facing-axis-title-size",
+        "vtk-facing-axis-number-size",
+        "vtk-facing-axis-tick-length",
+        "vtk-facing-axis-gap",
+        "vtk-facing-axis-x-step",
+        "vtk-facing-axis-y-step",
+        "vtk-facing-axis-z-step",
+        "vtk-facing-axis-grid",
+        "vtk-facing-axis-front-edges",
+    }.issubset(_collect_component_ids(layout))
+    assert _find_component_by_id(layout, "vtk-native-axis-settings").style == {"display": "none"}
+    assert _find_component_by_id(layout, "vtk-legacy-axis-settings").style == {"display": "none"}
+    facing_settings = _find_component_by_id(layout, "vtk-facing-axis-settings")
+    assert facing_settings.open is True
+    assert facing_settings.style != {"display": "none"}
+    assert _find_component_by_id(layout, "vtk-native-axis-settings").open is True
+    assert _find_component_by_id(layout, "vtk-facing-axis-title-size").value == 1.6
+    assert _find_component_by_id(layout, "vtk-native-axis-tick-size").value == 11
+
+
 def test_relief_path_and_air_controls_exist_with_opt_in_default():
     layout = build_app_layout(
         field_options=[{"label": "resistivity", "value": "Cell:resistivity"}],
