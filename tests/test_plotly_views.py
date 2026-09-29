@@ -5,8 +5,8 @@ from mtvis.mt_data_structures import MTDataset, StationData
 
 
 def test_get_custom_color_map_invert_mirrors_scale():
-    normal = plotly_views.get_custom_color_map("RdBl")
-    inverted = plotly_views.get_custom_color_map("RdBl", invert=True)
+    normal = plotly_views.get_custom_color_map("Blue-White-Red")
+    inverted = plotly_views.get_custom_color_map("Blue-White-Red", invert=True)
     assert [n for n, _ in inverted] == [1.0 - n for n, _ in reversed(normal)]
     assert [c for _, c in normal] == list(reversed([c for _, c in inverted]))
 

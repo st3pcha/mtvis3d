@@ -303,7 +303,7 @@ def register_analysis_callbacks(
             logger.info(f"[Heatmap update] Color nodes: {stops}")
 
             cmap = get_custom_color_map(
-                cmap_name if cmap_name else "rainbow_new",
+                cmap_name if cmap_name else "Rainbow",
                 nodes=stops,
                 invert=bool(invert),
             )

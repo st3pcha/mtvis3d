@@ -9,7 +9,7 @@ from mtvis.mt_data_structures import ordered_component_names
 from mtvis.dhexa_planner import cuboid_plan_view_polygon
 
 
-DEFAULT_COLORSCALE = "rainbow_new"
+DEFAULT_COLORSCALE = "Rainbow"
 
 
 def _sanitize_nodes(nodes, count: int) -> list[float] | None:
