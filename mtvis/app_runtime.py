@@ -41,7 +41,7 @@ class AppRuntime:
         self.max_z = 0
 
         self.file_loaded = False
-        self.error_message = "Загрузите модель (.rho/.ws) и .dat файлы через панель импорта."
+        self.error_message = "Загрузите модель ModEM (.rho, .ws) или FEMTIC (.vtk)."
         self.loaded_grid_name = None
         self.loaded_model_dat_name = None
         self.loaded_obs_dat_name = None
@@ -386,8 +386,8 @@ class AppRuntime:
             else self.model_data
         )
         if station_data is None or not station_data.stations:
-            return "ℹ Профиль: станции не загружены"
-        return f"ℹ Профиль: {len(station_data.stations)} станций"
+            return "Пункты МТЗ не загружены"
+        return f"Пунктов МТЗ: {len(station_data.stations)}"
 
     def get_runtime_state(self) -> Dict[str, Any]:
         return {

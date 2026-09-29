@@ -3026,7 +3026,7 @@ def create_vtk_visualization(
             return _vtk_visualization_payload(
                 status_children=[
                     html.P(
-                        "Модель не загружена. Импортируйте файл .rho или .ws.",
+                        "Модель не загружена. Импортируйте файл ModEM (.rho, .ws) или FEMTIC (.vtk).",
                         style={"color": "#92400e", "fontWeight": 500},
                     )
                 ]
@@ -3429,11 +3429,7 @@ def create_vtk_visualization(
                     colorbar_children=[
                         html.Img(
                             src=colorbar_img_src,
-                            style={
-                                "height": "100%",
-                                "width": "100%",
-                                "objectFit": "contain",
-                            },
+                            style={"display": "block", "maxHeight": "100%"},
                         )
                     ],
                     bounds=bounds,
@@ -4092,8 +4088,10 @@ def create_station_markers(
 def create_matplotlib_colorbar(
     data_range, colormap_name, title=r"$\rho$, $\Omega\cdot$m", invert_colors=False
 ):
-    fig = plt.figure(figsize=(2, 8), facecolor="white")
-    ax = fig.add_axes([0.15, 0.05, 0.3, 0.9])
+    # Drawn as SVG at its display size, so 10 pt text shows as ~13 px on screen
+    # in the same sans-serif font as the 3D axes labels.
+    fig = plt.figure(figsize=(1.2, 6.0), facecolor="white")
+    ax = fig.add_axes([0.15, 0.05, 0.25, 0.9])
 
     cmap = make_matplotlib_cmap(colormap_name, reverse=invert_colors)
     if cmap is None:
@@ -4130,27 +4128,27 @@ def create_matplotlib_colorbar(
         )
         ax.yaxis.set_minor_formatter(NullFormatter())
 
-    cb.set_label(title, color="black", fontsize=14, weight="bold", fontfamily="Arial")
+    sans_font = _sans_font()
+    font_family = sans_font[0].get_name() if sans_font else "sans-serif"
+    cb.set_label(title, color="black", fontsize=10.5, fontfamily=font_family)
 
     ax.tick_params(
-        which="major", colors="black", labelsize=12, width=2, length=8, direction="out"
+        which="major", colors="black", labelsize=10, width=1, length=5, direction="out"
     )
-    ax.tick_params(which="minor", colors="black", width=1, length=4, direction="out")
+    ax.tick_params(which="minor", colors="black", width=0.8, length=3, direction="out")
 
     for label in ax.get_yticklabels():
-        label.set_fontweight("bold")
-        label.set_fontfamily("Arial")
+        label.set_fontfamily(font_family)
 
     for spine in ax.spines.values():
         spine.set_edgecolor("black")
-        spine.set_linewidth(2)
+        spine.set_linewidth(1)
 
     buf = io.BytesIO()
     plt.savefig(
         buf,
-        format="png",
+        format="svg",
         bbox_inches="tight",
-        dpi=150,
         facecolor="white",
         edgecolor="none",
     )
@@ -4159,6 +4157,6 @@ def create_matplotlib_colorbar(
     img_base64 = base64.b64encode(buf.read()).decode("utf-8")
     plt.close(fig)
 
-    return f"data:image/png;base64,{img_base64}"
+    return f"data:image/svg+xml;base64,{img_base64}"
 
 
