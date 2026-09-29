@@ -2,7 +2,7 @@ from dash import dcc, html
 import dash_mantine_components as dmc
 import numpy as np
 
-from mtvis.color_scales import SCALE_OPTIONS, default_nodes
+from mtvis.color_scales import DEFAULT_SCALE, SCALE_OPTIONS, default_nodes
 from mtvis.plotly_views import COLORBAR_EDITOR_CONFIG
 
 
@@ -114,7 +114,7 @@ def build_slice_tab_layout(clean_values, labels=None):
             dmc.Select(
                 id="colorscale-name",
                 label="Цветовая шкала",
-                value="Rainbow",
+                value=DEFAULT_SCALE,
                 data=[dict(option) for option in SCALE_OPTIONS],
                 searchable=True,
                 clearable=False,
@@ -135,7 +135,7 @@ def build_slice_tab_layout(clean_values, labels=None):
             dmc.Button("Сбросить узлы", id="reset-nodes", size="xs", variant="default"),
             dcc.Store(
                 id="colorscale-stops",
-                data=default_nodes("Rainbow"),
+                data=default_nodes(DEFAULT_SCALE),
             ),
             dmc.Divider(),
             dmc.Select(

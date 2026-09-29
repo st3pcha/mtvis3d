@@ -285,3 +285,11 @@ def test_3d_render_skips_palette_change_that_resets_nodes():
     assert _is_palette_switch_only({"colormap-dropdown.value": "haxby"})
     assert not _is_palette_switch_only({"vis-colorscale-stops.data": [0, 1]})
     assert not _is_palette_switch_only({"colormap-dropdown.value": "x", "vis-colorscale-stops.data": []})
+
+
+def test_logs_is_the_default_scale_in_both_tabs():
+    assert color_scales.DEFAULT_SCALE == "logS"
+    slice_layout = build_slice_tab_layout([1.0, 100.0])
+    assert _find(slice_layout, "colorscale-name").value == "logS"
+    assert _find(slice_layout, "colorscale-stops").data == color_scales.default_nodes("logS")
+    assert plotly_views.get_custom_color_map(None) == plotly_views.get_custom_color_map("logS")

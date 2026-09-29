@@ -3,7 +3,7 @@ import dash_mantine_components as dmc
 from dash_iconify import DashIconify
 import dash_vtk
 import numpy as np
-from mtvis.color_scales import SCALE_OPTIONS, default_nodes
+from mtvis.color_scales import DEFAULT_SCALE, SCALE_OPTIONS, default_nodes
 from mtvis.plotly_views import COLORBAR_EDITOR_CONFIG
 from mtvis.error_policy import ERROR_COMPONENTS
 from mtvis.vtk_render import FACING_AXES_DEFAULT_PERCENTS
@@ -859,7 +859,7 @@ def build_app_layout(
                             id="colormap-dropdown",
                             label="Палитра",
                             data=colormap_options,
-                            value="Rainbow Desaturated",
+                            value=DEFAULT_SCALE,
                             searchable=True,
                             clearable=False,
                             allowDeselect=False,
@@ -894,7 +894,7 @@ def build_app_layout(
                         ),
                         dcc.Store(
                             id="vis-colorscale-stops",
-                            data=default_nodes("Rainbow Desaturated"),
+                            data=default_nodes(DEFAULT_SCALE),
                         ),
                     ]
                 ),
