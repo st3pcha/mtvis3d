@@ -54,8 +54,10 @@ _INFO_BOX_STYLE = {
     "lineHeight": "1.5",
     "color": "#374151",
 }
-# Muted green accent of the visualization sidebar (checkboxes, secondary buttons).
-_VIS_ACCENT = "#3b7d68"
+# Graphite accent of the visualization sidebar (checked checkboxes); section icons
+# are a quieter grey. Buttons and the focus ring: mtvis/assets/visualization_tab.css.
+_VIS_ACCENT = "#3d4650"
+_VIS_ICON = "#6b7280"
 _UPLOAD_WRAPPER_STYLE = {
     "width": "100%",
     "border": "none",
@@ -72,7 +74,7 @@ def _vis_section(value, title, icon, children):
         children=[
             dmc.AccordionControl(
                 title,
-                icon=DashIconify(icon=icon, width=18, color=_VIS_ACCENT),
+                icon=DashIconify(icon=icon, width=18, color=_VIS_ICON),
             ),
             dmc.AccordionPanel(dmc.Stack(children, gap="md")),
         ],
@@ -176,11 +178,11 @@ def _upload_button(component_id, label, extensions, accept, multiple, tone):
         multiple=multiple,
         accept=accept,
         children=dmc.Button(
-            label,
+            [html.Span(className="vis-load-dot"), label],
             variant="default",
             fullWidth=True,
             justify="space-between",
-            rightSection=dmc.Text(extensions, size="xs", style={"opacity": 0.65}),
+            rightSection=html.Span(extensions, className="vis-load-ext"),
             # Colours: mtvis/assets/visualization_tab.css
             className=f"vis-load-btn vis-load-btn--{tone}",
         ),
@@ -198,8 +200,8 @@ def _path_input(component_id, label, placeholder):
         rightSection=dmc.ActionIcon(
             DashIconify(icon="tabler:arrow-right", width=16),
             id=f"{component_id}-btn",
-            variant="light",
-            color=_VIS_ACCENT,
+            variant="default",
+            className="vis-secondary-btn",
             size="md",
         ),
     )
@@ -785,15 +787,15 @@ def build_app_layout(
                         dmc.Button(
                             "Обрезать до ядра",
                             id="clip-to-core-button",
-                            variant="light",
-                            color=_VIS_ACCENT,
+                            variant="default",
+                            className="vis-secondary-btn",
                             size="xs",
                         ),
                         dmc.Button(
                             "Сбросить",
                             id="clip-reset-button",
-                            variant="light",
-                            color=_VIS_ACCENT,
+                            variant="default",
+                            className="vis-secondary-btn",
                             size="xs",
                         ),
                     ],
@@ -1099,7 +1101,6 @@ def build_app_layout(
                             ],
                             value="dark",
                             fullWidth=True,
-                            color=_VIS_ACCENT,
                         ),
                     ]
                 ),
@@ -1169,8 +1170,8 @@ def build_app_layout(
                         dmc.Button(
                             "Модель (.vtk)",
                             id="download-model-vtk-button",
-                            variant="light",
-                            color=_VIS_ACCENT,
+                            variant="default",
+                            className="vis-secondary-btn",
                             size="xs",
                             fullWidth=True,
                             disabled=True,
@@ -1179,8 +1180,8 @@ def build_app_layout(
                         dmc.Button(
                             "Пункты (.vtk)",
                             id="download-sites-vtk-button",
-                            variant="light",
-                            color=_VIS_ACCENT,
+                            variant="default",
+                            className="vis-secondary-btn",
                             size="xs",
                             fullWidth=True,
                             disabled=True,
@@ -1209,7 +1210,6 @@ def build_app_layout(
                                 {"label": "X — восток", "value": "east_north"},
                             ],
                             fullWidth=True,
-                            color=_VIS_ACCENT,
                         ),
                         dmc.Text(
                             "Учитывается при следующей загрузке файлов.",
@@ -1225,6 +1225,7 @@ def build_app_layout(
 
         sidebar = html.Div(
             dmc.Accordion(
+                className="vis-sidebar",
                 multiple=True,
                 variant="separated",
                 radius="md",
@@ -1309,15 +1310,15 @@ def build_app_layout(
                         dmc.Button(
                             "Удалить последнюю вершину",
                             id="profile-selection-undo-button",
-                            variant="light",
-                            color=_VIS_ACCENT,
+                            variant="default",
+                            className="vis-secondary-btn",
                             leftSection=DashIconify(icon="tabler:arrow-back-up", width=16),
                         ),
                         dmc.Button(
                             "Очистить профиль",
                             id="profile-selection-clear-button",
-                            variant="light",
-                            color=_VIS_ACCENT,
+                            variant="default",
+                            className="vis-secondary-btn",
                             leftSection=DashIconify(icon="tabler:trash", width=16),
                         ),
                     ],
