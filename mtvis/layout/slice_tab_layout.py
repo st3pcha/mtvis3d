@@ -113,7 +113,7 @@ def build_slice_tab_layout(clean_values, labels=None):
             dmc.Select(
                 id="colorscale-name",
                 label="Цветовая шкала",
-                value="rainbow_new",
+                value="Rainbow",
                 data=[dict(option) for option in SCALE_OPTIONS],
                 searchable=True,
                 clearable=False,
@@ -123,7 +123,7 @@ def build_slice_tab_layout(clean_values, labels=None):
             dmc.Checkbox(
                 id="invert-colors",
                 label="Инвертировать цвета",
-                checked=False,
+                checked=True,
                 mb=2,
             ),
             dcc.Graph(
@@ -145,7 +145,7 @@ def build_slice_tab_layout(clean_values, labels=None):
             dmc.Button("Сбросить узлы", id="reset-nodes", size="xs", variant="default"),
             dcc.Store(
                 id="colorscale-stops",
-                data=default_nodes("rainbow_new"),
+                data=default_nodes("Rainbow"),
             ),
             dmc.Divider(),
             dmc.Select(

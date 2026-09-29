@@ -28,14 +28,15 @@ def _stops_from_vtk_rgbpoints(rgb_points):
 SCALES = {name: _stops_from_vtk_rgbpoints(points) for name, points in _VTK_PRESETS.items()}
 SCALES.update(
     {
-        "rainbow_new": [
-            [0.0, "#ab1212"], [0.11, "#ff7d56"], [0.22, "#ffb730"], [0.33, "#feff6e"],
-            [0.44, "#bcdd7a"], [0.55, "#99ffff"], [0.66, "#69afcf"], [0.77, "#2b4891"],
-            [0.88, "#0d1465"], [1.0, "#69228d"],
+        # Former 2D-slice «Радуга» / «Сине-бело-красная», in reversed order.
+        "Rainbow": [
+            [0.0, "#69228d"], [0.12, "#0d1465"], [0.23, "#2b4891"], [0.34, "#69afcf"],
+            [0.45, "#99ffff"], [0.56, "#bcdd7a"], [0.67, "#feff6e"], [0.78, "#ffb730"],
+            [0.89, "#ff7d56"], [1.0, "#ab1212"],
         ],
-        "RdBl": [
-            [0.0, "#621603"], [0.17, "#c01046"], [0.34, "#f9c4d3"], [0.5, "#ffffff"],
-            [0.67, "#aad9e5"], [0.84, "#2e5aa2"], [1.0, "#1d0361"],
+        "Blue-White-Red": [
+            [0.0, "#1d0361"], [0.16, "#2e5aa2"], [0.33, "#aad9e5"], [0.5, "#ffffff"],
+            [0.66, "#f9c4d3"], [0.83, "#c01046"], [1.0, "#621603"],
         ],
         "haxby": [
             [0.0, "#0a0079"], [0.032258, "#280096"], [0.064516, "#1405af"], [0.096774, "#000ac8"],
@@ -82,10 +83,8 @@ SCALES.update(
     }
 )
 
-_LABELS = {"rainbow_new": "Радуга", "RdBl": "Сине-бело-красная"}
-
 # Один и тот же список (имена и порядок) в обеих вкладках.
-SCALE_OPTIONS = [{"value": name, "label": _LABELS.get(name, name)} for name in SCALES]
+SCALE_OPTIONS = [{"value": name, "label": name} for name in SCALES]
 
 
 def default_nodes(name: str) -> list[float]:

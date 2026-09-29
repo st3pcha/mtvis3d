@@ -149,7 +149,7 @@ def test_colorbar_callbacks_reset_switch_drag_and_invert():
     drag = callbacks["on_colorbar_drag"]
     refresh = callbacks["refresh_editor"]
 
-    stops = sync("haxby", None, color_scales.default_nodes("rainbow_new"))
+    stops = sync("haxby", None, color_scales.default_nodes("Rainbow"))
     assert stops == color_scales.default_nodes("haxby")
 
     stops = drag({"shapes[29].x0": 0.99, "shapes[29].x1": 0.99}, stops, "haxby", True)
@@ -215,3 +215,21 @@ def test_3d_view_colours_cells_with_selected_scale(name, invert):
     assert "colorMapPreset" not in surface.to_plotly_json()["props"]
     assert rgb == expected
     assert payload["colorbar_children"]
+
+
+def test_renamed_scales_are_reversed_and_pseudo_sections_keep_old_order():
+    assert [color for _, color in color_scales.SCALES["Rainbow"]][0] == "#69228d"
+    assert [color for _, color in color_scales.SCALES["Blue-White-Red"]][0] == "#1d0361"
+
+    old_rainbow = plotly_views.get_custom_color_map("Rainbow", invert=True)
+    assert [color for _, color in old_rainbow][:2] == ["#ab1212", "#ff7d56"]
+    assert [node for node, _ in old_rainbow] == pytest.approx(
+        [0.0, 0.11, 0.22, 0.33, 0.44, 0.55, 0.66, 0.77, 0.88, 1.0]
+    )
+    old_rdbl = plotly_views.get_custom_color_map("Blue-White-Red", invert=True)
+    assert [color for _, color in old_rdbl][0] == "#621603"
+    assert [node for node, _ in old_rdbl] == pytest.approx([0.0, 0.17, 0.34, 0.5, 0.67, 0.84, 1.0])
+
+
+def test_invert_is_on_by_default_in_2d_tab():
+    assert _find(build_slice_tab_layout([1.0, 100.0]), "invert-colors").checked is True

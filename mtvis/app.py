@@ -129,8 +129,9 @@ STRINGS = {
 }
 
 LABELS = STRINGS["ru"]
-JET_COLORMAP = plotly_views.get_custom_color_map("rainbow_new")
-RDBL_COLORMAP = plotly_views.get_custom_color_map("RdBl")
+# Pseudo-sections keep the original red-to-violet / red-to-blue order.
+JET_COLORMAP = plotly_views.get_custom_color_map("Rainbow", invert=True)
+RDBL_COLORMAP = plotly_views.get_custom_color_map("Blue-White-Red", invert=True)
 
 load_rho_content = io_parsers.load_rho_content
 load_ws_content = io_parsers.load_ws_content
