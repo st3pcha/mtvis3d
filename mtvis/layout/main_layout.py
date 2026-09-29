@@ -50,8 +50,17 @@ _INFO_BOX_STYLE = {
     "border": "1px solid #ced4da",
     "borderRadius": "4px",
     "background": "#f8f9fa",
-    "fontSize": "0.85rem",
+    "fontSize": "13px",
     "lineHeight": "1.5",
+    "color": "#374151",
+}
+# Soft tones of the three load buttons (bg, hover, border, text): the only
+# coloured accent of the visualization sidebar.
+_SOFT_BUTTON_TONES = {
+    "model": ("#E8F0FB", "#DCE7F8", "#D3E0F4", "#34507A"),
+    "observed": ("#E6F4EE", "#D8EDE3", "#CFE6DA", "#2F6650"),
+    "modelled": ("#F8EEE2", "#F2E3D1", "#EEDCC6", "#7A5A3A"),
+    "neutral": ("#F4F5F7", "#E9ECEF", "#E3E6EA", "#495057"),
 }
 _UPLOAD_WRAPPER_STYLE = {
     "width": "100%",
@@ -81,8 +90,27 @@ def _checkbox(component_id, option_value, label, checked=False):
     return dmc.CheckboxGroup(
         id=component_id,
         value=[option_value] if checked else [],
-        children=dmc.Checkbox(value=option_value, label=label),
+        children=dmc.Checkbox(
+            value=option_value,
+            label=label,
+            size="xs",
+            color="gray.7",
+            styles={"label": {"fontSize": "var(--mantine-font-size-sm)"}},
+        ),
     )
+
+
+def _soft_button_styles(tone):
+    bg, hover, border, text = _SOFT_BUTTON_TONES[tone]
+    return {
+        "root": {
+            "--button-bg": bg,
+            "--button-hover": hover,
+            "--button-color": text,
+            "--button-bd": f"1px solid {border}",
+            "fontWeight": 500,
+        }
+    }
 
 
 def _field_caption(text):
@@ -161,18 +189,18 @@ def _build_clip_km_block():
     )
 
 
-def _upload_button(component_id, label, extensions, accept, multiple):
+def _upload_button(component_id, label, extensions, accept, multiple, tone):
     return dcc.Upload(
         id=component_id,
         multiple=multiple,
         accept=accept,
         children=dmc.Button(
             label,
-            variant="light",
+            variant="filled",
             fullWidth=True,
             justify="space-between",
-            leftSection=DashIconify(icon="tabler:file-upload", width=18),
-            rightSection=dmc.Text(extensions, size="xs", c="dimmed"),
+            rightSection=dmc.Text(extensions, size="xs", style={"opacity": 0.65}),
+            styles=_soft_button_styles(tone),
         ),
         style=_UPLOAD_WRAPPER_STYLE,
     )
@@ -188,7 +216,7 @@ def _path_input(component_id, label, placeholder):
         rightSection=dmc.ActionIcon(
             DashIconify(icon="tabler:arrow-right", width=16),
             id=f"{component_id}-btn",
-            variant="filled",
+            variant="default",
             size="md",
         ),
     )
@@ -643,7 +671,10 @@ def build_app_layout(
 
     def _axis_settings_block(block_id, children, style=None):
         return html.Div(
-            [_field_caption(_label("axis_settings", "Настройки осей")), *children],
+            dmc.Stack(
+                [_field_caption(_label("axis_settings", "Настройки осей")), *children],
+                gap="sm",
+            ),
             id=block_id,
             style=style or {},
         )
@@ -665,6 +696,15 @@ def build_app_layout(
                                 ".rho · .ws · .vtk",
                                 ".rho,.RHO,.ws,.WS,.vtk,.VTK",
                                 multiple=False,
+                                tone="model",
+                            ),
+                            _upload_button(
+                                "vis-obs-dat-upload",
+                                "Наблюденные данные",
+                                ".dat",
+                                ".dat,.DAT",
+                                multiple=False,
+                                tone="observed",
                             ),
                             _upload_button(
                                 "vis-model-dat-upload",
@@ -672,13 +712,7 @@ def build_app_layout(
                                 ".dat · .csv",
                                 ".dat,.DAT,.csv,.CSV",
                                 multiple=True,
-                            ),
-                            _upload_button(
-                                "vis-obs-dat-upload",
-                                "Наблюдённые данные",
-                                ".dat",
-                                ".dat,.DAT",
-                                multiple=False,
+                                tone="modelled",
                             ),
                         ],
                     ),
@@ -695,14 +729,14 @@ def build_app_layout(
                                 "Путь к файлу .rho, .ws или .vtk",
                             ),
                             _path_input(
+                                "vis-obs-dat-path",
+                                "Наблюденные данные",
+                                "Путь к ModEM .dat или FEMTIC observe.dat",
+                            ),
+                            _path_input(
                                 "vis-model-dat-path",
                                 "Модельные данные",
                                 "Путь к ModEM .dat или FEMTIC .csv",
-                            ),
-                            _path_input(
-                                "vis-obs-dat-path",
-                                "Наблюдённые данные",
-                                "Путь к ModEM .dat или FEMTIC observe.dat",
                             ),
                         ],
                     ),
@@ -731,15 +765,14 @@ def build_app_layout(
                     ],
                     style=_INFO_BOX_STYLE,
                 ),
-                html.Div(id="vis-load-status", style={"fontSize": "0.85rem"}),
+                # The load callback fills it with a box styled like the one above.
+                html.Div(id="vis-load-status"),
                 dmc.Button(
                     "Очистить все данные",
                     id="vis-clear-loaded-data",
-                    variant="subtle",
-                    color="red",
-                    size="xs",
+                    variant="filled",
                     fullWidth=True,
-                    leftSection=DashIconify(icon="tabler:trash", width=16),
+                    styles=_soft_button_styles("neutral"),
                 ),
                 dcc.Location(id="vis-reset-location", refresh=True),
                 dmc.Group(
@@ -769,13 +802,13 @@ def build_app_layout(
                         dmc.Button(
                             "Обрезать до ядра",
                             id="clip-to-core-button",
-                            variant="light",
+                            variant="default",
                             size="xs",
                         ),
                         dmc.Button(
                             "Сбросить",
                             id="clip-reset-button",
-                            variant="outline",
+                            variant="default",
                             size="xs",
                         ),
                     ],
@@ -784,18 +817,11 @@ def build_app_layout(
                 ),
                 html.Div(
                     id="clip-to-core-status",
-                    style={"fontSize": "0.85rem", "color": "#4b5563"},
+                    style={"fontSize": "13px", "color": "#4b5563"},
                 ),
                 dcc.Store(id="clip-to-core-trigger"),
                 dcc.Store(id="clip-km-dataset-id"),
-            ],
-        )
-
-        profile_section = _vis_section(
-            "profile",
-            "Обрезка вдоль профиля",
-            "tabler:route",
-            [
+                dmc.Divider(label="Вдоль профиля", labelPosition="left"),
                 _checkbox("use-profile-cut", "enabled", "Обрезать модель вдоль профиля"),
                 _checkbox("invert-profile-cut", "invert", "Отсекать противоположную сторону"),
                 # Kept for callbacks; the direction now comes from the drawn profile.
@@ -809,17 +835,9 @@ def build_app_layout(
                     style={"display": "none"},
                 ),
                 dmc.Text(
-                    "Модель обрезается вертикальной плоскостью, проходящей "
-                    "вдоль линии профиля.",
+                    "Профиль задается на карте «Выбор профиля», под 3D-визуализацией.",
                     size="xs",
                     c="dimmed",
-                ),
-                dmc.Alert(
-                    "Профиль задаётся на карте «Выбор профиля» под 3D-видом.",
-                    color="blue",
-                    variant="light",
-                    p="xs",
-                    icon=DashIconify(icon="tabler:info-circle", width=18),
                 ),
             ],
         )
@@ -871,7 +889,7 @@ def build_app_layout(
                         # Padding centres the checkbox on the 36px select box.
                         html.Div(
                             _checkbox("invert-colormap-checkbox", "show", "Инвертировать", checked=True),
-                            style={"paddingBottom": "8px"},
+                            style={"paddingBottom": "10px"},
                         ),
                     ],
                     gap="sm",
@@ -929,6 +947,33 @@ def build_app_layout(
             "Сцена",
             "tabler:box",
             [
+                _checkbox("lighting-enabled-checkbox", "enabled", "Включить освещение"),
+                dmc.SimpleGrid(
+                    cols=2,
+                    spacing="xs",
+                    children=[
+                        dmc.NumberInput(
+                            id="lighting-ambient",
+                            label="Фоновое",
+                            value=0.35,
+                            min=0.0,
+                            max=1.0,
+                            step=0.05,
+                            debounce=500,
+                        ),
+                        dmc.NumberInput(
+                            id="lighting-diffuse",
+                            label="Диффузное",
+                            value=0.75,
+                            min=0.0,
+                            max=1.0,
+                            step=0.05,
+                            debounce=500,
+                        ),
+                    ],
+                ),
+                _checkbox("vtk-hidpi-checkbox", "enabled", _label("vtk_hidpi", "Высокое разрешение (HiDPI)"), checked=True),
+                dmc.Divider(label="Оси", labelPosition="left"),
                 dmc.Select(
                     id="vtk-axes-mode",
                     label=_label("axes_mode", "Режим отображения осей"),
@@ -941,20 +986,6 @@ def build_app_layout(
                     value="facing",
                     clearable=False,
                     allowDeselect=False,
-                ),
-                html.Div(
-                    [
-                        _field_caption(_label("axes_line_tone", "Цвет линий осей и сетки")),
-                        dmc.SegmentedControl(
-                            id="vtk-axes-line-tone",
-                            data=[
-                                {"label": _label("axes_line_tone_light", "Светлые"), "value": "light"},
-                                {"label": _label("axes_line_tone_dark", "Тёмные"), "value": "dark"},
-                            ],
-                            value="dark",
-                            fullWidth=True,
-                        ),
-                    ]
                 ),
                 _axis_settings_block(
                     "vtk-legacy-axis-settings",
@@ -972,10 +1003,10 @@ def build_app_layout(
                                     debounce=500,
                                 )
                                 for component_id, label_key, fallback, step in (
-                                    ("vtk-axis-label-scale", "axis_label_size", "Размер названий осей, км", 0.1),
+                                    ("vtk-axis-label-scale", "axis_label_size", "Размер подписей осей, км", 0.1),
                                     ("vtk-axis-number-scale", "tick_label_size", "Размер подписей делений, км", 0.1),
                                     ("vtk-axis-tick-length", "tick_length", "Длина делений, км", 0.5),
-                                    ("vtk-axis-label-offset", "axis_label_offset", "Отступ названий осей", 0.5),
+                                    ("vtk-axis-label-offset", "axis_label_offset", "Отступ подписей осей", 0.5),
                                 )
                             ],
                         ),
@@ -1014,7 +1045,7 @@ def build_app_layout(
                                     debounce=500,
                                 )
                                 for component_id, label_key, fallback in (
-                                    ("vtk-native-axis-title-size", "native_axis_title_size", "Названия осей, px"),
+                                    ("vtk-native-axis-title-size", "native_axis_title_size", "Подписи осей, px"),
                                     ("vtk-native-axis-tick-size", "native_axis_tick_size", "Подписи делений, px"),
                                 )
                             ],
@@ -1046,7 +1077,7 @@ def build_app_layout(
                                     debounce=500,
                                 )
                                 for component_id, style_key, label_key, fallback in (
-                                    ("vtk-facing-axis-title-size", "label_size_pct", "facing_axis_title_size", "Названия осей, %"),
+                                    ("vtk-facing-axis-title-size", "label_size_pct", "facing_axis_title_size", "Подписи осей, %"),
                                     ("vtk-facing-axis-number-size", "number_size_pct", "facing_axis_number_size", "Подписи делений, %"),
                                     ("vtk-facing-axis-tick-length", "tick_length_pct", "facing_axis_tick_length", "Длина делений, %"),
                                     ("vtk-facing-axis-gap", "gap_pct", "facing_axis_gap", "Отступ подписей, %"),
@@ -1069,35 +1100,22 @@ def build_app_layout(
                             ],
                         ),
                         _checkbox("vtk-facing-axis-grid", "show", _label("axis_grid", "Координатная сетка"), checked=True),
-                        _checkbox("vtk-facing-axis-front-edges", "show", _label("axis_front_edges", "Передние рёбра рамки"), checked=True),
+                        _checkbox("vtk-facing-axis-front-edges", "show", _label("axis_front_edges", "Передние ребра рамки"), checked=True),
                     ],
                 ),
-                _checkbox("vtk-hidpi-checkbox", "enabled", _label("vtk_hidpi", "Высокое разрешение (HiDPI)"), checked=True),
-                dmc.Divider(label="Освещение", labelPosition="left"),
-                _checkbox("lighting-enabled-checkbox", "enabled", "Включить освещение"),
-                dmc.SimpleGrid(
-                    cols=2,
-                    spacing="xs",
-                    children=[
-                        dmc.NumberInput(
-                            id="lighting-ambient",
-                            label="Фоновое",
-                            value=0.35,
-                            min=0.0,
-                            max=1.0,
-                            step=0.05,
-                            debounce=500,
+                html.Div(
+                    [
+                        _field_caption(_label("axes_line_tone", "Цвет линий осей и сетки")),
+                        dmc.SegmentedControl(
+                            id="vtk-axes-line-tone",
+                            data=[
+                                {"label": _label("axes_line_tone_light", "Светлые"), "value": "light"},
+                                {"label": _label("axes_line_tone_dark", "Темные"), "value": "dark"},
+                            ],
+                            value="dark",
+                            fullWidth=True,
                         ),
-                        dmc.NumberInput(
-                            id="lighting-diffuse",
-                            label="Диффузное",
-                            value=0.75,
-                            min=0.0,
-                            max=1.0,
-                            step=0.05,
-                            debounce=500,
-                        ),
-                    ],
+                    ]
                 ),
             ],
         )
@@ -1137,7 +1155,7 @@ def build_app_layout(
                 dmc.NumberInput(
                     id="station-marker-size-percent",
                     label="Размер маркера, %",
-                    description="От протяжённости модели по XY",
+                    description="От протяженности модели по XY",
                     value=0.35,
                     min=0.05,
                     max=3.0,
@@ -1145,11 +1163,10 @@ def build_app_layout(
                     allowDecimal=True,
                     debounce=300,
                 ),
-                dmc.Text(
+                html.Div(
                     profile_station_info_text,
                     id="profile-stations-info",
-                    size="xs",
-                    c="dimmed",
+                    style=_INFO_BOX_STYLE,
                 ),
             ],
         )
@@ -1166,7 +1183,7 @@ def build_app_layout(
                         dmc.Button(
                             "Модель (.vtk)",
                             id="download-model-vtk-button",
-                            variant="light",
+                            variant="default",
                             size="xs",
                             fullWidth=True,
                             disabled=True,
@@ -1175,7 +1192,7 @@ def build_app_layout(
                         dmc.Button(
                             "Пункты (.vtk)",
                             id="download-sites-vtk-button",
-                            variant="light",
+                            variant="default",
                             size="xs",
                             fullWidth=True,
                             disabled=True,
@@ -1213,7 +1230,7 @@ def build_app_layout(
                         ),
                     ]
                 ),
-                _checkbox("hide-air-cells-checkbox", "hide", "Скрывать воздушные ячейки", checked=True),
+                _checkbox("hide-air-cells-checkbox", "hide", "Скрыть ячейки воздуха", checked=True),
             ],
         )
 
@@ -1227,11 +1244,10 @@ def build_app_layout(
                     "control": {"paddingLeft": "16px", "paddingRight": "16px"},
                     "content": {"padding": "4px 16px 18px"},
                 },
-                value=["load", "clip", "profile", "color", "scene", "stations", "export", "extra"],
+                value=["load", "clip", "color", "scene", "stations", "export", "extra"],
                 children=[
                     load_section,
                     clip_section,
-                    profile_section,
                     color_section,
                     scene_section,
                     stations_section,
@@ -1253,12 +1269,12 @@ def build_app_layout(
 
         profile_selection = dmc.Paper(
             withBorder=True,
-            radius="sm",
+            radius="md",
             p="md",
             children=[
                 dmc.Text("Выбор профиля", fw=600, mb=4),
                 dmc.Text(
-                    "Щёлкайте по пикетам, чтобы добавить вершины профиля, или "
+                    "Щелкайте по пикетам, чтобы добавить вершины профиля, или "
                     "нарисуйте ломаную инструментом «Draw open path». Профиль и "
                     "ширина коридора используются также во вкладках «2D срезы», "
                     "«Псевдоразрезы» и при обрезке 3D-модели.",
@@ -1298,14 +1314,13 @@ def build_app_layout(
                         dmc.Button(
                             "Удалить последнюю точку",
                             id="profile-selection-undo-button",
-                            variant="light",
+                            variant="default",
                             leftSection=DashIconify(icon="tabler:arrow-back-up", width=16),
                         ),
                         dmc.Button(
                             "Очистить профиль",
                             id="profile-selection-clear-button",
-                            variant="outline",
-                            color="red",
+                            variant="default",
                             leftSection=DashIconify(icon="tabler:trash", width=16),
                         ),
                     ],
@@ -1314,7 +1329,7 @@ def build_app_layout(
                 ),
                 html.Div(
                     id="profile-selection-status",
-                    style={"marginTop": "8px", "fontSize": "0.85rem", "color": "#374151"},
+                    style={"marginTop": "8px", "fontSize": "13px", "color": "#374151"},
                 ),
             ],
         )
@@ -1335,14 +1350,21 @@ def build_app_layout(
                             ),
                             style={"flex": "1", "minWidth": "0"},
                         ),
+                        # The colour bar image keeps its own size (see
+                        # create_matplotlib_colorbar), so its text matches the scene.
                         html.Div(
                             id="vtk-colorbar-container",
-                            style={"flex": "0 0 80px", "height": "70vh"},
+                            style={
+                                "flex": "0 0 auto",
+                                "height": "70vh",
+                                "display": "flex",
+                                "alignItems": "center",
+                            },
                         ),
                     ],
                     style={"display": "flex", "gap": "12px", "marginBottom": "8px"},
                 ),
-                html.Div(id="vtk-status-message", style={"marginBottom": "4px"}),
+                html.Div(id="vtk-status-message", style={"marginBottom": "12px"}),
                 profile_selection,
             ],
             style={

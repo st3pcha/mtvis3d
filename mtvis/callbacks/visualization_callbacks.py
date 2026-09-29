@@ -177,6 +177,16 @@ _VTK_CAMERA_REFIT_TRIGGER_PROPS = {
 }
 
 _AXES_SETTINGS_BLOCK_STYLE = {}
+# Same look as the model summary box of the visualization sidebar.
+_LOAD_STATUS_BOX_STYLE = {
+    "padding": "7px 10px",
+    "border": "1px solid #ced4da",
+    "borderRadius": "4px",
+    "background": "#f8f9fa",
+    "fontSize": "13px",
+    "lineHeight": "1.5",
+    "color": "#374151",
+}
 # Settings block ids in the order of `_axes_settings_block_styles` output.
 _AXES_SETTINGS_BLOCKS = (
     (AXES_MODE_LEGACY, "vtk-legacy-axis-settings"),
@@ -1253,7 +1263,7 @@ def register_visualization_callbacks(
                 "Обновлено: " + ", ".join(status_messages) if status_messages else ""
             )
             status_block = html.Div(
-                status_text, style={"color": "#065f46", "fontWeight": 500}
+                status_text, style=_LOAD_STATUS_BOX_STYLE if status_text else {}
             )
 
             reset_on_new_grid = bool(
@@ -1316,7 +1326,7 @@ def register_visualization_callbacks(
             logger.exception("Ошибка загрузки файлов визуализации: %s", error)
             status_block = html.Div(
                 f"Ошибка загрузки: {error}",
-                style={"color": "#b91c1c", "fontWeight": 500},
+                style={**_LOAD_STATUS_BOX_STYLE, "color": "#b91c1c"},
             )
             no_change = [no_update] * 31
             return tuple([status_block] + no_change)
