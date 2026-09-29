@@ -336,11 +336,10 @@ class AppRuntime:
         self._sync_sections_plotting_runtime()
         return self.sections_plotting.create_nlcg_log_figure(iterations, **kwargs)
 
-    def export_vertical_profile_at_station(self, station, output_file=None, step_format=True):
+    def export_vertical_profile_at_station(self, station, step_format=True):
         self._sync_sections_plotting_runtime()
         return self.sections_plotting.export_vertical_profile_at_station(
             station=station,
-            output_file=output_file,
             step_format=step_format,
         )
 

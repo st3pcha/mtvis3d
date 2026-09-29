@@ -1,7 +1,10 @@
 import math
+import re
 
 import dash_mantine_components as dmc
 from dash import Input, Output, State, ctx, dcc, html, no_update
+
+from mtvis.callbacks.visualization_callbacks import _pick_profile_dataset
 
 
 def register_analysis_callbacks(
@@ -1285,12 +1288,47 @@ def register_analysis_callbacks(
         except Exception as error:
             return dmc.Alert(f"❌ Ошибка чтения Modular_NLCG.log: {str(error)}", color="red")
 
-    @app.callback(Input("export-depth-res", "n_clicks"))
-    def export_depth_profile_callback(n_clicks):
-        if n_clicks is None or n_clicks == 0:
-            return
+    def _export_depth_stations():
         state = get_runtime_state()
-        model_data = state["model_data"]
-        if model_data is None or not model_data.stations:
-            return
-        export_vertical_profile_at_station(model_data.stations[0], "20_DEK_Rho(Z).txt")
+        dataset = _pick_profile_dataset(state["model_data"], state["obs_data"])
+        return list(dataset.stations) if dataset is not None else []
+
+    @app.callback(
+        Output("export-depth-station", "data"),
+        Output("export-depth-station", "value"),
+        Input("model-file-info", "children"),
+        Input("vis-load-status", "children"),
+        State("export-depth-station", "value"),
+    )
+    def populate_export_depth_stations(_model_file_info, _vis_load_status, current):
+        names = [str(station.name) for station in _export_depth_stations()]
+        options = [{"value": name, "label": name} for name in dict.fromkeys(names)]
+        if current in names:
+            return options, current
+        return options, (names[0] if names else None)
+
+    @app.callback(
+        Output("export-depth-download", "data"),
+        Output("export-depth-status", "children"),
+        Input("export-depth-res", "n_clicks"),
+        State("export-depth-station", "value"),
+        prevent_initial_call=True,
+    )
+    def export_depth_profile_callback(n_clicks, station_name):
+        if not n_clicks:
+            return no_update, no_update
+        station = next(
+            (s for s in _export_depth_stations() if str(s.name) == station_name),
+            None,
+        )
+        if station is None:
+            return no_update, "Выберите пункт МТЗ (нужны наблюденные или модельные данные)"
+        try:
+            text, message = export_vertical_profile_at_station(station)
+        except Exception as error:
+            logger.exception("Rho(Z) export failed")
+            return no_update, f"Не удалось выгрузить Rho(Z): {error}"
+        if text is None:
+            return no_update, message
+        safe_name = re.sub(r"[^\w.-]+", "_", str(station.name))
+        return dcc.send_string(text, f"Rho(Z)_{safe_name}.txt"), message

@@ -148,12 +148,24 @@ def build_slice_tab_layout(clean_values, labels=None):
                 data=default_nodes("rainbow_new"),
             ),
             dmc.Divider(),
+            dmc.Select(
+                id="export-depth-station",
+                label="Пункт МТЗ для выгрузки Rho(Z)",
+                placeholder="Загрузите пункты МТЗ",
+                data=[],
+                value=None,
+                searchable=True,
+                clearable=False,
+                allowDeselect=False,
+            ),
             dmc.Button(
-                "Выгрузить Rho(Z) под выбранной станицей",
+                "Выгрузить Rho(Z) под выбранным пунктом МТЗ",
                 id="export-depth-res",
                 size="xs",
                 variant="default",
             ),
+            dmc.Text(id="export-depth-status", size="xs", c="dimmed"),
+            dcc.Download(id="export-depth-download"),
         ],
     )
 

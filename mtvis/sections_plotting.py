@@ -5957,92 +5957,54 @@ def export_profile_map_perpendicular(
         return None, error_msg
 
 
-def export_vertical_profile_at_station(station, output_file=None, step_format=True):
-    """
-    звлекает вертикальный профиль (Z и Rho) под станцией и сохраняет в файл
+def export_vertical_profile_at_station(station, step_format=True):
+    """Текст файла Rho(Z) для колонки ячеек модели под пунктом МТЗ.
 
-    Parameters:
-    -----------
-    station : Station object
-        Объект станции с координатаи x, y
-    output_file : str, optional
-        Путь к выходному файлу. Если None, генерируется автоматически
-    step_format : bool, default=True
-        Если True, выводит в ступенчатом формате (два значения на каждую ячейку)
+    Returns (text, message): text - содержимое файла (None при ошибке),
+    message - сообщение для интерфейса.
+    step_format=True - ступенчатый вид (кровля и подошва каждой ячейки).
     """
-
     if cache_dataset is None:
-        return None, None, "❌ Ошибка: Модель не загружена"
+        return None, "Модель не загружена"
+    if not cache_dataset.IsA("vtkRectilinearGrid"):
+        return None, "Выгрузка Rho(Z) доступна только для прямоугольной сетки (ModEM)"
 
     dims = cache_dataset.GetDimensions()
-
-    x_coords = np.array(
-        [cache_dataset.GetXCoordinates().GetValue(i) for i in range(dims[0])]
-    )
-    y_coords = np.array(
-        [cache_dataset.GetYCoordinates().GetValue(i) for i in range(dims[1])]
-    )
-    z_coords = np.array(
-        [cache_dataset.GetZCoordinates().GetValue(i) for i in range(dims[2])]
-    )
+    x_coords = vtk_to_numpy(cache_dataset.GetXCoordinates()).astype(float)
+    y_coords = vtk_to_numpy(cache_dataset.GetYCoordinates()).astype(float)
+    z_coords = vtk_to_numpy(cache_dataset.GetZCoordinates()).astype(float)
 
     resistivity_array = cache_dataset.GetCellData().GetScalars("resistivity")
     if resistivity_array is None:
         resistivity_array = cache_dataset.GetCellData().GetScalars()
-        if resistivity_array is None:
-            resistivity_array = cache_dataset.GetPointData().GetScalars()
+    n_cells = (dims[0] - 1) * (dims[1] - 1) * (dims[2] - 1)
+    if resistivity_array is None or resistivity_array.GetNumberOfTuples() != n_cells:
+        return None, "В модели не найдены значения УЭС по ячейкам"
 
-    if resistivity_array is None:
-        return None, None, "❌ Ошибка: Не найдены данные сопротивления"
-
-    resistivity_data = np.array(
-        [
-            resistivity_array.GetValue(i)
-            for i in range(resistivity_array.GetNumberOfTuples())
-        ]
+    resistivity_3d = vtk_to_numpy(resistivity_array).astype(float).reshape(
+        dims[2] - 1, dims[1] - 1, dims[0] - 1
     )
-
-    n_cells_x, n_cells_y, n_cells_z = dims[0] - 1, dims[1] - 1, dims[2] - 1
-    resistivity_3d = resistivity_data.reshape(n_cells_z, n_cells_y, n_cells_x)
-
     x_centers = (x_coords[:-1] + x_coords[1:]) / 2
     y_centers = (y_coords[:-1] + y_coords[1:]) / 2
-
-    station_point = (station.x, station.y)
-    x_idx = np.argmin(np.abs(x_centers - station_point[0]))
-    y_idx = np.argmin(np.abs(y_centers - station_point[1]))
-    x_idx = max(0, min(x_idx, len(x_centers) - 1))
-    y_idx = max(0, min(y_idx, len(y_centers) - 1))
-
+    x_idx = int(np.argmin(np.abs(x_centers - float(station.x))))
+    y_idx = int(np.argmin(np.abs(y_centers - float(station.y))))
     rho_profile = resistivity_3d[:, y_idx, x_idx]
 
-    if output_file is None:
-        output_file = f"vertical_profile_{station.name}.txt"
+    lines = []
+    if step_format:
+        lines.append("Rho (Ом·м)\tZ (км)")
+        for i, rho in enumerate(rho_profile):
+            lines.append(f"{rho:.6f}\t{z_coords[i]:.6f}")
+            lines.append(f"{rho:.6f}\t{z_coords[i + 1]:.6f}")
+    else:
+        lines.append("# Rho (Ом·м)\tZ_center (км)")
+        z_centers = (z_coords[:-1] + z_coords[1:]) / 2
+        for z, rho in zip(z_centers, rho_profile):
+            lines.append(f"{rho:.6f}\t{z:.6f}")
 
-    logger.info(f"✓ Профиль сохранен: {output_file}")
-    logger.info(f"  Станция: {station.name} ({station.x:.3f}, {station.y:.3f})")
-    logger.info(f"  Количество слоев: {len(rho_profile)}")
-    logger.info(
-        f"  Диапазон глубин: {z_coords[0]:.3f} - {z_coords[len(rho_profile)]:.3f} км"
+    message = (
+        f"Rho(Z) под пунктом МТЗ {station.name}: ячейка ({x_centers[x_idx]:.3f}, "
+        f"{y_centers[y_idx]:.3f}) км, слоев {len(rho_profile)}"
     )
-    logger.info(
-        f"  Диапазон сопротивлений: {np.min(rho_profile):.2f} - {np.max(rho_profile):.2f} Ом·м"
-    )
-
-    with open(output_file, "w", encoding="utf-8") as f:
-        if step_format:
-            f.write("Rho (Ом·м)\tZ (км)\n")
-
-            for i, rho in enumerate(rho_profile):
-                z_top = z_coords[i]
-                z_bottom = z_coords[i + 1]
-
-                f.write(f"{rho:.6f}\t{z_top:.6f}\n")
-                f.write(f"{rho:.6f}\t{z_bottom:.6f}\n")
-        else:
-
-            f.write("# Z_center (км)\tRho (Ом·м)\n")
-            z_centers = (z_coords[:-1] + z_coords[1:]) / 2
-
-            for z, rho in zip(z_centers, rho_profile):
-                f.write(f"{rho:.6f}\t{z:.6f}\n")
+    logger.info(message)
+    return "\n".join(lines) + "\n", message
