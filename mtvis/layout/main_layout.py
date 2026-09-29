@@ -62,17 +62,16 @@ _UPLOAD_WRAPPER_STYLE = {
 _CLIP_AXES = (("x", "X (восток)"), ("y", "Y (север)"), ("z", "Z (глубина)"))
 
 
-def _vis_section(value, title, icon, color, children):
-    """Accordion section styled like the model-building tab."""
+def _vis_section(value, title, icon, children):
+    """Accordion section of the visualization sidebar."""
     return dmc.AccordionItem(
         value=value,
         children=[
             dmc.AccordionControl(
                 title,
-                icon=DashIconify(icon=icon, width=20),
-                styles={"control": {"backgroundColor": color}},
+                icon=DashIconify(icon=icon, width=18, color="#6b7280"),
             ),
-            dmc.AccordionPanel(dmc.Stack(children, gap="sm")),
+            dmc.AccordionPanel(dmc.Stack(children, gap="md")),
         ],
     )
 
@@ -654,7 +653,6 @@ def build_app_layout(
             "load",
             "Загрузка данных",
             "tabler:upload",
-            "#E7F3ED",
             [
                 html.Div(
                     id="vis-upload-block",
@@ -763,7 +761,6 @@ def build_app_layout(
             "clip",
             "Обрезка модели",
             "tabler:crop",
-            "#ECECF7",
             [
                 _build_clip_cells_block({"x": max_x, "y": max_y, "z": max_z}),
                 _build_clip_km_block(),
@@ -798,7 +795,6 @@ def build_app_layout(
             "profile",
             "Обрезка вдоль профиля",
             "tabler:route",
-            "#F9F0E5",
             [
                 _checkbox("use-profile-cut", "enabled", "Обрезать модель вдоль профиля"),
                 _checkbox("invert-profile-cut", "invert", "Отсекать противоположную сторону"),
@@ -832,7 +828,6 @@ def build_app_layout(
             "color",
             "Цветовая шкала",
             "tabler:palette",
-            "#F8ECE8",
             [
                 _checkbox("field-dropdown", "Cell:resistivity", "Раскрашивать по УЭС", checked=True),
                 dmc.SimpleGrid(
@@ -933,7 +928,6 @@ def build_app_layout(
             "scene",
             "Сцена",
             "tabler:box",
-            "#E8F1F8",
             [
                 dmc.Select(
                     id="vtk-axes-mode",
@@ -1087,7 +1081,7 @@ def build_app_layout(
                     children=[
                         dmc.NumberInput(
                             id="lighting-ambient",
-                            label="Фоновая составляющая",
+                            label="Фоновое",
                             value=0.35,
                             min=0.0,
                             max=1.0,
@@ -1096,7 +1090,7 @@ def build_app_layout(
                         ),
                         dmc.NumberInput(
                             id="lighting-diffuse",
-                            label="Диффузная составляющая",
+                            label="Диффузное",
                             value=0.75,
                             min=0.0,
                             max=1.0,
@@ -1112,7 +1106,6 @@ def build_app_layout(
             "stations",
             "Пункты МТЗ",
             "tabler:map-pin",
-            "#E7F3ED",
             [
                 _checkbox("show-stations", "show", "Показывать пункты МТЗ", checked=True),
                 dmc.SimpleGrid(
@@ -1165,7 +1158,6 @@ def build_app_layout(
             "export",
             "Экспорт",
             "tabler:download",
-            "#ECECF7",
             [
                 dmc.SimpleGrid(
                     cols=2,
@@ -1200,7 +1192,6 @@ def build_app_layout(
             "extra",
             "Дополнительно",
             "tabler:adjustments-horizontal",
-            "#F1F3F5",
             [
                 html.Div(
                     [
@@ -1229,9 +1220,14 @@ def build_app_layout(
         sidebar = html.Div(
             dmc.Accordion(
                 multiple=True,
-                variant="contained",
-                styles={"item": {"backgroundColor": "#ffffff"}, "content": {"backgroundColor": "#ffffff"}},
-                value=["load", "clip", "profile", "color", "export"],
+                variant="separated",
+                radius="md",
+                styles={
+                    "item": {"backgroundColor": "#ffffff", "border": "1px solid #e5e7eb"},
+                    "control": {"paddingLeft": "16px", "paddingRight": "16px"},
+                    "content": {"padding": "4px 16px 18px"},
+                },
+                value=["load", "clip", "profile", "color", "scene", "stations", "export", "extra"],
                 children=[
                     load_section,
                     clip_section,
@@ -1244,12 +1240,13 @@ def build_app_layout(
                 ],
             ),
             style={
-                "width": "360px",
-                "minWidth": "360px",
+                "width": "380px",
+                "minWidth": "380px",
                 "height": "100%",
                 "padding": "12px",
                 "overflowY": "auto",
-                "borderRight": "1px solid #dee2e6",
+                "backgroundColor": "#f8f9fa",
+                "borderRight": "1px solid #e5e7eb",
                 "boxSizing": "border-box",
             },
         )
@@ -1340,13 +1337,12 @@ def build_app_layout(
                         ),
                         html.Div(
                             id="vtk-colorbar-container",
-                            style={"flex": "0 0 120px", "height": "70vh"},
+                            style={"flex": "0 0 80px", "height": "70vh"},
                         ),
                     ],
                     style={"display": "flex", "gap": "12px", "marginBottom": "8px"},
                 ),
                 html.Div(id="vtk-status-message", style={"marginBottom": "4px"}),
-                html.Div(id="vtk-legend-info", style={"marginBottom": "12px"}),
                 profile_selection,
             ],
             style={

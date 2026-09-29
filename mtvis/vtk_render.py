@@ -1212,7 +1212,6 @@ def _vtk_visualization_payload(
     *,
     scene_children=None,
     colorbar_children=None,
-    legend_children=None,
     status_children=None,
     bounds=None,
     north_east_down=False,
@@ -1220,7 +1219,6 @@ def _vtk_visualization_payload(
     return {
         "scene_children": scene_children or [],
         "colorbar_children": colorbar_children or [],
-        "legend_children": legend_children or [],
         "status_children": status_children or [],
         "bounds": bounds,
         "north_east_down": bool(north_east_down),
@@ -3426,31 +3424,6 @@ def create_vtk_visualization(
                     invert_colors=invert_colors,
                 )
 
-                legend_info = html.Div(
-                    [
-                        html.Div(
-                            [
-                                html.H5("Визуализация:", style={"color": "#333"}),
-                                html.P(
-                                    f"Диапазон: {data_range[0]:g} - {data_range[1]:g} Ом·м"
-                                ),
-                                html.P(f"Цветовая карта: {colormap}"),
-                                html.P(f"Ячеек: {surface_data.GetNumberOfCells()}"),
-                                html.P(
-                                    f"Станций: {len(station_coords) if show_stations and station_coords is not None and len(station_coords) > 0 else 0}"
-                                ),
-                            ],
-                            style={
-                                "fontSize": "13px",
-                                "padding": "10px",
-                                "backgroundColor": "#f8f9fa",
-                                "borderRadius": "5px",
-                            },
-                        ),
-                    ],
-                    style={},
-                )
-
                 return _vtk_visualization_payload(
                     scene_children=representations,
                     colorbar_children=[
@@ -3463,7 +3436,6 @@ def create_vtk_visualization(
                             },
                         )
                     ],
-                    legend_children=[legend_info],
                     bounds=bounds,
                     north_east_down=north_east_down,
                 )
@@ -3516,17 +3488,14 @@ def create_vtk_visualization(
                     scene_anchor,
                 )
 
-                legend_info = html.Div(
-                    [
+                return _vtk_visualization_payload(
+                    scene_children=missing_field_representations,
+                    status_children=[
                         html.P(
                             f"⚠️ Поле '{field_name}' не найдено",
                             style={"color": "orange"},
                         )
-                    ]
-                )
-                return _vtk_visualization_payload(
-                    scene_children=missing_field_representations,
-                    legend_children=[legend_info],
+                    ],
                     bounds=bounds,
                     north_east_down=north_east_down,
                 )
@@ -3585,13 +3554,8 @@ def create_vtk_visualization(
                 scene_anchor,
             )
 
-            legend_info = html.Div(
-                [html.P("Без цветового кодирования", style={"color": "#666", "marginLeft": "10px"})]
-            )
-
             return _vtk_visualization_payload(
                 scene_children=plain_representations,
-                legend_children=[legend_info],
                 bounds=bounds,
                 north_east_down=north_east_down,
             )
