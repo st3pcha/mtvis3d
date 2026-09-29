@@ -363,7 +363,7 @@ def _build_profile_selection_figure(model_data, obs_data, active_profile: dict |
         names.append(str(station.name))
 
     if not coords:
-        return _build_empty_profile_selection_figure("Нет валидных координат станций")
+        return _build_empty_profile_selection_figure("Нет корректных координат пунктов МТЗ")
 
     coords_array = np.asarray(coords, dtype=float)
     coerced_profile = _coerce_active_profile(active_profile)

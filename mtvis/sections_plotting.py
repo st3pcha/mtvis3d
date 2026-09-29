@@ -3033,10 +3033,10 @@ def create_profile_heatmap_plotly(
         if is_manual_profile:
             status_msg = (
                 f"✅ Создан heatmap из {len(profile_cells)} ячеек вдоль выбранного профиля; "
-                f"станций в коридоре: {len(ordered_profile_stations)}"
+                f"пунктов МТЗ в коридоре: {len(ordered_profile_stations)}"
             )
         else:
-            status_msg = f"✅ Создан heatmap из {len(profile_cells)} ячеек реального размера для {len(station_dataset.stations)} станций"
+            status_msg = f"✅ Создан heatmap из {len(profile_cells)} ячеек реального размера для {len(station_dataset.stations)} пунктов МТЗ"
         logger.info(status_msg)
 
         return fig, status_msg
@@ -3123,8 +3123,8 @@ def create_profile_pseudo_section_plotly(points_data: MTDataset, param: str):
                 line=dict(width=2, color="white"),
                 standoff=0,
             ),
-            name="Станции MT",
-            hovertemplate="<b>Станция %{pointNumber}</b><br>"
+            name="Пункты МТЗ",
+            hovertemplate="<b>Пункт МТЗ %{pointNumber}</b><br>"
             + "<b>Расстояние:</b> %{x:.2f} км<extra></extra>",
             showlegend=True,
         )
@@ -3764,7 +3764,7 @@ def create_multiple_pseudo_sections_plotly(
         if is_manual_profile:
             status_msg = (
                 f"✅ Создано {len(params_list)} heatmap'ов в одном графике; "
-                f"станций в коридоре: {len(ordered_model_stations)}"
+                f"пунктов МТЗ в коридоре: {len(ordered_model_stations)}"
             )
         else:
             status_msg = f"✅ Создано {len(params_list)} heatmap'ов в одном графике"
