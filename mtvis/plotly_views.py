@@ -12,38 +12,28 @@ from mtvis.dhexa_planner import cuboid_plan_view_polygon
 DEFAULT_COLORSCALE = "Rainbow"
 
 
-def _sanitize_nodes(nodes, count: int) -> list[float] | None:
-    """Возрастающие узлы 0..1 длины count или None, если узлы не подходят."""
-    try:
-        values = np.clip(np.asarray(nodes, dtype=float), 0.0, 1.0)
-    except (TypeError, ValueError):
-        return None
-    if values.ndim != 1 or values.size != count or not np.all(np.isfinite(values)):
-        return None
-    values = np.sort(values)
-    values[0], values[-1] = 0.0, 1.0
-    return values.tolist()
-
-
 def get_custom_color_map(
     name: str | None, nodes: list[float] | None = None, invert: bool = False
 ):
-    """Plotly-шкала [(узел, цвет), ...] из mtvis.color_scales.
-
-    Узлы хранятся для неинвертированной шкалы. Узлы другой длины (например,
-    от прежней шкалы) заменяются узлами шкалы по умолчанию. Инверсия зеркалит
-    шкалу целиком, как reversed() у matplotlib-шкалы 3D-вида.
-    """
+    """Plotly-шкала [(узел, цвет), ...]; см. color_scales.scale_stops."""
     if name not in color_scales.SCALES:
         name = DEFAULT_COLORSCALE
-    colors = color_scales.scale_colors(name)
-    checked_nodes = _sanitize_nodes(nodes, len(colors)) if nodes is not None else None
-    if checked_nodes is None:
-        checked_nodes = color_scales.default_nodes(name)
-    if invert:
-        checked_nodes = [1.0 - node for node in reversed(checked_nodes)]
-        colors = list(reversed(colors))
-    return list(zip(checked_nodes, colors))
+    return color_scales.scale_stops(name, nodes=nodes, invert=invert)
+
+
+# Only the node lines of the colour-bar editor can be dragged.
+COLORBAR_EDITOR_CONFIG = {
+    "editable": True,
+    "edits": {
+        "shapePosition": True,
+        "titleText": False,
+        "axisTitleText": False,
+        "annotationText": False,
+        "annotationPosition": False,
+    },
+    "displayModeBar": False,
+    "scrollZoom": False,
+}
 
 
 def make_colorbar_editor_figure(colors: List[str], nodes: list[float]):

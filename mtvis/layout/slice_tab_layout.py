@@ -3,6 +3,7 @@ import dash_mantine_components as dmc
 import numpy as np
 
 from mtvis.color_scales import SCALE_OPTIONS, default_nodes
+from mtvis.plotly_views import COLORBAR_EDITOR_CONFIG
 
 
 def build_slice_tab_layout(clean_values, labels=None):
@@ -129,18 +130,7 @@ def build_slice_tab_layout(clean_values, labels=None):
             dcc.Graph(
                 id="colorbar-editor",
                 style={"height": "60px", "width": "100%"},
-                config={
-                    "editable": True,
-                    "edits": {
-                        "shapePosition": True,
-                        "titleText": False,
-                        "axisTitleText": False,
-                        "annotationText": False,
-                        "annotationPosition": False,
-                    },
-                    "displayModeBar": False,
-                    "scrollZoom": False,
-                },
+                config=COLORBAR_EDITOR_CONFIG,
             ),
             dmc.Button("Сбросить узлы", id="reset-nodes", size="xs", variant="default"),
             dcc.Store(

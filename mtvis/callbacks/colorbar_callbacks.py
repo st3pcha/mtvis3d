@@ -84,10 +84,43 @@ def register_colorbar_callbacks(app, logger):
             logger.exception("Color range update failed: %s", exc)
             return no_update, no_update, no_update, no_update, no_update
 
+    # «2D срезы» and «Визуализация» get the same colour-node editor.
+    register_node_editor(
+        app,
+        name_id="colorscale-name",
+        invert=("invert-colors", "checked", bool),
+        stops_id="colorscale-stops",
+        editor_id="colorbar-editor",
+        reset_id="reset-nodes",
+    )
+    register_node_editor(
+        app,
+        name_id="colormap-dropdown",
+        invert=("invert-colormap-checkbox", "value", lambda value: "show" in (value or [])),
+        stops_id="vis-colorscale-stops",
+        editor_id="vis-colorbar-editor",
+        reset_id="vis-reset-nodes",
+    )
+
+
+def _editor_figure(cmap_name, stops, invert):
+    base = plotly_views.get_custom_color_map(cmap_name, nodes=stops, invert=invert)
+    nodes = [point for point, _ in base]
+    colors = [color for _, color in base]
+    return plotly_views.make_colorbar_editor_figure(colors, nodes)
+
+
+def register_node_editor(app, *, name_id, invert, stops_id, editor_id, reset_id):
+    """Colour-bar editor: draggable node lines, reset, invert.
+
+    invert = (component id, property, function turning the value into bool).
+    """
+    invert_id, invert_prop, is_inverted = invert
+
     @app.callback(
-        Output("colorscale-stops", "data"),
-        [Input("colorscale-name", "value"), Input("reset-nodes", "n_clicks")],
-        State("colorscale-stops", "data"),
+        Output(stops_id, "data"),
+        [Input(name_id, "value"), Input(reset_id, "n_clicks")],
+        State(stops_id, "data"),
         prevent_initial_call=True,
     )
     def sync_stops_on_cmap_or_reset(cmap_name, _reset_clicks, _stops):
@@ -97,26 +130,23 @@ def register_colorbar_callbacks(app, logger):
         return [node for node, _ in base]
 
     @app.callback(
-        Output("colorbar-editor", "figure"),
-        Input("colorscale-name", "value"),
-        Input("invert-colors", "checked"),
-        State("colorscale-stops", "data"),
+        Output(editor_id, "figure"),
+        Input(name_id, "value"),
+        Input(invert_id, invert_prop),
+        State(stops_id, "data"),
     )
-    def init_colorbar_editor(cmap_name, invert, stops):
-        base = plotly_views.get_custom_color_map(cmap_name, nodes=stops, invert=invert)
-        nodes = [point for point, _ in base]
-        colors = [color for _, color in base]
-        return plotly_views.make_colorbar_editor_figure(colors, nodes)
+    def init_colorbar_editor(cmap_name, invert_value, stops):
+        return _editor_figure(cmap_name, stops, is_inverted(invert_value))
 
     @app.callback(
-        Output("colorscale-stops", "data", allow_duplicate=True),
-        Input("colorbar-editor", "relayoutData"),
-        State("colorscale-stops", "data"),
-        State("colorscale-name", "value"),
-        State("invert-colors", "checked"),
+        Output(stops_id, "data", allow_duplicate=True),
+        Input(editor_id, "relayoutData"),
+        State(stops_id, "data"),
+        State(name_id, "value"),
+        State(invert_id, invert_prop),
         prevent_initial_call=True,
     )
-    def on_colorbar_drag(relayout, stops, cmap_name, invert):
+    def on_colorbar_drag(relayout, stops, cmap_name, invert_value):
         if not relayout:
             raise dash.exceptions.PreventUpdate
 
@@ -135,21 +165,18 @@ def register_colorbar_callbacks(app, logger):
             raise dash.exceptions.PreventUpdate
 
         full = plotly_views.move_colorscale_nodes(
-            stops, cmap_name, moved, invert=bool(invert)
+            stops, cmap_name, moved, invert=is_inverted(invert_value)
         )
         if full is None:
             raise dash.exceptions.PreventUpdate
         return full
 
     @app.callback(
-        Output("colorbar-editor", "figure", allow_duplicate=True),
-        Input("colorscale-stops", "data"),
-        State("colorscale-name", "value"),
-        State("invert-colors", "checked"),
+        Output(editor_id, "figure", allow_duplicate=True),
+        Input(stops_id, "data"),
+        State(name_id, "value"),
+        State(invert_id, invert_prop),
         prevent_initial_call=True,
     )
-    def refresh_editor(stops, cmap_name, invert):
-        base = plotly_views.get_custom_color_map(cmap_name, nodes=stops, invert=invert)
-        nodes = [point for point, _ in base]
-        colors = [color for _, color in base]
-        return plotly_views.make_colorbar_editor_figure(colors, nodes)
+    def refresh_editor(stops, cmap_name, invert_value):
+        return _editor_figure(cmap_name, stops, is_inverted(invert_value))

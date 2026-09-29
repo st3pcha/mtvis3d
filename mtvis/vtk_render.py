@@ -2987,6 +2987,7 @@ def create_vtk_visualization(
     hide_air_cells=False,
     colormap="jet",
     invert_colors=True,
+    colormap_nodes=None,
     clip_x_start=0,
     clip_x_end=0,
     clip_y_start=0,
@@ -3359,7 +3360,7 @@ def create_vtk_visualization(
                 cell_rgb = rgb_bytes(
                     cell_scalars,
                     data_range_log,
-                    _resolve_colormap(colormap, invert_colors),
+                    _resolve_colormap(colormap, invert_colors, colormap_nodes),
                 )
 
                 representations.append(
@@ -3418,6 +3419,7 @@ def create_vtk_visualization(
                     colormap_name=colormap,
                     title=r"$\rho$, $\Omega\cdot$m",
                     invert_colors=invert_colors,
+                    colormap_nodes=colormap_nodes,
                 )
 
                 return _vtk_visualization_payload(
@@ -4081,8 +4083,8 @@ def create_station_markers(
     )
 
 
-def _resolve_colormap(colormap_name, invert_colors=False):
-    cmap = make_matplotlib_cmap(colormap_name, reverse=invert_colors)
+def _resolve_colormap(colormap_name, invert_colors=False, nodes=None):
+    cmap = make_matplotlib_cmap(colormap_name, reverse=invert_colors, nodes=nodes)
     if cmap is not None:
         return cmap
     try:
@@ -4097,14 +4099,18 @@ def _resolve_colormap(colormap_name, invert_colors=False):
 
 
 def create_matplotlib_colorbar(
-    data_range, colormap_name, title=r"$\rho$, $\Omega\cdot$m", invert_colors=False
+    data_range,
+    colormap_name,
+    title=r"$\rho$, $\Omega\cdot$m",
+    invert_colors=False,
+    colormap_nodes=None,
 ):
     # Drawn as SVG at its display size, so 10 pt text shows as ~13 px on screen
     # in the same sans-serif font as the 3D axes labels.
     fig = plt.figure(figsize=(1.0, 4.2), facecolor="white")
     ax = fig.add_axes([0.15, 0.05, 0.21, 0.9])
 
-    cmap = _resolve_colormap(colormap_name, invert_colors)
+    cmap = _resolve_colormap(colormap_name, invert_colors, colormap_nodes)
 
     vmin, vmax = float(data_range[0]), float(data_range[1])
     if vmin <= 0 or not np.isfinite(vmin) or not np.isfinite(vmax) or vmin >= vmax:

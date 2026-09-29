@@ -209,6 +209,12 @@ def _should_suppress_vtk_trigger_render(triggered_prop_ids) -> bool:
     return bool(triggered) and triggered.issubset(_VTK_STYLE_ONLY_TRIGGER_PROPS)
 
 
+def _is_palette_switch_only(triggered_prop_ids) -> bool:
+    # A new palette always resets the node store, which renders the scene with
+    # the new nodes; rendering on the palette change alone would draw it twice.
+    return set(triggered_prop_ids or []) == {"colormap-dropdown.value"}
+
+
 def _should_refit_vtk_camera(triggered_prop_ids) -> bool:
     return bool(set(triggered_prop_ids or []) & _VTK_CAMERA_REFIT_TRIGGER_PROPS)
 
@@ -1879,6 +1885,7 @@ def register_visualization_callbacks(
             Input("high-resistivity-threshold", "value"),
             Input("colormap-dropdown", "value"),
             Input("invert-colormap-checkbox", "value"),
+            Input("vis-colorscale-stops", "data"),
             Input("clip-x-start", "value"),
             Input("clip-x-end", "value"),
             Input("clip-y-start", "value"),
@@ -1933,6 +1940,7 @@ def register_visualization_callbacks(
         high_resistivity_threshold,
         colormap,
         invert_colormap,
+        colormap_nodes,
         clip_x_start,
         clip_x_end,
         clip_y_start,
@@ -1974,6 +1982,8 @@ def register_visualization_callbacks(
         *clip_km_values,
     ):
         del _model_file_info, _profile_stations_info, _clip_to_core_trigger
+        if _is_palette_switch_only(getattr(ctx, "triggered_prop_ids", None)):
+            raise dash.exceptions.PreventUpdate
         field_name = None
         data_type = "Point"
 
@@ -2034,6 +2044,7 @@ def register_visualization_callbacks(
             hide_air_cells=hide_air_cells_bool,
             colormap=colormap,
             invert_colors=invert_colormap_bool,
+            colormap_nodes=colormap_nodes,
             clip_x_start=clip_x_start or 0,
             clip_x_end=clip_x_end or 0,
             clip_y_start=clip_y_start or 0,
