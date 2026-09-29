@@ -44,51 +44,155 @@ def _help_icon(help_text):
     )
 
 
+# Read-only value box, same look as the info fields of the model-building tab.
+_INFO_BOX_STYLE = {
+    "padding": "7px 10px",
+    "border": "1px solid #ced4da",
+    "borderRadius": "4px",
+    "background": "#f8f9fa",
+    "fontSize": "0.85rem",
+    "lineHeight": "1.5",
+}
+_UPLOAD_WRAPPER_STYLE = {
+    "width": "100%",
+    "border": "none",
+    "background": "transparent",
+    "padding": "0",
+}
+_CLIP_AXES = (("x", "X (восток)"), ("y", "Y (север)"), ("z", "Z (глубина)"))
+
+
+def _vis_section(value, title, icon, color, children):
+    """Accordion section styled like the model-building tab."""
+    return dmc.AccordionItem(
+        value=value,
+        children=[
+            dmc.AccordionControl(
+                title,
+                icon=DashIconify(icon=icon, width=20),
+                styles={"control": {"backgroundColor": color}},
+            ),
+            dmc.AccordionPanel(dmc.Stack(children, gap="sm")),
+        ],
+    )
+
+
+def _checkbox(component_id, option_value, label, checked=False):
+    """Single Mantine checkbox that keeps the list value of dcc.Checklist."""
+    return dmc.CheckboxGroup(
+        id=component_id,
+        value=[option_value] if checked else [],
+        children=dmc.Checkbox(value=option_value, label=label),
+    )
+
+
+def _field_caption(text):
+    """Caption above a control that has no own label (matches input labels)."""
+    return dmc.Text(text, size="sm", fw=500, mb=4)
+
+
+def _clip_bounds_grid(block_id, caption, rows, style=None):
+    """Axis rows × «от / до» inputs of the model clipping block."""
+    cells = [html.Div(), dmc.Text("от", size="xs", c="dimmed"), dmc.Text("до", size="xs", c="dimmed")]
+    for axis_label, inputs in rows:
+        cells.append(dmc.Text(axis_label, size="sm"))
+        cells.extend(inputs)
+    return html.Div(
+        [
+            dmc.Text(caption, size="xs", c="dimmed", mb=4),
+            html.Div(
+                cells,
+                style={
+                    "display": "grid",
+                    "gridTemplateColumns": "88px minmax(0, 1fr) minmax(0, 1fr)",
+                    "gap": "6px 8px",
+                    "alignItems": "center",
+                },
+            ),
+        ],
+        id=block_id,
+        style=style or {},
+    )
+
+
+def _build_clip_cells_block(max_by_axis):
+    """Cell-index clip bounds for rectilinear (ModEM) grids."""
+    rows = [
+        (
+            axis_label,
+            [
+                dmc.NumberInput(
+                    id=f"clip-{axis}-{bound}",
+                    value=0,
+                    min=0,
+                    max=max_by_axis[axis],
+                    step=1,
+                    allowDecimal=False,
+                    allowNegative=False,
+                    w="100%",
+                )
+                for bound in ("start", "end")
+            ],
+        )
+        for axis, axis_label in _CLIP_AXES
+    ]
+    return _clip_bounds_grid("clip-cells-block", "Номера ячеек", rows)
+
+
 def _build_clip_km_block():
     """Km clip bounds for unstructured (FEMTIC) grids; hidden for ModEM."""
-    label_style = {"fontSize": "11px"}
-    input_styles = {
-        "input": {"height": "24px", "minHeight": "24px", "fontSize": "11px"}
-    }
-    rows = []
-    for axis, axis_label, bound_labels in (
-        ("x", "Easting, км:", ("Запад:", "Восток:")),
-        ("y", "Northing, км:", ("Юг:", "Север:")),
-        ("z", "Ось глубин, км:", ("Верх:", "Низ:")),
-    ):
-        fields = []
-        for bound, bound_label in zip(("min", "max"), bound_labels):
-            fields.append(html.Label(bound_label, style=label_style))
-            fields.append(
+    rows = [
+        (
+            axis_label,
+            [
                 dmc.NumberInput(
                     id=f"clip-km-{axis}-{bound}",
                     value=None,
                     step=1,
                     decimalScale=3,
-                    size="xs",
                     w="100%",
-                    style={"minWidth": 0},
-                    styles=input_styles,
                 )
-            )
-        rows.append(
-            html.Div(
-                [
-                    html.Label(axis_label, style={"fontWeight": "bold"}),
-                    html.Div(
-                        fields,
-                        style={
-                            "display": "grid",
-                            "gridTemplateColumns": "repeat(2, 24px minmax(0, 1fr))",
-                            "columnGap": "4px",
-                            "alignItems": "center",
-                        },
-                    ),
-                ],
-                style={"marginBottom": "10px"},
-            )
+                for bound in ("min", "max")
+            ],
         )
-    return html.Div(rows, id="clip-km-block", style={"display": "none"})
+        for axis, axis_label in _CLIP_AXES
+    ]
+    return _clip_bounds_grid(
+        "clip-km-block", "Координаты, км", rows, style={"display": "none"}
+    )
+
+
+def _upload_button(component_id, label, extensions, accept, multiple):
+    return dcc.Upload(
+        id=component_id,
+        multiple=multiple,
+        accept=accept,
+        children=dmc.Button(
+            label,
+            variant="light",
+            fullWidth=True,
+            justify="space-between",
+            leftSection=DashIconify(icon="tabler:file-upload", width=18),
+            rightSection=dmc.Text(extensions, size="xs", c="dimmed"),
+        ),
+        style=_UPLOAD_WRAPPER_STYLE,
+    )
+
+
+def _path_input(component_id, label, placeholder):
+    return dmc.TextInput(
+        id=component_id,
+        label=label,
+        placeholder=placeholder,
+        rightSectionWidth=36,
+        rightSectionPointerEvents="all",
+        rightSection=dmc.ActionIcon(
+            DashIconify(icon="tabler:arrow-right", width=16),
+            id=f"{component_id}-btn",
+            variant="filled",
+            size="md",
+        ),
+    )
 
 
 def build_app_layout(
@@ -538,6 +642,737 @@ def build_app_layout(
         {"label": "Spectral_lowBlue", "value": "Spectral_lowBlue"},
     ]
 
+    def _axis_settings_block(block_id, children, style=None):
+        return html.Div(
+            [_field_caption(_label("axis_settings", "Настройки осей")), *children],
+            id=block_id,
+            style=style or {},
+        )
+
+    def _visualization_panel():
+        load_section = _vis_section(
+            "load",
+            "Загрузка данных",
+            "tabler:upload",
+            "#E7F3ED",
+            [
+                html.Div(
+                    id="vis-upload-block",
+                    children=dmc.Stack(
+                        gap="xs",
+                        children=[
+                            _upload_button(
+                                "vis-grid-upload",
+                                "Модель",
+                                ".rho · .ws · .vtk",
+                                ".rho,.RHO,.ws,.WS,.vtk,.VTK",
+                                multiple=False,
+                            ),
+                            _upload_button(
+                                "vis-model-dat-upload",
+                                "Модельные данные",
+                                ".dat · .csv",
+                                ".dat,.DAT,.csv,.CSV",
+                                multiple=True,
+                            ),
+                            _upload_button(
+                                "vis-obs-dat-upload",
+                                "Наблюдённые данные",
+                                ".dat",
+                                ".dat,.DAT",
+                                multiple=False,
+                            ),
+                        ],
+                    ),
+                ),
+                html.Div(
+                    id="vis-path-block",
+                    style={"display": "none"},
+                    children=dmc.Stack(
+                        gap="xs",
+                        children=[
+                            _path_input(
+                                "vis-grid-path",
+                                "Модель",
+                                "Путь к файлу .rho, .ws или .vtk",
+                            ),
+                            _path_input(
+                                "vis-model-dat-path",
+                                "Модельные данные",
+                                "Путь к ModEM .dat или FEMTIC .csv",
+                            ),
+                            _path_input(
+                                "vis-obs-dat-path",
+                                "Наблюдённые данные",
+                                "Путь к ModEM .dat или FEMTIC observe.dat",
+                            ),
+                        ],
+                    ),
+                ),
+                html.Div(
+                    [
+                        html.Div(
+                            f"Файл модели: {loaded_grid_name}"
+                            if loaded_grid_name
+                            else "Файл модели: не загружен",
+                            id="model-file-info",
+                        ),
+                        html.Div(
+                            f"Ячеек: {cache_dataset.GetNumberOfCells() if cache_dataset else 0}",
+                            id="model-cells-info",
+                        ),
+                        html.Div(
+                            f"Размеры модели: {max_x + 1}×{max_y + 1}×{max_z + 1}",
+                            id="model-dims-info",
+                        ),
+                        html.Div(
+                            error_message or "",
+                            id="model-error-info",
+                            style={"color": "#b91c1c"},
+                        ),
+                    ],
+                    style=_INFO_BOX_STYLE,
+                ),
+                html.Div(id="vis-load-status", style={"fontSize": "0.85rem"}),
+                dmc.Button(
+                    "Очистить все данные",
+                    id="vis-clear-loaded-data",
+                    variant="subtle",
+                    color="red",
+                    size="xs",
+                    fullWidth=True,
+                    leftSection=DashIconify(icon="tabler:trash", width=16),
+                ),
+                dcc.Location(id="vis-reset-location", refresh=True),
+                dmc.Group(
+                    [
+                        _checkbox("vis-load-method", "path", "Загрузка по пути к файлу"),
+                        _help_icon(
+                            "Файлы читаются напрямую с диска, без передачи через "
+                            "браузер. Используйте для больших файлов (.ws, .dat), "
+                            "которые не загружаются обычным способом."
+                        ),
+                    ],
+                    gap=4,
+                    align="center",
+                ),
+            ],
+        )
+
+        clip_section = _vis_section(
+            "clip",
+            "Обрезка модели",
+            "tabler:crop",
+            "#ECECF7",
+            [
+                _build_clip_cells_block({"x": max_x, "y": max_y, "z": max_z}),
+                _build_clip_km_block(),
+                dmc.Group(
+                    [
+                        dmc.Button(
+                            "Обрезать до ядра",
+                            id="clip-to-core-button",
+                            variant="light",
+                            size="xs",
+                        ),
+                        dmc.Button(
+                            "Сбросить",
+                            id="clip-reset-button",
+                            variant="outline",
+                            size="xs",
+                        ),
+                    ],
+                    gap="xs",
+                    grow=True,
+                ),
+                html.Div(
+                    id="clip-to-core-status",
+                    style={"fontSize": "0.85rem", "color": "#4b5563"},
+                ),
+                dcc.Store(id="clip-to-core-trigger"),
+                dcc.Store(id="clip-km-dataset-id"),
+            ],
+        )
+
+        profile_section = _vis_section(
+            "profile",
+            "Обрезка вдоль профиля",
+            "tabler:route",
+            "#F9F0E5",
+            [
+                _checkbox("use-profile-cut", "enabled", "Обрезать модель вдоль профиля"),
+                _checkbox("invert-profile-cut", "invert", "Отсекать противоположную сторону"),
+                # Kept for callbacks; the direction now comes from the drawn profile.
+                dcc.RadioItems(
+                    id="profile-direction",
+                    options=[
+                        {"label": "Вдоль оси восток", "value": "x"},
+                        {"label": "Вдоль оси север", "value": "y"},
+                    ],
+                    value="y",
+                    style={"display": "none"},
+                ),
+                dmc.Text(
+                    "Модель обрезается вертикальной плоскостью, проходящей "
+                    "вдоль линии профиля.",
+                    size="xs",
+                    c="dimmed",
+                ),
+                dmc.Alert(
+                    "Профиль задаётся на карте «Выбор профиля» под 3D-видом.",
+                    color="blue",
+                    variant="light",
+                    p="xs",
+                    icon=DashIconify(icon="tabler:info-circle", width=18),
+                ),
+            ],
+        )
+
+        color_section = _vis_section(
+            "color",
+            "Цветовая шкала",
+            "tabler:palette",
+            "#F8ECE8",
+            [
+                _checkbox("field-dropdown", "Cell:resistivity", "Раскрашивать по УЭС", checked=True),
+                dmc.SimpleGrid(
+                    cols=2,
+                    spacing="xs",
+                    children=[
+                        dmc.NumberInput(
+                            id="value-min",
+                            label="Минимум, Ом·м",
+                            value=np.min(clean_values),
+                            decimalScale=2,
+                            step=1,
+                            debounce=500,
+                            allowDecimal=True,
+                            w="100%",
+                        ),
+                        dmc.NumberInput(
+                            id="value-max",
+                            label="Максимум, Ом·м",
+                            value=np.max(clean_values),
+                            decimalScale=2,
+                            step=1,
+                            debounce=500,
+                            allowDecimal=True,
+                            w="100%",
+                        ),
+                    ],
+                ),
+                dmc.Group(
+                    [
+                        dmc.Select(
+                            id="colormap-dropdown",
+                            label="Палитра",
+                            data=colormap_options,
+                            value="Rainbow Desaturated",
+                            searchable=True,
+                            clearable=False,
+                            allowDeselect=False,
+                            style={"flex": "1", "minWidth": 0},
+                        ),
+                        # Padding centres the checkbox on the 36px select box.
+                        html.Div(
+                            _checkbox("invert-colormap-checkbox", "show", "Инвертировать", checked=True),
+                            style={"paddingBottom": "8px"},
+                        ),
+                    ],
+                    gap="sm",
+                    align="flex-end",
+                    wrap="nowrap",
+                ),
+                # Hidden range holder: callbacks keep the colour range in it.
+                html.Div(
+                    dmc.RangeSlider(
+                        id="color-range-slider",
+                        value=[np.min(clean_values), np.max(clean_values)],
+                        min=np.min(clean_values),
+                        max=np.max(clean_values),
+                    ),
+                    style={"display": "none"},
+                ),
+                dmc.NumberInput(
+                    id="high-resistivity-threshold",
+                    label=_label("hide_high_resistivity_cells", "Скрывать ячейки с ρ ≥"),
+                    value=300,
+                    min=1,
+                    step=10,
+                    debounce=500,
+                    leftSectionWidth=36,
+                    leftSectionPointerEvents="all",
+                    leftSection=_checkbox("hide-high-resistivity-cells-checkbox", "hide", None),
+                    rightSectionWidth=52,
+                    rightSection=dmc.Text("Ом·м", size="sm", c="dimmed"),
+                    rightSectionPointerEvents="none",
+                    hideControls=True,
+                ),
+                html.Div(
+                    [
+                        _checkbox("edges-checkbox", "show", "Показывать границы ячеек"),
+                        dmc.ColorInput(
+                            id="edge-color",
+                            value="#111827",
+                            format="hex",
+                            withPicker=True,
+                            w=120,
+                        ),
+                    ],
+                    style={
+                        "display": "flex",
+                        "alignItems": "center",
+                        "justifyContent": "space-between",
+                        "gap": "8px",
+                    },
+                ),
+            ],
+        )
+
+        scene_section = _vis_section(
+            "scene",
+            "Сцена",
+            "tabler:box",
+            "#E8F1F8",
+            [
+                dmc.Select(
+                    id="vtk-axes-mode",
+                    label=_label("axes_mode", "Режим отображения осей"),
+                    data=[
+                        {"label": _label("axes_mode_legacy", "Фиксированные"), "value": "legacy"},
+                        {"label": _label("axes_mode_facing", "Адаптивные"), "value": "facing"},
+                        {"label": _label("axes_mode_native", "VTK"), "value": "native"},
+                        {"label": _label("axes_mode_off", "Не показывать"), "value": "off"},
+                    ],
+                    value="facing",
+                    clearable=False,
+                    allowDeselect=False,
+                ),
+                html.Div(
+                    [
+                        _field_caption(_label("axes_line_tone", "Цвет линий осей и сетки")),
+                        dmc.SegmentedControl(
+                            id="vtk-axes-line-tone",
+                            data=[
+                                {"label": _label("axes_line_tone_light", "Светлые"), "value": "light"},
+                                {"label": _label("axes_line_tone_dark", "Тёмные"), "value": "dark"},
+                            ],
+                            value="dark",
+                            fullWidth=True,
+                        ),
+                    ]
+                ),
+                _axis_settings_block(
+                    "vtk-legacy-axis-settings",
+                    [
+                        dmc.SimpleGrid(
+                            cols=2,
+                            spacing="xs",
+                            children=[
+                                dmc.NumberInput(
+                                    id=component_id,
+                                    label=_label(label_key, fallback),
+                                    value=None,
+                                    min=0.1,
+                                    step=step,
+                                    debounce=500,
+                                )
+                                for component_id, label_key, fallback, step in (
+                                    ("vtk-axis-label-scale", "axis_label_size", "Размер названий осей, км", 0.1),
+                                    ("vtk-axis-number-scale", "tick_label_size", "Размер подписей делений, км", 0.1),
+                                    ("vtk-axis-tick-length", "tick_length", "Длина делений, км", 0.5),
+                                    ("vtk-axis-label-offset", "axis_label_offset", "Отступ названий осей", 0.5),
+                                )
+                            ],
+                        ),
+                        dmc.SimpleGrid(
+                            cols=3,
+                            spacing="xs",
+                            children=[
+                                dmc.NumberInput(
+                                    id=f"vtk-axis-{axis_name}-tick-step",
+                                    label=_label(f"{axis_name}_tick_step", f"Шаг по {axis_name.upper()}, км"),
+                                    value=None,
+                                    min=0.001,
+                                    step=1,
+                                    debounce=500,
+                                )
+                                for axis_name in ("x", "y", "z")
+                            ],
+                        ),
+                    ],
+                    style={"display": "none"},
+                ),
+                _axis_settings_block(
+                    "vtk-native-axis-settings",
+                    [
+                        dmc.SimpleGrid(
+                            cols=2,
+                            spacing="xs",
+                            children=[
+                                dmc.NumberInput(
+                                    id=component_id,
+                                    label=_label(label_key, fallback),
+                                    value=11,
+                                    min=6,
+                                    max=72,
+                                    step=1,
+                                    debounce=500,
+                                )
+                                for component_id, label_key, fallback in (
+                                    ("vtk-native-axis-title-size", "native_axis_title_size", "Названия осей, px"),
+                                    ("vtk-native-axis-tick-size", "native_axis_tick_size", "Подписи делений, px"),
+                                )
+                            ],
+                        ),
+                        _checkbox("vtk-native-axis-grid", "show", _label("axis_grid", "Координатная сетка"), checked=True),
+                    ],
+                    style={"display": "none"},
+                ),
+                _axis_settings_block(
+                    "vtk-facing-axis-settings",
+                    [
+                        dmc.Text(
+                            _label("facing_axis_sizes_hint", "Размеры — в % от диагонали модели"),
+                            size="xs",
+                            c="dimmed",
+                        ),
+                        dmc.SimpleGrid(
+                            cols=2,
+                            spacing="xs",
+                            children=[
+                                dmc.NumberInput(
+                                    id=component_id,
+                                    label=_label(label_key, fallback),
+                                    value=FACING_AXES_DEFAULT_PERCENTS[style_key],
+                                    min=0.1,
+                                    max=20,
+                                    step=0.1,
+                                    decimalScale=2,
+                                    debounce=500,
+                                )
+                                for component_id, style_key, label_key, fallback in (
+                                    ("vtk-facing-axis-title-size", "label_size_pct", "facing_axis_title_size", "Названия осей, %"),
+                                    ("vtk-facing-axis-number-size", "number_size_pct", "facing_axis_number_size", "Подписи делений, %"),
+                                    ("vtk-facing-axis-tick-length", "tick_length_pct", "facing_axis_tick_length", "Длина делений, %"),
+                                    ("vtk-facing-axis-gap", "gap_pct", "facing_axis_gap", "Отступ подписей, %"),
+                                )
+                            ],
+                        ),
+                        dmc.SimpleGrid(
+                            cols=3,
+                            spacing="xs",
+                            children=[
+                                dmc.NumberInput(
+                                    id=f"vtk-facing-axis-{axis_name}-step",
+                                    label=_label(f"{axis_name}_tick_step", f"Шаг по {axis_name.upper()}, км"),
+                                    value=None,
+                                    placeholder=_label("auto_value", "авто"),
+                                    min=0.001,
+                                    debounce=500,
+                                )
+                                for axis_name in ("x", "y", "z")
+                            ],
+                        ),
+                        _checkbox("vtk-facing-axis-grid", "show", _label("axis_grid", "Координатная сетка"), checked=True),
+                        _checkbox("vtk-facing-axis-front-edges", "show", _label("axis_front_edges", "Передние рёбра рамки"), checked=True),
+                    ],
+                ),
+                _checkbox("vtk-hidpi-checkbox", "enabled", _label("vtk_hidpi", "Высокое разрешение (HiDPI)"), checked=True),
+                dmc.Divider(label="Освещение", labelPosition="left"),
+                _checkbox("lighting-enabled-checkbox", "enabled", "Включить освещение"),
+                dmc.SimpleGrid(
+                    cols=2,
+                    spacing="xs",
+                    children=[
+                        dmc.NumberInput(
+                            id="lighting-ambient",
+                            label="Фоновая составляющая",
+                            value=0.35,
+                            min=0.0,
+                            max=1.0,
+                            step=0.05,
+                            debounce=500,
+                        ),
+                        dmc.NumberInput(
+                            id="lighting-diffuse",
+                            label="Диффузная составляющая",
+                            value=0.75,
+                            min=0.0,
+                            max=1.0,
+                            step=0.05,
+                            debounce=500,
+                        ),
+                    ],
+                ),
+            ],
+        )
+
+        stations_section = _vis_section(
+            "stations",
+            "Пункты МТЗ",
+            "tabler:map-pin",
+            "#E7F3ED",
+            [
+                _checkbox("show-stations", "show", "Показывать пункты МТЗ", checked=True),
+                dmc.SimpleGrid(
+                    cols=2,
+                    spacing="xs",
+                    children=[
+                        dmc.Select(
+                            id="station-marker-shape",
+                            label="Форма маркера",
+                            value="pyramid",
+                            clearable=False,
+                            allowDeselect=False,
+                            data=[
+                                {"value": "sphere", "label": "Сфера"},
+                                {"value": "cube", "label": "Куб"},
+                                {"value": "cone", "label": "Конус"},
+                                {"value": "pyramid", "label": "Пирамида"},
+                            ],
+                        ),
+                        dmc.ColorInput(
+                            id="station-marker-color",
+                            label="Цвет маркера",
+                            value="#4b5563",
+                            format="hex",
+                            withPicker=True,
+                        ),
+                    ],
+                ),
+                dmc.NumberInput(
+                    id="station-marker-size-percent",
+                    label="Размер маркера, %",
+                    description="От протяжённости модели по XY",
+                    value=0.35,
+                    min=0.05,
+                    max=3.0,
+                    step=0.05,
+                    allowDecimal=True,
+                    debounce=300,
+                ),
+                dmc.Text(
+                    profile_station_info_text,
+                    id="profile-stations-info",
+                    size="xs",
+                    c="dimmed",
+                ),
+            ],
+        )
+
+        export_section = _vis_section(
+            "export",
+            "Экспорт",
+            "tabler:download",
+            "#ECECF7",
+            [
+                dmc.SimpleGrid(
+                    cols=2,
+                    spacing="xs",
+                    children=[
+                        dmc.Button(
+                            "Модель (.vtk)",
+                            id="download-model-vtk-button",
+                            variant="light",
+                            size="xs",
+                            fullWidth=True,
+                            disabled=True,
+                            leftSection=DashIconify(icon="tabler:download", width=16),
+                        ),
+                        dmc.Button(
+                            "Пункты (.vtk)",
+                            id="download-sites-vtk-button",
+                            variant="light",
+                            size="xs",
+                            fullWidth=True,
+                            disabled=True,
+                            leftSection=DashIconify(icon="tabler:map-pin-down", width=16),
+                        ),
+                    ],
+                ),
+                dcc.Download(id="download-model-vtk"),
+                dcc.Download(id="download-sites-vtk"),
+            ],
+        )
+
+        extra_section = _vis_section(
+            "extra",
+            "Дополнительно",
+            "tabler:adjustments-horizontal",
+            "#F1F3F5",
+            [
+                html.Div(
+                    [
+                        _field_caption("Направление оси X в файлах"),
+                        dmc.SegmentedControl(
+                            id="vis-file-axis-order",
+                            value="north_east",
+                            data=[
+                                {"label": "X — север", "value": "north_east"},
+                                {"label": "X — восток", "value": "east_north"},
+                            ],
+                            fullWidth=True,
+                        ),
+                        dmc.Text(
+                            "Учитывается при следующей загрузке файлов.",
+                            size="xs",
+                            c="dimmed",
+                            mt=4,
+                        ),
+                    ]
+                ),
+                _checkbox("hide-air-cells-checkbox", "hide", "Скрывать воздушные ячейки", checked=True),
+            ],
+        )
+
+        sidebar = html.Div(
+            dmc.Accordion(
+                multiple=True,
+                variant="contained",
+                styles={"item": {"backgroundColor": "#ffffff"}, "content": {"backgroundColor": "#ffffff"}},
+                value=["load", "clip", "profile", "color", "export"],
+                children=[
+                    load_section,
+                    clip_section,
+                    profile_section,
+                    color_section,
+                    scene_section,
+                    stations_section,
+                    export_section,
+                    extra_section,
+                ],
+            ),
+            style={
+                "width": "360px",
+                "minWidth": "360px",
+                "height": "100%",
+                "padding": "12px",
+                "overflowY": "auto",
+                "borderRight": "1px solid #dee2e6",
+                "boxSizing": "border-box",
+            },
+        )
+
+        profile_selection = dmc.Paper(
+            withBorder=True,
+            radius="sm",
+            p="md",
+            children=[
+                dmc.Text("Выбор профиля", fw=600, mb=4),
+                dmc.Text(
+                    "Щёлкайте по пикетам, чтобы добавить вершины профиля, или "
+                    "нарисуйте ломаную инструментом «Draw open path». Профиль и "
+                    "ширина коридора используются также во вкладках «2D срезы», "
+                    "«Псевдоразрезы» и при обрезке 3D-модели.",
+                    size="xs",
+                    c="dimmed",
+                    mb="xs",
+                ),
+                dcc.Graph(
+                    id="profile-selection-graph",
+                    figure={
+                        "data": [],
+                        "layout": {
+                            "height": 420,
+                            "margin": {"l": 40, "r": 20, "t": 20, "b": 40},
+                        },
+                    },
+                    style={"height": "420px"},
+                    config={
+                        "displaylogo": False,
+                        "modeBarButtonsToRemove": ["select2d", "lasso2d"],
+                        "modeBarButtonsToAdd": ["drawopenpath", "drawline", "eraseshape"],
+                        "edits": {"shapePosition": True},
+                    },
+                ),
+                dmc.Group(
+                    [
+                        dmc.NumberInput(
+                            id="profile-corridor-width",
+                            label="Ширина коридора, км",
+                            value=5.0,
+                            min=0,
+                            step=0.5,
+                            debounce=300,
+                            allowDecimal=True,
+                            w=200,
+                        ),
+                        dmc.Button(
+                            "Удалить последнюю точку",
+                            id="profile-selection-undo-button",
+                            variant="light",
+                            leftSection=DashIconify(icon="tabler:arrow-back-up", width=16),
+                        ),
+                        dmc.Button(
+                            "Очистить профиль",
+                            id="profile-selection-clear-button",
+                            variant="outline",
+                            color="red",
+                            leftSection=DashIconify(icon="tabler:trash", width=16),
+                        ),
+                    ],
+                    gap="xs",
+                    align="flex-end",
+                ),
+                html.Div(
+                    id="profile-selection-status",
+                    style={"marginTop": "8px", "fontSize": "0.85rem", "color": "#374151"},
+                ),
+            ],
+        )
+
+        view_area = html.Div(
+            [
+                html.Div(
+                    [
+                        html.Div(
+                            dash_vtk.View(
+                                id="vtk-viewer",
+                                children=[],
+                                background=[1, 1, 1],
+                                pickingModes=["hover"],
+                                cameraViewUp=[0, 0, -1],
+                                cameraParallelProjection=False,
+                                style={"height": "70vh", "width": "100%"},
+                            ),
+                            style={"flex": "1", "minWidth": "0"},
+                        ),
+                        html.Div(
+                            id="vtk-colorbar-container",
+                            style={"flex": "0 0 120px", "height": "70vh"},
+                        ),
+                    ],
+                    style={"display": "flex", "gap": "12px", "marginBottom": "8px"},
+                ),
+                html.Div(id="vtk-status-message", style={"marginBottom": "4px"}),
+                html.Div(id="vtk-legend-info", style={"marginBottom": "12px"}),
+                profile_selection,
+            ],
+            style={
+                "flex": "1",
+                "minWidth": "0",
+                "height": "100%",
+                "overflowY": "auto",
+                "padding": "12px",
+                "boxSizing": "border-box",
+            },
+        )
+
+        return dmc.TabsPanel(
+            value="visualization",
+            children=html.Div(
+                [sidebar, view_area],
+                style={
+                    "display": "flex",
+                    # Full window height minus the main tab bar.
+                    "height": "calc(100vh - 42px)",
+                    "overflow": "hidden",
+                },
+            ),
+        )
+
+
     return dmc.MantineProvider(
         html.Div(
             [
@@ -561,2245 +1396,7 @@ def build_app_layout(
                                 dmc.TabsTab("Псевдоразрезы", value="pseudo-section"),
                             ]
                         ),
-                        dmc.TabsPanel(
-                            value="visualization",
-                            children=[
-                                html.Div(
-                                    [
-                                        html.Div(
-                                            [
-                                                html.Div(
-                                                    [
-                                                        html.H3("Настройки визуализации"),
-                                                        html.Div(
-                                                            [
-                                                                html.H4("Загрузка файлов"),
-                                                                dmc.Group(
-                                                                    gap=4,
-                                                                    align="center",
-                                                                    style={"marginBottom": "10px"},
-                                                                    children=[
-                                                                        dcc.Checklist(
-                                                                            id="vis-load-method",
-                                                                            options=[
-                                                                                {
-                                                                                    "label": "Большая модель/данные",
-                                                                                    "value": "path",
-                                                                                }
-                                                                            ],
-                                                                            value=[],
-                                                                        ),
-                                                                        _help_icon(
-                                                                            "Загрузка по пути на диске, минуя браузер - "
-                                                                            "для больших файлов (.ws / .dat), которые "
-                                                                            "не открываются обычной загрузкой"
-                                                                        ),
-                                                                    ],
-                                                                ),
-                                                                dmc.SegmentedControl(
-                                                                    id="vis-file-axis-order",
-                                                                    value="north_east",
-                                                                    data=[
-                                                                        {
-                                                                            "label": "X = Northing",
-                                                                            "value": "north_east",
-                                                                        },
-                                                                        {
-                                                                            "label": "X = Easting",
-                                                                            "value": "east_north",
-                                                                        },
-                                                                    ],
-                                                                    fullWidth=True,
-                                                                    size="xs",
-                                                                    style={"marginBottom": "10px"},
-                                                                ),
-                                                                html.Div(
-                                                                    id="vis-upload-block",
-                                                                    children=dmc.Stack(
-                                                                        gap="xs",
-                                                                        children=[
-                                                                            dcc.Upload(
-                                                                                id="vis-grid-upload",
-                                                                                multiple=False,
-                                                                                accept=".rho,.RHO,.ws,.WS,.vtk,.VTK",
-                                                                                children=dmc.Button(
-                                                                                    "Импорт модели (.rho / .ws / .vtk)",
-                                                                                    variant="outline",
-                                                                                    size="xs",
-                                                                                ),
-                                                                                style={
-                                                                                    "width": "100%",
-                                                                                    "border": "none",
-                                                                                    "background": "transparent",
-                                                                                    "padding": "0",
-                                                                                },
-                                                                            ),
-                                                                            dcc.Upload(
-                                                                                id="vis-model-dat-upload",
-                                                                                multiple=True,
-                                                                                accept=".dat,.DAT,.csv,.CSV",
-                                                                                children=dmc.Button(
-                                                                                    "Мод. данные (ModEM .dat / FEMTIC .csv)",
-                                                                                    variant="outline",
-                                                                                    size="xs",
-                                                                                ),
-                                                                                style={
-                                                                                    "width": "100%",
-                                                                                    "border": "none",
-                                                                                    "background": "transparent",
-                                                                                    "padding": "0",
-                                                                                },
-                                                                            ),
-                                                                            dcc.Upload(
-                                                                                id="vis-obs-dat-upload",
-                                                                                multiple=False,
-                                                                                accept=".dat,.DAT",
-                                                                                children=dmc.Button(
-                                                                                    "Набл. данные (ModEM .dat / FEMTIC .dat)",
-                                                                                    variant="outline",
-                                                                                    size="xs",
-                                                                                ),
-                                                                                style={
-                                                                                    "width": "100%",
-                                                                                    "border": "none",
-                                                                                    "background": "transparent",
-                                                                                    "padding": "0",
-                                                                                },
-                                                                            ),
-                                                                        ],
-                                                                    ),
-                                                                ),
-                                                                html.Div(
-                                                                    id="vis-path-block",
-                                                                    style={"display": "none"},
-                                                                    children=dmc.Stack(
-                                                                        gap="xs",
-                                                                        children=[
-                                                                            dmc.TextInput(
-                                                                                id="vis-grid-path",
-                                                                                placeholder="Путь к модели (.ws / .rho / .vtk)",
-                                                                                size="xs",
-                                                                                rightSectionWidth=34,
-                                                                                rightSectionPointerEvents="all",
-                                                                                rightSection=dmc.ActionIcon(
-                                                                                    "→",
-                                                                                    id="vis-grid-path-btn",
-                                                                                    variant="filled",
-                                                                                    size="sm",
-                                                                                    radius="sm",
-                                                                                ),
-                                                                            ),
-                                                                            dmc.TextInput(
-                                                                                id="vis-model-dat-path",
-                                                                                placeholder="Путь к мод. данным (ModEM .dat / FEMTIC .csv)",
-                                                                                size="xs",
-                                                                                rightSectionWidth=34,
-                                                                                rightSectionPointerEvents="all",
-                                                                                rightSection=dmc.ActionIcon(
-                                                                                    "→",
-                                                                                    id="vis-model-dat-path-btn",
-                                                                                    variant="filled",
-                                                                                    size="sm",
-                                                                                    radius="sm",
-                                                                                ),
-                                                                            ),
-                                                                            dmc.TextInput(
-                                                                                id="vis-obs-dat-path",
-                                                                                placeholder="Путь к набл. данным (obs .dat / FEMTIC observe.dat)",
-                                                                                size="xs",
-                                                                                rightSectionWidth=34,
-                                                                                rightSectionPointerEvents="all",
-                                                                                rightSection=dmc.ActionIcon(
-                                                                                    "→",
-                                                                                    id="vis-obs-dat-path-btn",
-                                                                                    variant="filled",
-                                                                                    size="sm",
-                                                                                    radius="sm",
-                                                                                ),
-                                                                            ),
-                                                                        ],
-                                                                    ),
-                                                                ),
-                                                                dmc.Button(
-                                                                    "Новый набор / очистить всё",
-                                                                    id="vis-clear-loaded-data",
-                                                                    variant="subtle",
-                                                                    color="red",
-                                                                    size="xs",
-                                                                    fullWidth=True,
-                                                                ),
-                                                                dcc.Location(
-                                                                    id="vis-reset-location",
-                                                                    refresh=True,
-                                                                ),
-                                                                html.Div(
-                                                                    id="vis-load-status",
-                                                                    style={
-                                                                        "marginTop": "8px",
-                                                                        "fontSize": "12px",
-                                                                        "color": "#374151",
-                                                                    },
-                                                                ),
-                                                            ],
-                                                            style={"marginBottom": "16px"},
-                                                        ),
-                                                        html.Div(
-                                                            [
-                                                                dcc.Checklist(
-                                                                    id="field-dropdown",
-                                                                    options=[
-                                                                        {
-                                                                            "label": "Раскрасить по УЭС",
-                                                                            "value": "Cell:resistivity",
-                                                                        }
-                                                                    ],
-                                                                    value=["Cell:resistivity"],
-                                                                ),
-                                                            ],
-                                                            style={"marginBottom": "20px"},
-                                                        ),
-                                                        html.Hr(),
-                                                        html.Div(
-                                                            [
-                                                                html.H4("Обрезка модели"),
-                                                                html.P(
-                                                                    f"Размеры модели: {max_x+1}x{max_y+1}x{max_z+1}",
-                                                                    id="model-dims-info",
-                                                                    style={
-                                                                        "fontSize": "12px",
-                                                                        "color": "#666",
-                                                                    },
-                                                                ),
-                                                                _build_clip_km_block(),
-                                                                html.Div(
-                                                                    id="clip-cells-block",
-                                                                    children=[
-                                                                html.Div(
-                                                                    [
-                                                                        html.Label(
-                                                                            "Easting, ячейки:",
-                                                                            style={
-                                                                                "fontWeight": "bold"
-                                                                            },
-                                                                        ),
-                                                                        html.Div(
-                                                                            [
-                                                                                html.Div(
-                                                                                    [
-                                                                                        html.Label(
-                                                                                            "Запад:",
-                                                                                            style={
-                                                                                                "fontSize": "11px",
-                                                                                            },
-                                                                                        ),
-                                                                                        dmc.NumberInput(
-                                                                                            id="clip-x-start",
-                                                                                            value=0,
-                                                                                            min=0,
-                                                                                            max=max_x,
-                                                                                            step=1,
-                                                                                            allowDecimal=False,
-                                                                                            allowNegative=False,
-                                                                                            size="xs",
-                                                                                            w="100%",
-                                                                                            style={"minWidth": 0},
-                                                                                            styles={
-                                                                                                "input": {
-                                                                                                    "height": "24px",
-                                                                                                    "minHeight": "24px",
-                                                                                                    "fontSize": "11px",
-                                                                                                },
-                                                                                            },
-                                                                                        ),
-                                                                                    ],
-                                                                                    style={"display": "contents"},
-                                                                                ),
-                                                                                html.Div(
-                                                                                    [
-                                                                                        html.Label(
-                                                                                            "Восток:",
-                                                                                            style={
-                                                                                                "fontSize": "11px",
-                                                                                            },
-                                                                                        ),
-                                                                                        dmc.NumberInput(
-                                                                                            id="clip-x-end",
-                                                                                            value=0,
-                                                                                            min=0,
-                                                                                            max=max_x,
-                                                                                            step=1,
-                                                                                            allowDecimal=False,
-                                                                                            allowNegative=False,
-                                                                                            size="xs",
-                                                                                            w="100%",
-                                                                                            style={"minWidth": 0},
-                                                                                            styles={
-                                                                                                "input": {
-                                                                                                    "height": "24px",
-                                                                                                    "minHeight": "24px",
-                                                                                                    "fontSize": "11px",
-                                                                                                },
-                                                                                            },
-                                                                                        ),
-                                                                                    ],
-                                                                                    style={"display": "contents"},
-                                                                                ),
-                                                                            ],
-                                                                            style={
-                                                                                "display": "grid",
-                                                                                "gridTemplateColumns": "repeat(2, 36px minmax(0, 1fr))",
-                                                                                "columnGap": "4px",
-                                                                                "alignItems": "center",
-                                                                            },
-                                                                        ),
-                                                                    ],
-                                                                    style={
-                                                                        "marginBottom": "10px"
-                                                                    },
-                                                                ),
-                                                                html.Div(
-                                                                    [
-                                                                        html.Label(
-                                                                            "Northing, ячейки:",
-                                                                            style={
-                                                                                "fontWeight": "bold"
-                                                                            },
-                                                                        ),
-                                                                        html.Div(
-                                                                            [
-                                                                                html.Div(
-                                                                                    [
-                                                                                        html.Label(
-                                                                                            "Юг:",
-                                                                                            style={
-                                                                                                "fontSize": "11px",
-                                                                                            },
-                                                                                        ),
-                                                                                        dmc.NumberInput(
-                                                                                            id="clip-y-start",
-                                                                                            value=0,
-                                                                                            min=0,
-                                                                                            max=max_y,
-                                                                                            step=1,
-                                                                                            allowDecimal=False,
-                                                                                            allowNegative=False,
-                                                                                            size="xs",
-                                                                                            w="100%",
-                                                                                            style={"minWidth": 0},
-                                                                                            styles={
-                                                                                                "input": {
-                                                                                                    "height": "24px",
-                                                                                                    "minHeight": "24px",
-                                                                                                    "fontSize": "11px",
-                                                                                                },
-                                                                                            },
-                                                                                        ),
-                                                                                    ],
-                                                                                    style={"display": "contents"},
-                                                                                ),
-                                                                                html.Div(
-                                                                                    [
-                                                                                        html.Label(
-                                                                                            "Север:",
-                                                                                            style={
-                                                                                                "fontSize": "11px",
-                                                                                            },
-                                                                                        ),
-                                                                                        dmc.NumberInput(
-                                                                                            id="clip-y-end",
-                                                                                            value=0,
-                                                                                            min=0,
-                                                                                            max=max_y,
-                                                                                            step=1,
-                                                                                            allowDecimal=False,
-                                                                                            allowNegative=False,
-                                                                                            size="xs",
-                                                                                            w="100%",
-                                                                                            style={"minWidth": 0},
-                                                                                            styles={
-                                                                                                "input": {
-                                                                                                    "height": "24px",
-                                                                                                    "minHeight": "24px",
-                                                                                                    "fontSize": "11px",
-                                                                                                },
-                                                                                            },
-                                                                                        ),
-                                                                                    ],
-                                                                                    style={"display": "contents"},
-                                                                                ),
-                                                                            ],
-                                                                            style={
-                                                                                "display": "grid",
-                                                                                "gridTemplateColumns": "repeat(2, 36px minmax(0, 1fr))",
-                                                                                "columnGap": "4px",
-                                                                                "alignItems": "center",
-                                                                            },
-                                                                        ),
-                                                                    ],
-                                                                    style={
-                                                                        "marginBottom": "10px"
-                                                                    },
-                                                                ),
-                                                                html.Div(
-                                                                    [
-                                                                        html.Label(
-                                                                            "Ось глубин, ячейки:",
-                                                                            style={
-                                                                                "fontWeight": "bold"
-                                                                            },
-                                                                        ),
-                                                                        html.Div(
-                                                                            [
-                                                                                html.Div(
-                                                                                    [
-                                                                                        html.Label(
-                                                                                            "Верх:",
-                                                                                            style={
-                                                                                                "fontSize": "11px",
-                                                                                            },
-                                                                                        ),
-                                                                                        dmc.NumberInput(
-                                                                                            id="clip-z-start",
-                                                                                            value=0,
-                                                                                            min=0,
-                                                                                            max=max_z,
-                                                                                            step=1,
-                                                                                            allowDecimal=False,
-                                                                                            allowNegative=False,
-                                                                                            size="xs",
-                                                                                            w="100%",
-                                                                                            style={"minWidth": 0},
-                                                                                            styles={
-                                                                                                "input": {
-                                                                                                    "height": "24px",
-                                                                                                    "minHeight": "24px",
-                                                                                                    "fontSize": "11px",
-                                                                                                },
-                                                                                            },
-                                                                                        ),
-                                                                                    ],
-                                                                                    style={"display": "contents"},
-                                                                                ),
-                                                                                html.Div(
-                                                                                    [
-                                                                                        html.Label(
-                                                                                            "Низ:",
-                                                                                            style={
-                                                                                                "fontSize": "11px",
-                                                                                            },
-                                                                                        ),
-                                                                                        dmc.NumberInput(
-                                                                                            id="clip-z-end",
-                                                                                            value=0,
-                                                                                            min=0,
-                                                                                            max=max_z,
-                                                                                            step=1,
-                                                                                            allowDecimal=False,
-                                                                                            allowNegative=False,
-                                                                                            size="xs",
-                                                                                            w="100%",
-                                                                                            style={"minWidth": 0},
-                                                                                            styles={
-                                                                                                "input": {
-                                                                                                    "height": "24px",
-                                                                                                    "minHeight": "24px",
-                                                                                                    "fontSize": "11px",
-                                                                                                },
-                                                                                            },
-                                                                                        ),
-                                                                                    ],
-                                                                                    style={"display": "contents"},
-                                                                                ),
-                                                                            ],
-                                                                            style={
-                                                                                "display": "grid",
-                                                                                "gridTemplateColumns": "repeat(2, 36px minmax(0, 1fr))",
-                                                                                "columnGap": "4px",
-                                                                                "alignItems": "center",
-                                                                            },
-                                                                        ),
-                                                                    ],
-                                                                    style={
-                                                                        "marginBottom": "10px"
-                                                                    },
-                                                                ),
-                                                                    ],
-                                                                ),
-                                                                dmc.Group(
-                                                                    [
-                                                                        dmc.Button(
-                                                                            "Обрезать до ядра",
-                                                                            id="clip-to-core-button",
-                                                                            variant="outline",
-                                                                            size="xs",
-                                                                        ),
-                                                                        dmc.Button(
-                                                                            "Сбросить",
-                                                                            id="clip-reset-button",
-                                                                            variant="outline",
-                                                                            size="xs",
-                                                                        ),
-                                                                        html.Div(
-                                                                            id="clip-to-core-status",
-                                                                            style={
-                                                                                "fontSize": "12px",
-                                                                                "color": "#4b5563",
-                                                                            },
-                                                                        ),
-                                                                    ],
-                                                                    gap="xs",
-                                                                    align="center",
-                                                                ),
-                                                                dcc.Store(id="clip-to-core-trigger"),
-                                                                dcc.Store(id="clip-km-dataset-id"),
-                                                            ],
-                                                            style={
-                                                                "backgroundColor": "#f0f0f0",
-                                                                "padding": "15px",
-                                                                "borderRadius": "5px",
-                                                                "marginBottom": "20px",
-                                                            },
-                                                        ),
-                                                        dcc.Checklist(
-                                                            id="show-stations",
-                                                            options=[
-                                                                {
-                                                                    "label": " Показать маркеры станций",
-                                                                    "value": "show",
-                                                                }
-                                                            ],
-                                                            value=["show"],
-                                                            style={
-                                                                "marginBottom": "15px",
-                                                            },
-                                                        ),
-                                                        html.Details(
-                                                            [
-                                                                html.Summary(
-                                                                    "Marker settings",
-                                                                    style={
-                                                                        "cursor": "pointer",
-                                                                        "fontWeight": "bold",
-                                                                        "fontSize": "13px",
-                                                                    },
-                                                                ),
-                                                                html.Div(
-                                                                    [
-                                                                        html.Div(
-                                                                            [
-                                                                                html.Label(
-                                                                                    "Shape",
-                                                                                    style={
-                                                                                        "display": "block",
-                                                                                        "fontSize": "12px",
-                                                                                        "marginBottom": "4px",
-                                                                                    },
-                                                                                ),
-                                                                                dmc.Select(
-                                                                                    id="station-marker-shape",
-                                                                                    value="pyramid",
-                                                                                    clearable=False,
-                                                                                    size="xs",
-                                                                                    data=[
-                                                                                        {"value": "sphere", "label": "Sphere"},
-                                                                                        {"value": "cube", "label": "Cube"},
-                                                                                        {"value": "cone", "label": "Cone"},
-                                                                                        {"value": "pyramid", "label": "Pyramid"},
-                                                                                    ],
-                                                                                ),
-                                                                            ],
-                                                                            style={"flex": "1 1 160px"},
-                                                                        ),
-                                                                        html.Div(
-                                                                            [
-                                                                                html.Label(
-                                                                                    "Size, % of XY span",
-                                                                                    style={
-                                                                                        "display": "block",
-                                                                                        "fontSize": "12px",
-                                                                                        "marginBottom": "4px",
-                                                                                    },
-                                                                                ),
-                                                                                dmc.NumberInput(
-                                                                                    id="station-marker-size-percent",
-                                                                                    value=0.35,
-                                                                                    min=0.05,
-                                                                                    max=3.0,
-                                                                                    step=0.05,
-                                                                                    allowDecimal=True,
-                                                                                    size="xs",
-                                                                                    debounce=300,
-                                                                                ),
-                                                                            ],
-                                                                            style={"flex": "1 1 160px"},
-                                                                        ),
-                                                                        html.Div(
-                                                                            [
-                                                                                html.Label(
-                                                                                    "Color",
-                                                                                    style={
-                                                                                        "display": "block",
-                                                                                        "fontSize": "12px",
-                                                                                        "marginBottom": "4px",
-                                                                                    },
-                                                                                ),
-                                                                                dmc.ColorInput(
-                                                                                    id="station-marker-color",
-                                                                                    value="#4b5563",
-                                                                                    size="xs",
-                                                                                    format="hex",
-                                                                                    withPicker=True,
-                                                                                    style={
-                                                                                        "width": "110px",
-                                                                                    },
-                                                                                ),
-                                                                            ],
-                                                                            style={"flex": "0 0 auto"},
-                                                                        ),
-                                                                    ],
-                                                                    style={
-                                                                        "display": "flex",
-                                                                        "flexWrap": "wrap",
-                                                                        "gap": "12px",
-                                                                        "marginTop": "10px",
-                                                                    },
-                                                                ),
-                                                            ],
-                                                            style={
-                                                                "marginBottom": "14px",
-                                                                "padding": "8px 10px",
-                                                                "backgroundColor": "#f8f9fa",
-                                                                "border": "1px solid #e5e7eb",
-                                                                "borderRadius": "6px",
-                                                            },
-                                                        ),
-                                                        html.Div(
-                                                            [
-                                                                html.P(
-                                                    profile_station_info_text,
-                                                                    id="profile-stations-info",
-                                                                    style={
-                                                                        "fontSize": "12px",
-                                                                        "color": "#7f8c8d",
-                                                                    },
-                                                                ),
-                                                            ]
-                                                        ),
-                                                        html.Div(
-                                                            [
-                                                                html.H3(
-                                                                    "Профильная обрезка",
-                                                                    style={
-                                                                        "color": "#2c3e50"
-                                                                    },
-                                                                ),
-                                                                html.Hr(),
-                                                                dcc.Checklist(
-                                                                    id="use-profile-cut",
-                                                                    options=[
-                                                                        {
-                                                                            "label": " Включить обрезку по профилю",
-                                                                            "value": "enabled",
-                                                                        }
-                                                                    ],
-                                                                    value=[],
-                                                                    style={
-                                                                        "marginBottom": "15px",
-                                                                    },
-                                                                ),
-                                                                html.Label(
-                                                                    "Направление профиля:",
-                                                                    style={
-                                                                        "fontWeight": "bold",
-                                                                        "marginBottom": "5px",
-                                                                        "display": "none",
-                                                                    },
-                                                                ),
-                                                                dcc.RadioItems(
-                                                                    id="profile-direction",
-                                                                    options=[
-                                                                        {
-                                                                            "label": " Вдоль Востока (расширение по Северу)",
-                                                                            "value": "x",
-                                                                        },
-                                                                        {
-                                                                            "label": " Вдоль Севера (расширение по Востоку)",
-                                                                            "value": "y",
-                                                                        },
-                                                                    ],
-                                                                    value="y",
-                                                                    style={
-                                                                        "marginBottom": "15px",
-                                                                        "display": "none"
-                                                                    },
-                                                                ),
-                                                                dcc.Checklist(
-                                                                    id="invert-profile-cut",
-                                                                    options=[
-                                                                        {
-                                                                            "label": "Инвертировать сторону обрезки",
-                                                                            "value": "invert",
-                                                                        }
-                                                                    ],
-                                                                    value=[],
-                                                                    style={
-                                                                        "marginBottom": "10px"
-                                                                    },
-                                                                ),
-                                                                html.Div(
-                                                                    [
-                                                                        html.P(
-                                                                            "Профильная обрезка создаст вертикальную стенку вдоль линии станций",
-                                                                            style={
-                                                                                "fontSize": "12px",
-                                                                                "color": "#7f8c8d",
-                                                                                "fontStyle": "italic",
-                                                                            },
-                                                                        )
-                                                                    ]
-                                                                ),
-                                                            ],
-                                                            style={
-                                                                "padding": "20px",
-                                                                "backgroundColor": "#ecf0f1",
-                                                                "marginBottom": "20px",
-                                                                "borderRadius": "8px",
-                                                                "border": "1px solid #bdc3c7",
-                                                            },
-                                                        ),
-                                                        html.Div(
-                                                            [
-                                                                dmc.Text(
-                                                                    "Цветовая шкала",
-                                                                    w=600,
-                                                                    size="sm",
-                                                                    style={
-                                                                        "margin-bottom": "40px"
-                                                                    },
-                                                                ),
-                                                                dmc.RangeSlider(
-                                                                    id="color-range-slider",
-                                                                    value=[
-                                                                        np.min(
-                                                                            clean_values
-                                                                        ),
-                                                                        np.max(
-                                                                            clean_values
-                                                                        ),
-                                                                    ],
-                                                                    min=np.min(
-                                                                        clean_values
-                                                                    ),
-                                                                    max=np.max(
-                                                                        clean_values
-                                                                    ),
-                                                                    labelAlwaysOn=True,
-                                                                    styles={
-                                                                        "track": {
-                                                                            "backgroundColor": "#e9ecef"
-                                                                        },
-                                                                        "bar": {
-                                                                            "backgroundColor": "#339af0"
-                                                                        },
-                                                                        "markLabel": {
-                                                                            "fontSize": "11px"
-                                                                        },
-                                                                    },
-                                                                ),
-                                                            ],
-                                                            style={},
-                                                        ),
-                                                        dmc.Grid(
-                                                            [
-                                                                dmc.GridCol(
-                                                                    [
-                                                                        dmc.NumberInput(
-                                                                            id="value-min",
-                                                                            value=np.min(
-                                                                                clean_values
-                                                                            ),
-                                                                            decimalScale=2,
-                                                                            step=1,
-                                                                            debounce=500,
-                                                                            allowDecimal=True,
-                                                                            w="100%",
-                                                                        )
-                                                                    ],
-                                                                    span=6,
-                                                                ),
-                                                                dmc.GridCol(
-                                                                    [
-                                                                        dmc.NumberInput(
-                                                                            id="value-max",
-                                                                            value=np.max(
-                                                                                clean_values
-                                                                            ),
-                                                                            decimalScale=2,
-                                                                            step=1,
-                                                                            debounce=500,
-                                                                            allowDecimal=True,
-                                                                            w="100%",
-                                                                        )
-                                                                    ],
-                                                                    span=6,
-                                                                ),
-                                                            ],
-                                                            gutter="md",
-                                                        ),
-                                                        html.Div(
-                                                            [
-                                                                html.Label(
-                                                                    "Цветовая карта:",
-                                                                    style={
-                                                                        "fontWeight": "bold"
-                                                                    },
-                                                                ),
-                                                                dcc.Dropdown(
-                                                                    id="colormap-dropdown",
-                                                                    options=colormap_options or [
-                                                                        {
-                                                                            "label": "KAAMS",
-                                                                            "value": "KAAMS",
-                                                                        },
-                                                                        {
-                                                                            "label": "Cool to Warm",
-                                                                            "value": "Cool to Warm",
-                                                                        },
-                                                                        {
-                                                                            "label": "Cool to Warm (Extended)",
-                                                                            "value": "Cool to Warm (Extended)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Warm to Cool",
-                                                                            "value": "Warm to Cool",
-                                                                        },
-                                                                        {
-                                                                            "label": "Warm to Cool (Extended)",
-                                                                            "value": "Warm to Cool (Extended)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Rainbow Desaturated",
-                                                                            "value": "Rainbow Desaturated",
-                                                                        },
-                                                                        {
-                                                                            "label": "Cold and Hot",
-                                                                            "value": "Cold and Hot",
-                                                                        },
-                                                                        {
-                                                                            "label": "Black-Body Radiation",
-                                                                            "value": "Black-Body Radiation",
-                                                                        },
-                                                                        {
-                                                                            "label": "X Ray",
-                                                                            "value": "X Ray",
-                                                                        },
-                                                                        {
-                                                                            "label": "Grayscale",
-                                                                            "value": "Grayscale",
-                                                                        },
-                                                                        {
-                                                                            "label": "BkRd",
-                                                                            "value": "BkRd",
-                                                                        },
-                                                                        {
-                                                                            "label": "BkGn",
-                                                                            "value": "BkGn",
-                                                                        },
-                                                                        {
-                                                                            "label": "BkBu",
-                                                                            "value": "BkBu",
-                                                                        },
-                                                                        {
-                                                                            "label": "BkMa",
-                                                                            "value": "BkMa",
-                                                                        },
-                                                                        {
-                                                                            "label": "BkCy",
-                                                                            "value": "BkCy",
-                                                                        },
-                                                                        {
-                                                                            "label": "Black, Blue and White",
-                                                                            "value": "Black, Blue and White",
-                                                                        },
-                                                                        {
-                                                                            "label": "Black, Orange and White",
-                                                                            "value": "Black, Orange and White",
-                                                                        },
-                                                                        {
-                                                                            "label": "Linear YGB 1211g",
-                                                                            "value": "Linear YGB 1211g",
-                                                                        },
-                                                                        {
-                                                                            "label": "Linear Green (Gr4L)",
-                                                                            "value": "Linear Green (Gr4L)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Linear Blue (8_31f)",
-                                                                            "value": "Linear Blue (8_31f)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Blue to Red Rainbow",
-                                                                            "value": "Blue to Red Rainbow",
-                                                                        },
-                                                                        {
-                                                                            "label": "Red to Blue Rainbow",
-                                                                            "value": "Red to Blue Rainbow",
-                                                                        },
-                                                                        {
-                                                                            "label": "Rainbow Blended White",
-                                                                            "value": "Rainbow Blended White",
-                                                                        },
-                                                                        {
-                                                                            "label": "Rainbow Blended Grey",
-                                                                            "value": "Rainbow Blended Grey",
-                                                                        },
-                                                                        {
-                                                                            "label": "Rainbow Blended Black",
-                                                                            "value": "Rainbow Blended Black",
-                                                                        },
-                                                                        {
-                                                                            "label": "Blue to Yellow",
-                                                                            "value": "Blue to Yellow",
-                                                                        },
-                                                                        {
-                                                                            "label": "blot",
-                                                                            "value": "blot",
-                                                                        },
-                                                                        {
-                                                                            "label": "CIELab Blue to Red",
-                                                                            "value": "CIELab Blue to Red",
-                                                                        },
-                                                                        {
-                                                                            "label": "Jet",
-                                                                            "value": "jet",
-                                                                        },
-                                                                        {
-                                                                            "label": "Rainbow",
-                                                                            "value": "rainbow",
-                                                                        },
-                                                                        {
-                                                                            "label": "erdc_rainbow_bright",
-                                                                            "value": "erdc_rainbow_bright",
-                                                                        },
-                                                                        {
-                                                                            "label": "erdc_rainbow_dark",
-                                                                            "value": "erdc_rainbow_dark",
-                                                                        },
-                                                                        {
-                                                                            "label": "nic_CubicL",
-                                                                            "value": "nic_CubicL",
-                                                                        },
-                                                                        {
-                                                                            "label": "nic_CubicYF",
-                                                                            "value": "nic_CubicYF",
-                                                                        },
-                                                                        {
-                                                                            "label": "gist_earth",
-                                                                            "value": "gist_earth",
-                                                                        },
-                                                                        {
-                                                                            "label": "2hot",
-                                                                            "value": "2hot",
-                                                                        },
-                                                                        {
-                                                                            "label": "erdc_red2yellow_BW",
-                                                                            "value": "erdc_red2yellow_BW",
-                                                                        },
-                                                                        {
-                                                                            "label": "erdc_marine2gold_BW",
-                                                                            "value": "erdc_marine2gold_BW",
-                                                                        },
-                                                                        {
-                                                                            "label": "erdc_blue2gold_BW",
-                                                                            "value": "erdc_blue2gold_BW",
-                                                                        },
-                                                                        {
-                                                                            "label": "erdc_sapphire2gold_BW",
-                                                                            "value": "erdc_sapphire2gold_BW",
-                                                                        },
-                                                                        {
-                                                                            "label": "erdc_red2purple_BW",
-                                                                            "value": "erdc_red2purple_BW",
-                                                                        },
-                                                                        {
-                                                                            "label": "erdc_purple2pink_BW",
-                                                                            "value": "erdc_purple2pink_BW",
-                                                                        },
-                                                                        {
-                                                                            "label": "erdc_pbj_lin",
-                                                                            "value": "erdc_pbj_lin",
-                                                                        },
-                                                                        {
-                                                                            "label": "erdc_blue2green_muted",
-                                                                            "value": "erdc_blue2green_muted",
-                                                                        },
-                                                                        {
-                                                                            "label": "erdc_blue2green_BW",
-                                                                            "value": "erdc_blue2green_BW",
-                                                                        },
-                                                                        {
-                                                                            "label": "GREEN-WHITE_LINEAR",
-                                                                            "value": "GREEN-WHITE_LINEAR",
-                                                                        },
-                                                                        {
-                                                                            "label": "erdc_green2yellow_BW",
-                                                                            "value": "erdc_green2yellow_BW",
-                                                                        },
-                                                                        {
-                                                                            "label": "blue2cyan",
-                                                                            "value": "blue2cyan",
-                                                                        },
-                                                                        {
-                                                                            "label": "erdc_blue2cyan_BW",
-                                                                            "value": "erdc_blue2cyan_BW",
-                                                                        },
-                                                                        {
-                                                                            "label": "erdc_blue_BW",
-                                                                            "value": "erdc_blue_BW",
-                                                                        },
-                                                                        {
-                                                                            "label": "BLUE-WHITE",
-                                                                            "value": "BLUE-WHITE",
-                                                                        },
-                                                                        {
-                                                                            "label": "erdc_purple_BW",
-                                                                            "value": "erdc_purple_BW",
-                                                                        },
-                                                                        {
-                                                                            "label": "erdc_magenta_BW",
-                                                                            "value": "erdc_magenta_BW",
-                                                                        },
-                                                                        {
-                                                                            "label": "magenta",
-                                                                            "value": "magenta",
-                                                                        },
-                                                                        {
-                                                                            "label": "RED-PURPLE",
-                                                                            "value": "RED-PURPLE",
-                                                                        },
-                                                                        {
-                                                                            "label": "erdc_red_BW",
-                                                                            "value": "erdc_red_BW",
-                                                                        },
-                                                                        {
-                                                                            "label": "RED_TEMPERATURE",
-                                                                            "value": "RED_TEMPERATURE",
-                                                                        },
-                                                                        {
-                                                                            "label": "erdc_orange_BW",
-                                                                            "value": "erdc_orange_BW",
-                                                                        },
-                                                                        {
-                                                                            "label": "heated_object",
-                                                                            "value": "heated_object",
-                                                                        },
-                                                                        {
-                                                                            "label": "erdc_gold_BW",
-                                                                            "value": "erdc_gold_BW",
-                                                                        },
-                                                                        {
-                                                                            "label": "erdc_brown_BW",
-                                                                            "value": "erdc_brown_BW",
-                                                                        },
-                                                                        {
-                                                                            "label": "copper_Matlab",
-                                                                            "value": "copper_Matlab",
-                                                                        },
-                                                                        {
-                                                                            "label": "pink_Matlab",
-                                                                            "value": "pink_Matlab",
-                                                                        },
-                                                                        {
-                                                                            "label": "bone_Matlab",
-                                                                            "value": "bone_Matlab",
-                                                                        },
-                                                                        {
-                                                                            "label": "gray_Matlab",
-                                                                            "value": "gray_Matlab",
-                                                                        },
-                                                                        {
-                                                                            "label": "Purples",
-                                                                            "value": "Purples",
-                                                                        },
-                                                                        {
-                                                                            "label": "Blues",
-                                                                            "value": "Blues",
-                                                                        },
-                                                                        {
-                                                                            "label": "Greens",
-                                                                            "value": "Greens",
-                                                                        },
-                                                                        {
-                                                                            "label": "PuBu",
-                                                                            "value": "PuBu",
-                                                                        },
-                                                                        {
-                                                                            "label": "BuPu",
-                                                                            "value": "BuPu",
-                                                                        },
-                                                                        {
-                                                                            "label": "BuGn",
-                                                                            "value": "BuGn",
-                                                                        },
-                                                                        {
-                                                                            "label": "GnBu",
-                                                                            "value": "GnBu",
-                                                                        },
-                                                                        {
-                                                                            "label": "GnBuPu",
-                                                                            "value": "GnBuPu",
-                                                                        },
-                                                                        {
-                                                                            "label": "BuGnYl",
-                                                                            "value": "BuGnYl",
-                                                                        },
-                                                                        {
-                                                                            "label": "PuRd",
-                                                                            "value": "PuRd",
-                                                                        },
-                                                                        {
-                                                                            "label": "RdPu",
-                                                                            "value": "RdPu",
-                                                                        },
-                                                                        {
-                                                                            "label": "Oranges",
-                                                                            "value": "Oranges",
-                                                                        },
-                                                                        {
-                                                                            "label": "Reds",
-                                                                            "value": "Reds",
-                                                                        },
-                                                                        {
-                                                                            "label": "RdOr",
-                                                                            "value": "RdOr",
-                                                                        },
-                                                                        {
-                                                                            "label": "BrOrYl",
-                                                                            "value": "BrOrYl",
-                                                                        },
-                                                                        {
-                                                                            "label": "RdOrYl",
-                                                                            "value": "RdOrYl",
-                                                                        },
-                                                                        {
-                                                                            "label": "CIELab_blue2red",
-                                                                            "value": "CIELab_blue2red",
-                                                                        },
-                                                                        {
-                                                                            "label": "blue2yellow",
-                                                                            "value": "blue2yellow",
-                                                                        },
-                                                                        {
-                                                                            "label": "erdc_blue2gold",
-                                                                            "value": "erdc_blue2gold",
-                                                                        },
-                                                                        {
-                                                                            "label": "erdc_blue2yellow",
-                                                                            "value": "erdc_blue2yellow",
-                                                                        },
-                                                                        {
-                                                                            "label": "erdc_cyan2orange",
-                                                                            "value": "erdc_cyan2orange",
-                                                                        },
-                                                                        {
-                                                                            "label": "erdc_purple2green",
-                                                                            "value": "erdc_purple2green",
-                                                                        },
-                                                                        {
-                                                                            "label": "erdc_purple2green_dark",
-                                                                            "value": "erdc_purple2green_dark",
-                                                                        },
-                                                                        {
-                                                                            "label": "coolwarm",
-                                                                            "value": "coolwarm",
-                                                                        },
-                                                                        {
-                                                                            "label": "BuRd",
-                                                                            "value": "BuRd",
-                                                                        },
-                                                                        {
-                                                                            "label": "Spectral_lowBlue",
-                                                                            "value": "Spectral_lowBlue",
-                                                                        },
-                                                                        {
-                                                                            "label": "GnRP",
-                                                                            "value": "GnRP",
-                                                                        },
-                                                                        {
-                                                                            "label": "GYPi",
-                                                                            "value": "GYPi",
-                                                                        },
-                                                                        {
-                                                                            "label": "GnYlRd",
-                                                                            "value": "GnYlRd",
-                                                                        },
-                                                                        {
-                                                                            "label": "GBBr",
-                                                                            "value": "GBBr",
-                                                                        },
-                                                                        {
-                                                                            "label": "PuOr",
-                                                                            "value": "PuOr",
-                                                                        },
-                                                                        {
-                                                                            "label": "PRGn",
-                                                                            "value": "PRGn",
-                                                                        },
-                                                                        {
-                                                                            "label": "PiYG",
-                                                                            "value": "PiYG",
-                                                                        },
-                                                                        {
-                                                                            "label": "OrPu",
-                                                                            "value": "OrPu",
-                                                                        },
-                                                                        {
-                                                                            "label": "BrBG",
-                                                                            "value": "BrBG",
-                                                                        },
-                                                                        {
-                                                                            "label": "GyRd",
-                                                                            "value": "GyRd",
-                                                                        },
-                                                                        {
-                                                                            "label": "erdc_divHi_purpleGreen",
-                                                                            "value": "erdc_divHi_purpleGreen",
-                                                                        },
-                                                                        {
-                                                                            "label": "erdc_divHi_purpleGreen_dim",
-                                                                            "value": "erdc_divHi_purpleGreen_dim",
-                                                                        },
-                                                                        {
-                                                                            "label": "erdc_divLow_icePeach",
-                                                                            "value": "erdc_divLow_icePeach",
-                                                                        },
-                                                                        {
-                                                                            "label": "erdc_divLow_purpleGreen",
-                                                                            "value": "erdc_divLow_purpleGreen",
-                                                                        },
-                                                                        {
-                                                                            "label": "Haze_green",
-                                                                            "value": "Haze_green",
-                                                                        },
-                                                                        {
-                                                                            "label": "Haze_lime",
-                                                                            "value": "Haze_lime",
-                                                                        },
-                                                                        {
-                                                                            "label": "Haze",
-                                                                            "value": "Haze",
-                                                                        },
-                                                                        {
-                                                                            "label": "Haze_cyan",
-                                                                            "value": "Haze_cyan",
-                                                                        },
-                                                                        {
-                                                                            "label": "nic_Edge",
-                                                                            "value": "nic_Edge",
-                                                                        },
-                                                                        {
-                                                                            "label": "erdc_iceFire_H",
-                                                                            "value": "erdc_iceFire_H",
-                                                                        },
-                                                                        {
-                                                                            "label": "erdc_iceFire_L",
-                                                                            "value": "erdc_iceFire_L",
-                                                                        },
-                                                                        {
-                                                                            "label": "hsv",
-                                                                            "value": "hsv",
-                                                                        },
-                                                                        {
-                                                                            "label": "hue_L60",
-                                                                            "value": "hue_L60",
-                                                                        },
-                                                                        {
-                                                                            "label": "Spectrum",
-                                                                            "value": "Spectrum",
-                                                                        },
-                                                                        {
-                                                                            "label": "Warm",
-                                                                            "value": "Warm",
-                                                                        },
-                                                                        {
-                                                                            "label": "Cool",
-                                                                            "value": "Cool",
-                                                                        },
-                                                                        {
-                                                                            "label": "Blues",
-                                                                            "value": "Blues",
-                                                                        },
-                                                                        {
-                                                                            "label": "Wild Flower",
-                                                                            "value": "Wild Flower",
-                                                                        },
-                                                                        {
-                                                                            "label": "Citrus",
-                                                                            "value": "Citrus",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Diverging Purple-Orange (11)",
-                                                                            "value": "Brewer Diverging Purple-Orange (11)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Diverging Purple-Orange (10)",
-                                                                            "value": "Brewer Diverging Purple-Orange (10)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Diverging Purple-Orange (9)",
-                                                                            "value": "Brewer Diverging Purple-Orange (9)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Diverging Purple-Orange (8)",
-                                                                            "value": "Brewer Diverging Purple-Orange (8)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Diverging Purple-Orange (7)",
-                                                                            "value": "Brewer Diverging Purple-Orange (7)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Diverging Purple-Orange (6)",
-                                                                            "value": "Brewer Diverging Purple-Orange (6)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Diverging Purple-Orange (5)",
-                                                                            "value": "Brewer Diverging Purple-Orange (5)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Diverging Purple-Orange (4)",
-                                                                            "value": "Brewer Diverging Purple-Orange (4)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Diverging Purple-Orange (3)",
-                                                                            "value": "Brewer Diverging Purple-Orange (3)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Diverging Spectral (11)",
-                                                                            "value": "Brewer Diverging Spectral (11)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Diverging Spectral (10)",
-                                                                            "value": "Brewer Diverging Spectral (10)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Diverging Spectral (9)",
-                                                                            "value": "Brewer Diverging Spectral (9)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Diverging Spectral (8)",
-                                                                            "value": "Brewer Diverging Spectral (8)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Diverging Spectral (7)",
-                                                                            "value": "Brewer Diverging Spectral (7)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Diverging Spectral (6)",
-                                                                            "value": "Brewer Diverging Spectral (6)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Diverging Spectral (5)",
-                                                                            "value": "Brewer Diverging Spectral (5)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Diverging Spectral (4)",
-                                                                            "value": "Brewer Diverging Spectral (4)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Diverging Spectral (3)",
-                                                                            "value": "Brewer Diverging Spectral (3)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Diverging Brown-Blue-Green (11)",
-                                                                            "value": "Brewer Diverging Brown-Blue-Green (11)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Diverging Brown-Blue-Green (10)",
-                                                                            "value": "Brewer Diverging Brown-Blue-Green (10)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Diverging Brown-Blue-Green (9)",
-                                                                            "value": "Brewer Diverging Brown-Blue-Green (9)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Diverging Brown-Blue-Green (8)",
-                                                                            "value": "Brewer Diverging Brown-Blue-Green (8)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Diverging Brown-Blue-Green (7)",
-                                                                            "value": "Brewer Diverging Brown-Blue-Green (7)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Diverging Brown-Blue-Green (6)",
-                                                                            "value": "Brewer Diverging Brown-Blue-Green (6)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Diverging Brown-Blue-Green (5)",
-                                                                            "value": "Brewer Diverging Brown-Blue-Green (5)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Diverging Brown-Blue-Green (4)",
-                                                                            "value": "Brewer Diverging Brown-Blue-Green (4)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Diverging Brown-Blue-Green (3)",
-                                                                            "value": "Brewer Diverging Brown-Blue-Green (3)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Sequential Blue-Green (9)",
-                                                                            "value": "Brewer Sequential Blue-Green (9)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Sequential Blue-Green (8)",
-                                                                            "value": "Brewer Sequential Blue-Green (8)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Sequential Blue-Green (7)",
-                                                                            "value": "Brewer Sequential Blue-Green (7)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Sequential Blue-Green (6)",
-                                                                            "value": "Brewer Sequential Blue-Green (6)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Sequential Blue-Green (5)",
-                                                                            "value": "Brewer Sequential Blue-Green (5)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Sequential Blue-Green (4)",
-                                                                            "value": "Brewer Sequential Blue-Green (4)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Sequential Blue-Green (3)",
-                                                                            "value": "Brewer Sequential Blue-Green (3)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Sequential Yellow-Orange-Brown (9)",
-                                                                            "value": "Brewer Sequential Yellow-Orange-Brown (9)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Sequential Yellow-Orange-Brown (8)",
-                                                                            "value": "Brewer Sequential Yellow-Orange-Brown (8)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Sequential Yellow-Orange-Brown (7)",
-                                                                            "value": "Brewer Sequential Yellow-Orange-Brown (7)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Sequential Yellow-Orange-Brown (6)",
-                                                                            "value": "Brewer Sequential Yellow-Orange-Brown (6)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Sequential Yellow-Orange-Brown (5)",
-                                                                            "value": "Brewer Sequential Yellow-Orange-Brown (5)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Sequential Yellow-Orange-Brown (4)",
-                                                                            "value": "Brewer Sequential Yellow-Orange-Brown (4)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Sequential Yellow-Orange-Brown (3)",
-                                                                            "value": "Brewer Sequential Yellow-Orange-Brown (3)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Sequential Blue-Purple (9)",
-                                                                            "value": "Brewer Sequential Blue-Purple (9)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Sequential Blue-Purple (8)",
-                                                                            "value": "Brewer Sequential Blue-Purple (8)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Sequential Blue-Purple (7)",
-                                                                            "value": "Brewer Sequential Blue-Purple (7)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Sequential Blue-Purple (6)",
-                                                                            "value": "Brewer Sequential Blue-Purple (6)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Sequential Blue-Purple (5)",
-                                                                            "value": "Brewer Sequential Blue-Purple (5)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Sequential Blue-Purple (4)",
-                                                                            "value": "Brewer Sequential Blue-Purple (4)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Sequential Blue-Purple (3)",
-                                                                            "value": "Brewer Sequential Blue-Purple (3)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Qualitative Accent",
-                                                                            "value": "Brewer Qualitative Accent",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Qualitative Dark2",
-                                                                            "value": "Brewer Qualitative Dark2",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Qualitative Set2",
-                                                                            "value": "Brewer Qualitative Set2",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Qualitative Pastel2",
-                                                                            "value": "Brewer Qualitative Pastel2",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Qualitative Pastel1",
-                                                                            "value": "Brewer Qualitative Pastel1",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Qualitative Set1",
-                                                                            "value": "Brewer Qualitative Set1",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Qualitative Paired",
-                                                                            "value": "Brewer Qualitative Paired",
-                                                                        },
-                                                                        {
-                                                                            "label": "Brewer Qualitative Set3",
-                                                                            "value": "Brewer Qualitative Set3",
-                                                                        },
-                                                                        {
-                                                                            "label": "Traffic Lights",
-                                                                            "value": "Traffic Lights",
-                                                                        },
-                                                                        {
-                                                                            "label": "Traffic Lights For Deuteranopes",
-                                                                            "value": "Traffic Lights For Deuteranopes",
-                                                                        },
-                                                                        {
-                                                                            "label": "Traffic Lights For Deuteranopes 2",
-                                                                            "value": "Traffic Lights For Deuteranopes 2",
-                                                                        },
-                                                                        {
-                                                                            "label": "Muted Blue-Green",
-                                                                            "value": "Muted Blue-Green",
-                                                                        },
-                                                                        {
-                                                                            "label": "Green-Blue Asymmetric Divergent (62Blbc)",
-                                                                            "value": "Green-Blue Asymmetric Divergent (62Blbc)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Asymmtrical Earth Tones (6_21b)",
-                                                                            "value": "Asymmtrical Earth Tones (6_21b)",
-                                                                        },
-                                                                        {
-                                                                            "label": "Yellow 15",
-                                                                            "value": "Yellow 15",
-                                                                        },
-                                                                        {
-                                                                            "label": "Magma (matplotlib)",
-                                                                            "value": "Magma",
-                                                                        },
-                                                                    ],
-                                                                    value="Rainbow Desaturated",
-                                                                    disabled=False,
-                                                                ),
-                                                            ],
-                                                            style={"marginBottom": "20px"},
-                                                        ),
-                                                        html.Details(
-                                                            [
-                                                                html.Summary(
-                                                                    "Границы элементов",
-                                                                    style={
-                                                                        "cursor": "pointer",
-                                                                        "fontWeight": 600,
-                                                                        "marginBottom": "8px",
-                                                                    },
-                                                                ),
-                                                                dcc.Checklist(
-                                                                    id="edges-checkbox",
-                                                                    options=[
-                                                                        {
-                                                                            "label": "Показать границы элементов",
-                                                                            "value": "show",
-                                                                        }
-                                                                    ],
-                                                                    value=[],
-                                                                    style={"marginBottom": "8px"},
-                                                                ),
-                                                                dmc.Grid(
-                                                                    gutter="xs",
-                                                                    children=[
-                                                                        dmc.GridCol(
-                                                                            html.Div(
-                                                                                [
-                                                                                    html.Label(
-                                                                                        "Цвет",
-                                                                                        style={
-                                                                                            "display": "block",
-                                                                                            "fontSize": "12px",
-                                                                                            "marginBottom": "4px",
-                                                                                        },
-                                                                                    ),
-                                                                                    dmc.ColorInput(
-                                                                                        id="edge-color",
-                                                                                        value="#111827",
-                                                                                        size="xs",
-                                                                                        format="hex",
-                                                                                        withPicker=True,
-                                                                                        style={
-                                                                                            "width": "100%",
-                                                                                        },
-                                                                                    ),
-                                                                                ]
-                                                                            ),
-                                                                            span=12,
-                                                                        ),
-                                                                    ],
-                                                                ),
-                                                            ],
-                                                            style={"marginBottom": "20px"},
-                                                        ),
-                                                        html.Details(
-                                                            [
-                                                                html.Summary(
-                                                                    "Освещение",
-                                                                    style={
-                                                                        "cursor": "pointer",
-                                                                        "fontWeight": 600,
-                                                                        "marginBottom": "8px",
-                                                                    },
-                                                                ),
-                                                                dcc.Checklist(
-                                                                    id="lighting-enabled-checkbox",
-                                                                    options=[
-                                                                        {
-                                                                            "label": "Включить освещение",
-                                                                            "value": "enabled",
-                                                                        }
-                                                                    ],
-                                                                    value=[],
-                                                                    style={"marginBottom": "8px"},
-                                                                ),
-                                                                dmc.Grid(
-                                                                    gutter="xs",
-                                                                    children=[
-                                                                        dmc.GridCol(
-                                                                            dmc.NumberInput(
-                                                                                id="lighting-ambient",
-                                                                                label="Ambient",
-                                                                                value=0.35,
-                                                                                min=0.0,
-                                                                                max=1.0,
-                                                                                step=0.05,
-                                                                                debounce=500,
-                                                                                size="xs",
-                                                                            ),
-                                                                            span=6,
-                                                                        ),
-                                                                        dmc.GridCol(
-                                                                            dmc.NumberInput(
-                                                                                id="lighting-diffuse",
-                                                                                label="Diffuse",
-                                                                                value=0.75,
-                                                                                min=0.0,
-                                                                                max=1.0,
-                                                                                step=0.05,
-                                                                                debounce=500,
-                                                                                size="xs",
-                                                                            ),
-                                                                            span=6,
-                                                                        ),
-                                                                    ],
-                                                                ),
-                                                            ],
-                                                            style={"marginBottom": "20px"},
-                                                        ),
-                                                        html.Div(
-                                                            [
-                                                                html.Div(
-                                                                    _label("axes_mode", "Axes display mode"),
-                                                                    style={"fontWeight": 600},
-                                                                ),
-                                                                dcc.RadioItems(
-                                                                    id="vtk-axes-mode",
-                                                                    options=[
-                                                                        {
-                                                                            "label": _label("axes_mode_legacy", "Fixed"),
-                                                                            "value": "legacy",
-                                                                        },
-                                                                        {
-                                                                            "label": _label("axes_mode_facing", "Flexible"),
-                                                                            "value": "facing",
-                                                                        },
-                                                                        {
-                                                                            "label": _label("axes_mode_native", "VTK"),
-                                                                            "value": "native",
-                                                                        },
-                                                                        {
-                                                                            "label": _label("axes_mode_off", "Hide axes"),
-                                                                            "value": "off",
-                                                                        },
-                                                                    ],
-                                                                    value="facing",
-                                                                    labelStyle={"display": "block"},
-                                                                ),
-                                                                html.Div(
-                                                                    _label("axes_line_tone", "Axes and grid lines"),
-                                                                    style={"fontWeight": 600, "marginTop": "8px"},
-                                                                ),
-                                                                dcc.RadioItems(
-                                                                    id="vtk-axes-line-tone",
-                                                                    options=[
-                                                                        {
-                                                                            "label": _label("axes_line_tone_light", "Light"),
-                                                                            "value": "light",
-                                                                        },
-                                                                        {
-                                                                            "label": _label("axes_line_tone_dark", "Dark"),
-                                                                            "value": "dark",
-                                                                        },
-                                                                    ],
-                                                                    value="dark",
-                                                                    inline=True,
-                                                                    labelStyle={"marginRight": "12px"},
-                                                                ),
-                                                                dcc.Checklist(
-                                                                    id="vtk-hidpi-checkbox",
-                                                                    options=[
-                                                                        {
-                                                                            "label": _label("vtk_hidpi", "Sharp rendering (HiDPI)"),
-                                                                            "value": "enabled",
-                                                                        }
-                                                                    ],
-                                                                    value=["enabled"],
-                                                                    style={"marginTop": "8px"},
-                                                                ),
-                                                            ],
-                                                            style={"marginBottom": "20px"},
-                                                        ),
-                                                        html.Div(
-                                                            [
-                                                                dcc.Checklist(
-                                                                    id="hide-air-cells-checkbox",
-                                                                    options=[
-                                                                        {
-                                                                            "label": "Скрыть ячейки воздуха",
-                                                                            "value": "hide",
-                                                                        }
-                                                                    ],
-                                                                    value=["hide"],
-                                                                ),
-                                                            ],
-                                                            style={"marginBottom": "20px"},
-                                                        ),
-                                                        html.Div(
-                                                            [
-                                                                dcc.Checklist(
-                                                                    id="hide-high-resistivity-cells-checkbox",
-                                                                    options=[
-                                                                        {
-                                                                            "label": _label(
-                                                                                "hide_high_resistivity_cells",
-                                                                                "Hide cells with \u03c1 \u2265 threshold",
-                                                                            ),
-                                                                            "value": "hide",
-                                                                        }
-                                                                    ],
-                                                                    value=[],
-                                                                ),
-                                                                dmc.NumberInput(
-                                                                    id="high-resistivity-threshold",
-                                                                    label=_label(
-                                                                        "high_resistivity_threshold",
-                                                                        "\u03c1 threshold, \u03a9\u22c5m",
-                                                                    ),
-                                                                    value=300,
-                                                                    min=1,
-                                                                    step=10,
-                                                                    debounce=500,
-                                                                    size="xs",
-                                                                    style={"marginTop": "6px"},
-                                                                ),
-                                                            ],
-                                                            style={"marginBottom": "20px"},
-                                                        ),
-                                                        html.Details(
-                                                            id="vtk-legacy-axis-settings",
-                                                            children=[
-                                                                html.Summary(
-                                                                    _label("axis_settings", "Axis settings"),
-                                                                    style={
-                                                                        "cursor": "pointer",
-                                                                        "fontWeight": 600,
-                                                                        "marginBottom": "8px",
-                                                                    },
-                                                                ),
-                                                                dmc.Grid(
-                                                                    gutter="xs",
-                                                                    children=[
-                                                                        dmc.GridCol(
-                                                                            dmc.NumberInput(
-                                                                                id="vtk-axis-label-scale",
-                                                                                label=_label("axis_label_size", "Axis label size"),
-                                                                                value=None,
-                                                                                min=0.1,
-                                                                                step=0.1,
-                                                                                debounce=500,
-                                                                                size="xs",
-                                                                            ),
-                                                                            span=6,
-                                                                        ),
-                                                                        dmc.GridCol(
-                                                                            dmc.NumberInput(
-                                                                                id="vtk-axis-number-scale",
-                                                                                label=_label("tick_label_size", "Tick label size"),
-                                                                                value=None,
-                                                                                min=0.1,
-                                                                                step=0.1,
-                                                                                debounce=500,
-                                                                                size="xs",
-                                                                            ),
-                                                                            span=6,
-                                                                        ),
-                                                                        dmc.GridCol(
-                                                                            dmc.NumberInput(
-                                                                                id="vtk-axis-tick-length",
-                                                                                label=_label("tick_length", "Tick length"),
-                                                                                value=None,
-                                                                                min=0.1,
-                                                                                step=0.5,
-                                                                                debounce=500,
-                                                                                size="xs",
-                                                                            ),
-                                                                            span=6,
-                                                                        ),
-                                                                        dmc.GridCol(
-                                                                            dmc.NumberInput(
-                                                                                id="vtk-axis-label-offset",
-                                                                                label=_label("axis_label_offset", "Axis label offset"),
-                                                                                value=None,
-                                                                                min=0.1,
-                                                                                step=0.5,
-                                                                                debounce=500,
-                                                                                size="xs",
-                                                                            ),
-                                                                            span=6,
-                                                                        ),
-                                                                        dmc.GridCol(
-                                                                            dmc.NumberInput(
-                                                                                id="vtk-axis-x-tick-step",
-                                                                                label=_label("x_tick_step", "X tick step"),
-                                                                                value=None,
-                                                                                min=0.001,
-                                                                                step=1,
-                                                                                debounce=500,
-                                                                                size="xs",
-                                                                            ),
-                                                                            span=4,
-                                                                        ),
-                                                                        dmc.GridCol(
-                                                                            dmc.NumberInput(
-                                                                                id="vtk-axis-y-tick-step",
-                                                                                label=_label("y_tick_step", "Y tick step"),
-                                                                                value=None,
-                                                                                min=0.001,
-                                                                                step=1,
-                                                                                debounce=500,
-                                                                                size="xs",
-                                                                            ),
-                                                                            span=4,
-                                                                        ),
-                                                                        dmc.GridCol(
-                                                                            dmc.NumberInput(
-                                                                                id="vtk-axis-z-tick-step",
-                                                                                label=_label("z_tick_step", "Z tick step"),
-                                                                                value=None,
-                                                                                min=0.001,
-                                                                                step=1,
-                                                                                debounce=500,
-                                                                                size="xs",
-                                                                            ),
-                                                                            span=4,
-                                                                        ),
-                                                                    ],
-                                                                ),
-                                                            ],
-                                                            open=False,
-                                                            style={"display": "none"},
-                                                        ),
-                                                        html.Details(
-                                                            id="vtk-native-axis-settings",
-                                                            children=[
-                                                                html.Summary(
-                                                                    _label("axis_settings", "Axis settings"),
-                                                                    style={
-                                                                        "cursor": "pointer",
-                                                                        "fontWeight": 600,
-                                                                        "marginBottom": "8px",
-                                                                    },
-                                                                ),
-                                                                dmc.Grid(
-                                                                    gutter="xs",
-                                                                    children=[
-                                                                        dmc.GridCol(
-                                                                            dmc.NumberInput(
-                                                                                id="vtk-native-axis-title-size",
-                                                                                label=_label("native_axis_title_size", "Axis labels, px"),
-                                                                                value=11,
-                                                                                min=6,
-                                                                                max=72,
-                                                                                step=1,
-                                                                                debounce=500,
-                                                                                size="xs",
-                                                                            ),
-                                                                            span=6,
-                                                                        ),
-                                                                        dmc.GridCol(
-                                                                            dmc.NumberInput(
-                                                                                id="vtk-native-axis-tick-size",
-                                                                                label=_label("native_axis_tick_size", "Tick labels, px"),
-                                                                                value=11,
-                                                                                min=6,
-                                                                                max=72,
-                                                                                step=1,
-                                                                                debounce=500,
-                                                                                size="xs",
-                                                                            ),
-                                                                            span=6,
-                                                                        ),
-                                                                    ],
-                                                                ),
-                                                                dcc.Checklist(
-                                                                    id="vtk-native-axis-grid",
-                                                                    options=[
-                                                                        {
-                                                                            "label": _label("axis_grid", "Grid lines"),
-                                                                            "value": "show",
-                                                                        }
-                                                                    ],
-                                                                    value=["show"],
-                                                                    style={"marginTop": "6px"},
-                                                                ),
-                                                            ],
-                                                            open=True,
-                                                            style={"display": "none"},
-                                                        ),
-                                                        html.Details(
-                                                            id="vtk-facing-axis-settings",
-                                                            children=[
-                                                                html.Summary(
-                                                                    _label("axis_settings", "Axis settings"),
-                                                                    style={
-                                                                        "cursor": "pointer",
-                                                                        "fontWeight": 600,
-                                                                        "marginBottom": "8px",
-                                                                    },
-                                                                ),
-                                                                html.Div(
-                                                                    _label("facing_axis_sizes_hint", "Sizes are % of the model box diagonal"),
-                                                                    style={"fontSize": "12px", "color": "#6b7280", "marginBottom": "4px"},
-                                                                ),
-                                                                dmc.Grid(
-                                                                    gutter="xs",
-                                                                    children=[
-                                                                        *[
-                                                                            dmc.GridCol(
-                                                                                dmc.NumberInput(
-                                                                                    id=component_id,
-                                                                                    label=_label(label_key, fallback),
-                                                                                    value=FACING_AXES_DEFAULT_PERCENTS[style_key],
-                                                                                    min=0.1,
-                                                                                    max=20,
-                                                                                    step=0.1,
-                                                                                    decimalScale=2,
-                                                                                    debounce=500,
-                                                                                    size="xs",
-                                                                                ),
-                                                                                span=6,
-                                                                            )
-                                                                            for component_id, style_key, label_key, fallback in (
-                                                                                ("vtk-facing-axis-title-size", "label_size_pct", "facing_axis_title_size", "Axis labels, %"),
-                                                                                ("vtk-facing-axis-number-size", "number_size_pct", "facing_axis_number_size", "Tick labels, %"),
-                                                                                ("vtk-facing-axis-tick-length", "tick_length_pct", "facing_axis_tick_length", "Tick length, %"),
-                                                                                ("vtk-facing-axis-gap", "gap_pct", "facing_axis_gap", "Label gap, %"),
-                                                                            )
-                                                                        ],
-                                                                        *[
-                                                                            dmc.GridCol(
-                                                                                dmc.NumberInput(
-                                                                                    id=f"vtk-facing-axis-{axis_name}-step",
-                                                                                    label=_label(f"{axis_name}_tick_step", f"{axis_name.upper()} step, km"),
-                                                                                    value=None,
-                                                                                    placeholder=_label("auto_value", "auto"),
-                                                                                    min=0.001,
-                                                                                    debounce=500,
-                                                                                    size="xs",
-                                                                                ),
-                                                                                span=4,
-                                                                            )
-                                                                            for axis_name in ("x", "y", "z")
-                                                                        ],
-                                                                    ],
-                                                                ),
-                                                                dcc.Checklist(
-                                                                    id="vtk-facing-axis-grid",
-                                                                    options=[
-                                                                        {
-                                                                            "label": _label("axis_grid", "Grid lines"),
-                                                                            "value": "show",
-                                                                        }
-                                                                    ],
-                                                                    value=["show"],
-                                                                    style={"marginTop": "6px"},
-                                                                ),
-                                                                dcc.Checklist(
-                                                                    id="vtk-facing-axis-front-edges",
-                                                                    options=[
-                                                                        {
-                                                                            "label": _label("axis_front_edges", "Front frame edges"),
-                                                                            "value": "show",
-                                                                        }
-                                                                    ],
-                                                                    value=["show"],
-                                                                ),
-                                                            ],
-                                                            open=True,
-                                                            style={"marginBottom": "20px"},
-                                                        ),
-                                                        html.Div(
-                                                            [
-                                                                dcc.Checklist(
-                                                                    id="invert-colormap-checkbox",
-                                                                    options=[
-                                                                        {
-                                                                            "label": "Инвертированная цветовая шкала",
-                                                                            "value": "show",
-                                                                        }
-                                                                    ],
-                                                                    value=["show"],
-                                                                ),
-                                                            ],
-                                                            style={"marginBottom": "20px"},
-                                                        ),
-                                                        html.Div(
-                                                            [
-                                                                dmc.Stack(
-                                                                    gap="xs",
-                                                                    children=[
-                                                                        dmc.Button(
-                                                                            "Скачать модель (.vtk)",
-                                                                            id="download-model-vtk-button",
-                                                                            variant="outline",
-                                                                            size="xs",
-                                                                            fullWidth=True,
-                                                                            disabled=True,
-                                                                            leftSection=DashIconify(
-                                                                                icon="tabler:download",
-                                                                                width=16,
-                                                                            ),
-                                                                        ),
-                                                                        dmc.Button(
-                                                                            "Скачать станции (.vtk)",
-                                                                            id="download-sites-vtk-button",
-                                                                            variant="outline",
-                                                                            size="xs",
-                                                                            fullWidth=True,
-                                                                            disabled=True,
-                                                                            leftSection=DashIconify(
-                                                                                icon="tabler:map-pin-down",
-                                                                                width=16,
-                                                                            ),
-                                                                        ),
-                                                                    ],
-                                                                ),
-                                                                dcc.Download(id="download-model-vtk"),
-                                                                dcc.Download(id="download-sites-vtk"),
-                                                            ],
-                                                            style={"marginBottom": "16px"},
-                                                        ),
-                                                        html.Div(
-                                                            [
-                                                                html.H4(
-                                                                    "Информация о файле"
-                                                                ),
-                                                                html.P(
-                                                                    f"Файл модели: {loaded_grid_name}"
-                                                                    if loaded_grid_name
-                                                                    else "Файл модели: не загружен",
-                                                                    id="model-file-info",
-                                                                ),
-                                                                html.P(
-                                                                    f"Ячеек: {cache_dataset.GetNumberOfCells() if cache_dataset else 0}",
-                                                                    id="model-cells-info",
-                                                                ),
-                                                                html.P(
-                                                                    error_message or "",
-                                                                    id="model-error-info",
-                                                                    style={"color": "red"},
-                                                                ),
-                                                            ],
-                                                            style={
-                                                                "backgroundColor": "#f8f9fa",
-                                                                "padding": "15px",
-                                                                "borderRadius": "5px",
-                                                            },
-                                                        ),
-                                                    ],
-                                                    style={
-                                                        "width": "300px",
-                                                        "minWidth": "300px",
-                                                        "maxWidth": "300px",
-                                                        "padding": "20px",
-                                                        "backgroundColor": "#ffffff",
-                                                        "borderRight": "1px solid #dee2e6",
-                                                        "overflowY": "auto",
-                                                    },
-                                                ),
-                                                html.Div(
-                                                    [
-                                                        html.Div(
-                                                            [
-                                                                html.Div(
-                                                                    dash_vtk.View(
-                                                                        id="vtk-viewer",
-                                                                        children=[],
-                                                                        background=[1, 1, 1],
-                                                                        pickingModes=["hover"],
-                                                                        cameraViewUp=[0, 0, -1],
-                                                                        cameraParallelProjection=False,
-                                                                        style={"height": "70vh", "width": "100%"},
-                                                                    ),
-                                                                    style={
-                                                                        "width": "80%",
-                                                                        "display": "inline-block",
-                                                                        "verticalAlign": "top",
-                                                                    },
-                                                                ),
-                                                                html.Div(
-                                                                    id="vtk-colorbar-container",
-                                                                    style={
-                                                                        "width": "10%",
-                                                                        "display": "inline-block",
-                                                                        "verticalAlign": "top",
-                                                                        "paddingLeft": "20px",
-                                                                        "paddingRight": "10px",
-                                                                        "height": "70vh",
-                                                                    },
-                                                                ),
-                                                            ],
-                                                            style={
-                                                                "display": "flex",
-                                                                "alignItems": "stretch",
-                                                                "justifyContent": "space-between",
-                                                                "marginBottom": "12px",
-                                                            },
-                                                        ),
-                                                        html.Div(
-                                                            id="vtk-status-message",
-                                                            style={"marginBottom": "8px"},
-                                                        ),
-                                                        html.Div(
-                                                            id="vtk-legend-info",
-                                                            style={"marginBottom": "16px"},
-                                                        ),
-                                                        dmc.Paper(
-                                                            withBorder=True,
-                                                            radius="sm",
-                                                            p="md",
-                                                            style={"marginTop": "12px"},
-                                                            children=[
-                                                                html.Div(
-                                                                    "Выбор профиля",
-                                                                    style={
-                                                                        "fontWeight": 700,
-                                                                        "marginBottom": "8px",
-                                                                    },
-                                                                ),
-                                                                html.Div(
-                                                                    "Можно кликать по пикетам для добавления вершин или рисовать ломаный профиль свободно инструментом Draw open path. Коридор и тот же профиль используются в 2D срезах, Псевдоразрезах и 3D обрезке.",
-                                                                    style={
-                                                                        "fontSize": "12px",
-                                                                        "color": "#4b5563",
-                                                                        "marginBottom": "8px",
-                                                                    },
-                                                                ),
-                                                                dcc.Graph(
-                                                                    id="profile-selection-graph",
-                                                                    figure={
-                                                                        "data": [],
-                                                                        "layout": {
-                                                                            "height": 420,
-                                                                            "margin": {"l": 40, "r": 20, "t": 20, "b": 40},
-                                                                        },
-                                                                    },
-                                                                    style={"height": "420px"},
-                                                                    config={
-                                                                        "displaylogo": False,
-                                                                        "modeBarButtonsToRemove": ["select2d", "lasso2d"],
-                                                                        "modeBarButtonsToAdd": ["drawopenpath", "drawline", "eraseshape"],
-                                                                        "edits": {"shapePosition": True},
-                                                                    },
-                                                                ),
-                                                                dmc.Group(
-                                                                    [
-                                                                        dmc.NumberInput(
-                                                                            id="profile-corridor-width",
-                                                                            label="Ширина коридора, км",
-                                                                            value=5.0,
-                                                                            min=0,
-                                                                            step=0.5,
-                                                                            debounce=300,
-                                                                            allowDecimal=True,
-                                                                            style={"width": "220px"},
-                                                                        ),
-                                                                        dmc.Button(
-                                                                            "Отменить последнюю точку",
-                                                                            id="profile-selection-undo-button",
-                                                                            variant="outline",
-                                                                            size="xs",
-                                                                        ),
-                                                                        dmc.Button(
-                                                                            "Очистить профиль",
-                                                                            id="profile-selection-clear-button",
-                                                                            variant="outline",
-                                                                            color="red",
-                                                                            size="xs",
-                                                                        ),
-                                                                    ],
-                                                                    gap="xs",
-                                                                    align="flex-end",
-                                                                ),
-                                                                html.Div(
-                                                                    id="profile-selection-status",
-                                                                    style={
-                                                                        "marginTop": "8px",
-                                                                        "fontSize": "12px",
-                                                                        "color": "#374151",
-                                                                    },
-                                                                ),
-                                                            ],
-                                                        ),
-                                                    ],
-                                                    style={
-                                                        "flex": "1",
-                                                        "minWidth": "0",
-                                                        "height": "100vh",
-                                                        "overflowY": "auto",
-                                                        "padding": "12px",
-                                                    },
-                                                ),
-                                            ],
-                                            style={
-                                                "display": "flex",
-                                                "flexDirection": "row",
-                                                "height": "100vh",
-                                                "overflow": "hidden",
-                                            },
-                                        ),
-                                    ],
-                                    style={
-                                        "margin": "0",
-                                        "padding": "0",
-                                        "fontFamily": "Arial, sans-serif",
-                                    },
-                                )
-                            ],
-                        ),
+                        _visualization_panel(),
                         dmc.TabsPanel(
                             value="observed-curves",
                             children=[
