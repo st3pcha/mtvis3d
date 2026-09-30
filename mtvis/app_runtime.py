@@ -222,7 +222,7 @@ class AppRuntime:
         profile_points=None,
         color_range=None,
         station_marker_shape="pyramid",
-        station_marker_size_percent=0.35,
+        station_marker_size_percent=0.6,
         station_marker_color="#4b5563",
         **kwargs,
     ):

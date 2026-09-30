@@ -10,8 +10,6 @@ from mtvis.vtk_render import (
     _axis_extent,
     _build_top_connected_air_mask_from_model,
     _build_station_marker_source,
-    _characteristic_station_marker_span,
-    _characteristic_station_marker_span_from_coords,
     _coerce_station_marker_size_percent,
     _filter_air_cells_for_visualization,
     _filter_resistivity_ceiling_for_visualization,
@@ -20,6 +18,7 @@ from mtvis.vtk_render import (
     _normalize_station_marker_shape,
     _parse_hex_color_to_rgb,
     _project_station_coords_to_model_surface,
+    _station_marker_radius,
     _materialize_blanking,
     clip_dataset_by_cells,
     compute_auto_axes_style,
@@ -172,29 +171,14 @@ def test_build_station_marker_source_for_pyramid_uses_cone_source_with_four_side
 
 
 def test_station_marker_size_percent_is_clamped_to_new_range():
-    assert _coerce_station_marker_size_percent(None) == 0.35
+    assert _coerce_station_marker_size_percent(None) == 0.6
     assert _coerce_station_marker_size_percent(0.001) == 0.05
-    assert _coerce_station_marker_size_percent(8.0) == 3.0
+    assert _coerce_station_marker_size_percent(8.0) == 5.0
 
 
-def test_characteristic_station_marker_span_uses_xy_footprint_only():
-    span = _characteristic_station_marker_span((0.0, 400.0, 0.0, 100.0, 0.0, 1000.0))
-    assert np.isclose(span, 200.0)
-
-
-def test_characteristic_station_marker_span_from_coords_uses_station_footprint():
-    coords = np.asarray(
-        [
-            [-200.0, -100.0, 0.0],
-            [300.0, 200.0, 0.0],
-            [50.0, 50.0, 0.0],
-        ],
-        dtype=float,
-    )
-
-    span = _characteristic_station_marker_span_from_coords(coords)
-
-    assert np.isclose(span, np.sqrt(500.0 * 300.0))
+def test_station_marker_radius_is_percent_of_displayed_model_diagonal():
+    # A 3-4-12 box has diagonal 13; the station layout plays no role.
+    assert np.isclose(_station_marker_radius((0.0, 3.0, 0.0, 4.0, 0.0, 12.0), 1.0), 0.13)
 
 
 def test_create_vtk_visualization_keeps_cell_scalars_flat_for_cell_data():
@@ -406,6 +390,53 @@ def _facing_axes_geometry(bounds, style=None):
         "frame": np.asarray(reps[1].children[0].points).reshape((-1, 2, 3)),
         "text": np.asarray(reps[2].children[0].points).reshape((-1, 3)),
     }
+
+
+def test_facing_axes_text_stays_off_the_model_from_every_corner():
+    from matplotlib.path import Path as PlotPath
+
+    bounds = (-60.0, 80.0, -40.0, 50.0, 0.0, 70.0)
+    box = np.asarray(bounds).reshape((3, 2))
+    # Faces as corner loops; the box silhouette is the union of their projections.
+    faces = []
+    for axis in range(3):
+        p_axis, q_axis = (axis + 1) % 3, (axis + 2) % 3
+        for side in (0, 1):
+            loop = []
+            for p_side, q_side in ((0, 0), (1, 0), (1, 1), (0, 1)):
+                point = np.empty(3)
+                point[axis] = box[axis, side]
+                point[p_axis] = box[p_axis, p_side]
+                point[q_axis] = box[q_axis, q_side]
+                loop.append(point)
+            faces.append(np.array(loop))
+    internal_bounds = (bounds[2], bounds[3], bounds[0], bounds[1], bounds[4], bounds[5])
+    for corner, (north_sign, east_sign) in vtk_render.VIEW_CORNERS.items():
+        camera, view_up = vtk_render.compute_start_camera(
+            internal_bounds, north_east_down=True, view_corner=corner
+        )
+        assert np.sign(camera[0] - box[0].mean()) == north_sign
+        assert np.sign(camera[1] - box[1].mean()) == east_sign
+        reps = vtk_render.create_camera_facing_axes(bounds, camera, view_up=view_up)
+        text = np.asarray(reps[2].children[0].points).reshape((-1, 3))
+
+        direction = -np.asarray(camera) / np.linalg.norm(camera)
+        right = np.cross(direction, view_up)
+        right /= np.linalg.norm(right)
+        up = np.cross(right, direction)
+        screen = lambda points: np.column_stack((points @ right, points @ up))
+        text_on_screen = screen(text)
+        for face in faces:
+            assert not PlotPath(screen(face)).contains_points(text_on_screen).any(), corner
+
+
+def test_legacy_start_camera_mirrors_east_for_every_corner():
+    bounds = (-30.0, 50.0, 5.0, 45.0, -2.0, 60.0)
+    for corner in vtk_render.VIEW_CORNERS:
+        legacy, _up = vtk_render.compute_start_camera(bounds, view_corner=corner)
+        ned, _up = vtk_render.compute_start_camera(bounds, north_east_down=True, view_corner=corner)
+        assert legacy[0] == pytest.approx(2.0 * 10.0 - ned[1])
+        assert legacy[1] == pytest.approx(ned[0])
 
 
 def test_axes_line_tone_colors_frame_and_grid_in_every_mode():
@@ -814,6 +845,44 @@ def test_profile_clip_projects_unstructured_stations_on_original_surface(monkeyp
 
     assert seen["dataset"] is grid
     assert seen["surface"] is original_surface
+
+
+def test_profile_cut_hides_stations_beyond_tolerance(monkeypatch):
+    grid = _box_grid(np.arange(0.0, 11.0), np.arange(0.0, 11.0), (0.0, 1.0, 2.0))
+    # Profile along y = 5 heading east; the default cut keeps the south side.
+    profile = np.asarray([[0.0, 5.0], [10.0, 5.0]], dtype=float)
+    stations = np.asarray([[5.0, 2.0, 0.0], [5.0, 5.8, 0.0], [5.0, 8.0, 0.0]], dtype=float)
+    seen = []
+    monkeypatch.setattr(
+        vtk_render,
+        "create_station_markers",
+        lambda coords, **_kwargs: seen.append(np.asarray(coords)[:, 1]),
+    )
+
+    for cut_stations in (True, False):
+        vtk_render.create_vtk_visualization(
+            grid,
+            field_name="resistivity",
+            data_type="Cell",
+            use_profile=True,
+            profile_points=profile,
+            cut_stations_by_profile=cut_stations,
+            station_cut_tolerance_km=1.0,
+            show_stations=True,
+            station_coords=stations,
+            show_axes=False,
+        )
+
+    assert sorted(seen[0]) == pytest.approx([2.0, 5.8])
+    assert sorted(seen[1]) == pytest.approx([2.0, 5.8, 8.0])
+
+
+def test_profile_cut_keep_mask_follows_side_and_tolerance():
+    line = np.asarray([[0.0, 0.0], [10.0, 0.0]])
+    points = np.asarray([[5.0, -3.0], [5.0, 0.4], [5.0, 3.0]])
+    assert vtk_render.profile_cut_keep_mask(points, line, True).tolist() == [True, False, False]
+    assert vtk_render.profile_cut_keep_mask(points, line, True, 0.5).tolist() == [True, True, False]
+    assert vtk_render.profile_cut_keep_mask(points, line, False, 0.5).tolist() == [False, True, True]
 
 
 def test_materialized_station_marker_geometry_is_vertical():

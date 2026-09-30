@@ -803,6 +803,18 @@ def build_app_layout(
                 dmc.Divider(label="Вдоль профиля", labelPosition="left"),
                 _checkbox("use-profile-cut", "enabled", "Обрезать модель вдоль профиля"),
                 _checkbox("invert-profile-cut", "invert", "Отсекать противоположную сторону"),
+                _checkbox("cut-profile-stations", "cut", "Скрывать пункты МТЗ на отсеченной стороне", checked=True),
+                dmc.NumberInput(
+                    id="profile-station-cut-tolerance",
+                    label="Допуск для пунктов МТЗ, км",
+                    description="Пункты ближе к линии обрезки остаются видны",
+                    value=None,
+                    placeholder="авто: ½ ширины коридора",
+                    min=0,
+                    step=0.5,
+                    allowDecimal=True,
+                    debounce=500,
+                ),
                 # Kept for callbacks; the direction now comes from the drawn profile.
                 dcc.RadioItems(
                     id="profile-direction",
@@ -1059,6 +1071,25 @@ def build_app_layout(
                 _axis_settings_block(
                     "vtk-facing-axis-settings",
                     [
+                        html.Div(
+                            [
+                                _field_caption(_label("facing_view_corner", "Начальный вид сверху, с угла")),
+                                dmc.SegmentedControl(
+                                    id="vtk-facing-view-corner",
+                                    data=[
+                                        {"label": _label(f"view_corner_{corner}", fallback), "value": corner}
+                                        for corner, fallback in (
+                                            ("south_west", "ЮЗ"),
+                                            ("south_east", "ЮВ"),
+                                            ("north_east", "СВ"),
+                                            ("north_west", "СЗ"),
+                                        )
+                                    ],
+                                    value="south_west",
+                                    fullWidth=True,
+                                ),
+                            ]
+                        ),
                         dmc.Text(
                             _label("facing_axis_sizes_hint", "Размеры — в % от диагонали модели"),
                             size="xs",
@@ -1157,10 +1188,10 @@ def build_app_layout(
                 dmc.NumberInput(
                     id="station-marker-size-percent",
                     label="Размер маркера, %",
-                    description="От протяженности модели по XY",
-                    value=0.35,
+                    description="От диагонали отображаемой модели",
+                    value=0.6,
                     min=0.05,
-                    max=3.0,
+                    max=5.0,
                     step=0.05,
                     allowDecimal=True,
                     debounce=300,
@@ -1376,6 +1407,30 @@ def build_app_layout(
                         ),
                     ],
                     style={"display": "flex", "gap": "12px", "marginBottom": "8px"},
+                ),
+                dmc.Group(
+                    [
+                        dmc.Button(
+                            "Сохранить PNG",
+                            id="vtk-png-export-button",
+                            variant="default",
+                            className="vis-secondary-btn",
+                            size="xs",
+                            leftSection=DashIconify(icon="tabler:photo-down", width=16),
+                        ),
+                        dmc.Text("Разрешение", size="sm", c="dimmed"),
+                        dmc.SegmentedControl(
+                            id="vtk-png-export-scale",
+                            data=[{"label": f"×{factor}", "value": str(factor)} for factor in (1, 2, 3, 4)],
+                            value="3",
+                            size="xs",
+                        ),
+                        _checkbox("vtk-png-export-trim", "trim", "Обрезать белые поля", checked=True),
+                        dmc.Text(id="vtk-png-export-status", size="sm", c="dimmed"),
+                    ],
+                    gap="sm",
+                    align="center",
+                    mb=8,
                 ),
                 html.Div(id="vtk-status-message", style={"marginBottom": "12px"}),
                 profile_selection,
