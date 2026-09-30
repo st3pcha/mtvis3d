@@ -41,7 +41,7 @@ class AppRuntime:
         self.max_z = 0
 
         self.file_loaded = False
-        self.error_message = "Загрузите модель (.rho/.ws) и .dat файлы через панель импорта."
+        self.error_message = "Загрузите модель ModEM (.rho, .ws) или FEMTIC (.vtk)."
         self.loaded_grid_name = None
         self.loaded_model_dat_name = None
         self.loaded_obs_dat_name = None
@@ -222,7 +222,7 @@ class AppRuntime:
         profile_points=None,
         color_range=None,
         station_marker_shape="pyramid",
-        station_marker_size_percent=0.35,
+        station_marker_size_percent=0.6,
         station_marker_color="#4b5563",
         **kwargs,
     ):
@@ -336,11 +336,10 @@ class AppRuntime:
         self._sync_sections_plotting_runtime()
         return self.sections_plotting.create_nlcg_log_figure(iterations, **kwargs)
 
-    def export_vertical_profile_at_station(self, station, output_file=None, step_format=True):
+    def export_vertical_profile_at_station(self, station, step_format=True):
         self._sync_sections_plotting_runtime()
         return self.sections_plotting.export_vertical_profile_at_station(
             station=station,
-            output_file=output_file,
             step_format=step_format,
         )
 
@@ -386,8 +385,8 @@ class AppRuntime:
             else self.model_data
         )
         if station_data is None or not station_data.stations:
-            return "ℹ Профиль: станции не загружены"
-        return f"ℹ Профиль: {len(station_data.stations)} станций"
+            return "Пункты МТЗ не загружены"
+        return f"Пунктов МТЗ: {len(station_data.stations)}"
 
     def get_runtime_state(self) -> Dict[str, Any]:
         return {

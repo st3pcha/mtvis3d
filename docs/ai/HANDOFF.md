@@ -1,5 +1,72 @@
 # HANDOFF
 
+## Checkpoint 2026-09-29 - 3D axes display modes
+
+- Branch `vtk-axes-modes`. Visualization tab: radio `vtk-axes-mode`
+  "Режим отображения осей" replaces "Показать оси координат": `legacy`
+  "Фиксированный", `facing` "Гибкий" (default), `native` "VTK", `off`
+  "Отключить оси". Each mode shows only its own settings block
+  (`vtk-{legacy,native,facing}-axis-settings`, the latter two open).
+- `legacy`: unchanged mirrored-east scene and `create_publication_axes_system`;
+  its sizes are model km (labels say "км", not px).
+- `facing`, `native`, `off` render the scene as X=north, Y=east, Z=depth
+  (right-handed with Z down, so no east mirroring): surface points and station
+  markers swap east/north; `vtk_render.compute_start_camera(...,
+  north_east_down=True)` gives the same world start view. Payload carries
+  `north_east_down`; changing the mode refits the camera.
+- Why the built-in axes were off before: they print raw scene coordinates,
+  which were mirrored in east.
+- `facing`: `create_camera_facing_axes` — text in the plane facing the start
+  camera, labels on box outline edges, sizes in % of the box diagonal
+  (defaults 1.6/1.6/1.0/0.8), auto tick steps grown until labels fit, manual
+  steps in km, overlapping corner labels skipped. Grid on all walls except the
+  top ("Линии сетки"), full frame optional ("Передние рёбра рамки").
+- `native`: `showCubeAxes`/`cubeAxesStyle` on the surface representation
+  (`id=vtk-model-surface`), fonts 11 px. vtk.js grid is off; our full frame and
+  wall grid (`create_native_axes_frame`, d3 `ticks(5)` positions) are drawn
+  instead. dash_vtk has no props for the line color or tick count: the
+  clientside hook (store `vtk-native-axes-styled`) reaches
+  `fiber.stateNode.cubeAxes`, recolors lines and wraps
+  `updatePolyData`/`updateTextData` to keep every k-th tick so labels do not
+  overlap in the view where faces last changed (zoom alone does not re-thin).
+- Scene slots (`_scene_slots`): dash_vtk 0.0.9 leaves a removed
+  representation's vtkCubeAxesActor on the camera; the next camera change
+  throws in `getViewMatrix` and Dash's error boundary reverts the last UI change
+  (frozen viewer, radio flipping back, dead "Обрезать до ядра"). Every render
+  now sends the same 6 representations with stable ids, placeholders in unused
+  slots and all PolyData cell arrays.
+- Clip labels: verified internal x = easting, y = northing for ModEM and FEMTIC
+  (FEMTIC loader swaps file columns). "Обрезка модели" now says Easting/
+  Northing/Ось глубин with Запад/Восток, Юг/Север, Верх/Низ (cells and km);
+  "Ядро (...)"/"Обрезка до ядра" status texts use the same names.
+- Bold lines: not double drawing (coincident opaque lines hit the same
+  pixels). This vtk.js calls plain `gl.lineWidth` (WebGL caps it at 1, so
+  legacy widths 2/3 do nothing) and the dash_vtk View sizes its canvas in CSS
+  pixels (`setSize(getBoundingClientRect())`, no devicePixelRatio), so scaled
+  Windows displays stretch and blur 1 px lines. New controls under the mode
+  radio: `vtk-axes-line-tone` "Тёмные" (default, old 0/0.6) / "Светлые"
+  (frame/ticks 0.4, grid 0.82), via `AXES_LINE_TONES`; `vtk-hidpi-checkbox`
+  "Чёткий рендер (HiDPI)" (default on): the native clientside hook (now run
+  in every mode) overrides `view.onResize` to render at devicePixelRatio and
+  scales vtk.js label sizes/offsets by it; unchecking deletes the override.
+- Dotted grid: grid lines lay on the walls, coplanar with the model's outer
+  faces and black cell edges (z-fighting; ticks often coincide with core cell
+  edges). All modes move wall grid lines outward by 1e-3 of the box diagonal
+  (`_GRID_WALL_OFFSET_PER_DIAGONAL`), so the grid now shows cleanly over the
+  camera-facing sides and is hidden behind the model on the far walls.
+- Font: native `fontFamily` "Helvetica, Arial, sans-serif". Facing and legacy
+  text use `_text_polydata`: matplotlib `TextPath` of the first installed of
+  Arial/Helvetica/Liberation Sans/DejaVu Sans, triangulated by
+  `vtkContourTriangulator`, scaled so digits match vtkVectorText (1.12);
+  vtkVectorText stays as the fallback. SUNG model: axes payload legacy
+  93 -> 77 KiB, facing 166 -> 131 KiB; render time unchanged (one-time font
+  load ~80 ms).
+- Tests: vtk_render/visualization callbacks/layout 77 passed; encoding scan
+  clean. Full suite: pytest tmp dir `PermissionError` in the sandbox and a
+  `makeDHexaMesh.exe` crash, both outside this change.
+- Not done: browser acceptance of all modes, especially the native clientside
+  hook (line color, tick thinning) and the HiDPI checkbox.
+
 ## Checkpoint 2026-09-29 - FEMTIC km clipping and core detection
 
 - Spec: `docs/ai/FEATURE_SPEC_FEMTIC_CLIP.md`. Branch `femtic-km-clipping`.

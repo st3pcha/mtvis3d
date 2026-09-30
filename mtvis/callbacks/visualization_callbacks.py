@@ -13,9 +13,18 @@ from dash import Input, Output, State, ctx, html, no_update
 from mtvis import callbacks_utils
 from mtvis.vtk_render import (
     AIR_RESISTIVITY_MIN,
+    AXES_MODE_FACING,
+    AXES_MODE_LEGACY,
+    AXES_MODE_NATIVE,
+    AXES_MODE_OFF,
+    DEFAULT_STATION_MARKER_SIZE_PERCENT,
+    DEFAULT_VIEW_CORNER,
+    MODEL_SURFACE_REPRESENTATION_ID,
     compute_auto_axes_style,
+    compute_start_camera,
     get_unstructured_air_visible_z_bounds,
     get_unstructured_vertical_edges,
+    normalize_axes_mode,
 )
 
 
@@ -165,12 +174,48 @@ _VTK_CAMERA_REFIT_TRIGGER_PROPS = {
     "profile-direction.value",
     "invert-profile-cut.value",
     "active-profile-store.data",
+    # Legacy and north/east/down modes use different scene coordinates.
+    "vtk-axes-mode.value",
+    "vtk-facing-view-corner.value",
 }
+
+_AXES_SETTINGS_BLOCK_STYLE = {}
+# Same look as the model summary box of the visualization sidebar.
+_LOAD_STATUS_BOX_STYLE = {
+    "padding": "7px 10px",
+    "border": "1px solid #ced4da",
+    "borderRadius": "4px",
+    "background": "#f8f9fa",
+    "fontSize": "13px",
+    "lineHeight": "1.5",
+    "color": "#374151",
+}
+# Settings block ids in the order of `_axes_settings_block_styles` output.
+_AXES_SETTINGS_BLOCKS = (
+    (AXES_MODE_LEGACY, "vtk-legacy-axis-settings"),
+    (AXES_MODE_NATIVE, "vtk-native-axis-settings"),
+    (AXES_MODE_FACING, "vtk-facing-axis-settings"),
+)
+
+
+def _axes_settings_block_styles(axes_mode) -> tuple[dict, ...]:
+    """Show only the settings block of the selected axes mode."""
+    mode = normalize_axes_mode(axes_mode)
+    return tuple(
+        _AXES_SETTINGS_BLOCK_STYLE if mode == block_mode else {"display": "none"}
+        for block_mode, _block_id in _AXES_SETTINGS_BLOCKS
+    )
 
 
 def _should_suppress_vtk_trigger_render(triggered_prop_ids) -> bool:
     triggered = set(triggered_prop_ids or [])
     return bool(triggered) and triggered.issubset(_VTK_STYLE_ONLY_TRIGGER_PROPS)
+
+
+def _is_palette_switch_only(triggered_prop_ids) -> bool:
+    # A new palette always resets the node store, which renders the scene with
+    # the new nodes; rendering on the palette change alone would draw it twice.
+    return set(triggered_prop_ids or []) == {"colormap-dropdown.value"}
 
 
 def _should_refit_vtk_camera(triggered_prop_ids) -> bool:
@@ -327,7 +372,7 @@ def _build_profile_selection_figure(model_data, obs_data, active_profile: dict |
         names.append(str(station.name))
 
     if not coords:
-        return _build_empty_profile_selection_figure("Нет валидных координат станций")
+        return _build_empty_profile_selection_figure("Нет корректных координат пунктов МТЗ")
 
     coords_array = np.asarray(coords, dtype=float)
     coerced_profile = _coerce_active_profile(active_profile)
@@ -507,25 +552,6 @@ def _core_bottom_edge(earth_z_edges: np.ndarray, core_width: float) -> float | N
     # Nearest edge below the surface edge; a tie goes to the deeper edge.
     candidates = edges[1:][::-1]
     return float(candidates[int(np.argmin(np.abs(candidates - target)))])
-
-
-def _compute_start_camera_from_bounds(
-    bounds: tuple[float, float, float, float, float, float]
-) -> tuple[list[float], list[float]]:
-    xmin, xmax, ymin, ymax, zmin, zmax = [float(value) for value in bounds]
-    x_span = max(xmax - xmin, 1.0)
-    y_span = max(ymax - ymin, 1.0)
-    z_span = max(zmax - zmin, 1.0)
-    horizontal_span = max(x_span, y_span)
-    center_x = 0.5 * (xmin + xmax)
-    center_y = 0.5 * (ymin + ymax)
-
-    camera_position = [
-        center_x + 0.4 * x_span,
-        center_y - 1.1 * y_span,
-        zmin - 0.35 * max(horizontal_span, z_span),
-    ]
-    return camera_position, [0.0, 0.0, -1.0]
 
 
 def _station_core_xy_bounds(station_coords) -> tuple[float, float, float, float] | None:
@@ -883,7 +909,6 @@ def register_visualization_callbacks(
     @app.callback(
         [
             Output("vis-load-status", "children"),
-            Output("field-dropdown", "options"),
             Output("field-dropdown", "value"),
             Output("clip-x-start", "max"),
             Output("clip-x-end", "max"),
@@ -903,7 +928,6 @@ def register_visualization_callbacks(
             Output("model-dims-info", "children"),
             Output("profile-stations-info", "children"),
             Output("edges-checkbox", "value"),
-            Output("show-cube-axes-checkbox", "value"),
             Output("invert-colormap-checkbox", "value"),
             Output("use-profile-cut", "value"),
             Output("invert-profile-cut", "value"),
@@ -1203,8 +1227,7 @@ def register_visualization_callbacks(
             )
             refresh_visualization_cache_state()
 
-            field_options, max_x, max_y, max_z, clean_values = get_visualization_meta()
-            field_options = [{"label": "Раскрасить по УЭС", "value": "Cell:resistivity"}]
+            _field_options, max_x, max_y, max_z, clean_values = get_visualization_meta()
             clip_x_max = max(0, max_x)
             clip_y_max = max(0, max_y)
             clip_z_max = max(0, max_z)
@@ -1240,16 +1263,16 @@ def register_visualization_callbacks(
 
             if status_messages:
                 axis_order_text = (
-                    "X=Northing, Y=Easting"
+                    "X — север, Y — восток"
                     if swap_xy_to_internal
-                    else "X=Easting, Y=Northing"
+                    else "X — восток, Y — север"
                 )
                 status_messages.append(f"оси файла: {axis_order_text}")
             status_text = (
                 "Обновлено: " + ", ".join(status_messages) if status_messages else ""
             )
             status_block = html.Div(
-                status_text, style={"color": "#065f46", "fontWeight": 500}
+                status_text, style=_LOAD_STATUS_BOX_STYLE if status_text else {}
             )
 
             reset_on_new_grid = bool(
@@ -1261,21 +1284,18 @@ def register_visualization_callbacks(
             clip_z_max_output = clip_z_max if reset_on_new_grid else no_update
             clip_zero_value = 0 if reset_on_new_grid else no_update
             edges_value = [] if reset_on_new_grid else no_update
-            axes_value = ["show"] if reset_on_new_grid else no_update
             invert_colormap_value = ["show"] if reset_on_new_grid else no_update
             use_profile_value = [] if reset_on_new_grid else no_update
             invert_profile_value = [] if reset_on_new_grid else no_update
             profile_direction_value = "y" if reset_on_new_grid else no_update
             show_stations_value = ["show"] if reset_on_new_grid else no_update
             field_value = ["Cell:resistivity"] if reset_on_new_grid else no_update
-            field_options_output = field_options if reset_on_new_grid else no_update
             color_min_output = color_min if reset_on_new_grid else no_update
             color_max_output = color_max if reset_on_new_grid else no_update
             color_range_value = [color_min, color_max] if reset_on_new_grid else no_update
 
             return (
                 status_block,
-                field_options_output,
                 field_value,
                 clip_x_max_output,
                 clip_x_max_output,
@@ -1295,7 +1315,6 @@ def register_visualization_callbacks(
                 model_dims_info,
                 get_profile_station_info_text(),
                 edges_value,
-                axes_value,
                 invert_colormap_value,
                 use_profile_value,
                 invert_profile_value,
@@ -1316,9 +1335,9 @@ def register_visualization_callbacks(
             logger.exception("Ошибка загрузки файлов визуализации: %s", error)
             status_block = html.Div(
                 f"Ошибка загрузки: {error}",
-                style={"color": "#b91c1c", "fontWeight": 500},
+                style={**_LOAD_STATUS_BOX_STYLE, "color": "#b91c1c"},
             )
-            no_change = [no_update] * 33
+            no_change = [no_update] * 31
             return tuple([status_block] + no_change)
 
     @app.callback(
@@ -1512,9 +1531,9 @@ def register_visualization_callbacks(
             )
             status_text = (
                 f"Ядро ({source}): "
-                f"X {bounds[0]:.1f}…{bounds[1]:.1f} км, "
-                f"Y {bounds[2]:.1f}…{bounds[3]:.1f} км, "
-                f"Z {bounds[4]:.1f}…{bounds[5]:.1f} км."
+                f"Easting {bounds[0]:.1f}…{bounds[1]:.1f} км, "
+                f"Northing {bounds[2]:.1f}…{bounds[3]:.1f} км, "
+                f"глубина {bounds[4]:.1f}…{bounds[5]:.1f} км."
             )
             return (
                 *unchanged_cells,
@@ -1524,9 +1543,9 @@ def register_visualization_callbacks(
             )
 
         status_text = (
-            f"Обрезка до ядра: X {core_clip['clip_x_start']}/{core_clip['clip_x_end']} яч, "
-            f"Y {core_clip['clip_y_start']}/{core_clip['clip_y_end']} яч, "
-            f"Z {core_clip['clip_z_start']}/{core_clip['clip_z_end']} яч, "
+            f"Обрезка до ядра: Easting {core_clip['clip_x_start']}/{core_clip['clip_x_end']} яч, "
+            f"Northing {core_clip['clip_y_start']}/{core_clip['clip_y_end']} яч, "
+            f"глубина {core_clip['clip_z_start']}/{core_clip['clip_z_end']} яч, "
             f"ядро {core_clip['core_nx']}×{core_clip['core_ny']}."
         )
         return (
@@ -1666,6 +1685,332 @@ def register_visualization_callbacks(
     )
 
     @app.callback(
+        [Output(block_id, "style") for _mode, block_id in _AXES_SETTINGS_BLOCKS],
+        Input("vtk-axes-mode", "value"),
+    )
+    def toggle_axes_settings_blocks(axes_mode):
+        return list(_axes_settings_block_styles(axes_mode))
+
+    # dash_vtk 0.0.9 exposes neither the cube-axes line color (vtk.js draws it
+    # white, invisible on the white background) nor a tick count (d3 ticks(5)
+    # overlap on axes that are short on screen). The vtk.js actor is reachable
+    # only through the representation's React instance: the hook recolors it
+    # and wraps its tick geometry/text builders to keep every k-th tick so
+    # labels do not overlap in the current view.
+    # The same hook handles "HiDPI" for every mode: the View sizes its canvas in
+    # CSS pixels and the browser stretches it on scaled displays (blurry, bold
+    # 1 px lines). The View's ResizeObserver calls `view.onResize()`, so an
+    # instance override renders at devicePixelRatio; deleting it restores the
+    # original. Picking and the interactor already scale by canvas/CSS size.
+    # The vtk.js label sizes are canvas pixels, so they are scaled by the ratio.
+    app.clientside_callback(
+        """
+        function(_children, hiDpi, axesMode, lineTone) {
+            const noUpdate = window.dash_clientside.no_update;
+            const hiDpiEnabled = (hiDpi || []).includes("enabled");
+            const nativeMode = axesMode === __NATIVE_MODE__;
+            const lineGrey = lineTone === "dark" ? 0.2 : 0.4;
+            const setHiDpi = (view) => {
+                if (Boolean(view.__mtvisHiDpi) === hiDpiEnabled) {
+                    return;
+                }
+                view.__mtvisHiDpi = hiDpiEnabled;
+                if (hiDpiEnabled) {
+                    view.onResize = function () {
+                        const container = this.containerRef.current;
+                        if (!container) {
+                            return;
+                        }
+                        const rect = container.getBoundingClientRect();
+                        const ratio = window.devicePixelRatio || 1;
+                        this.openglRenderWindow.setSize(
+                            Math.max(Math.round(rect.width * ratio), 10),
+                            Math.max(Math.round(rect.height * ratio), 10)
+                        );
+                        this.renderWindow.render();
+                    };
+                } else {
+                    delete view.onResize;
+                }
+                view.onResize();
+            };
+            const scaleNativeText = (representation) => {
+                const style = representation.props.cubeAxesStyle;
+                if (!style || !style.axisTextStyle || !style.tickTextStyle) {
+                    return;
+                }
+                const ratio = representation.view.__mtvisHiDpi ? (window.devicePixelRatio || 1) : 1;
+                representation.cubeAxes.set({
+                    axisTextStyle: {...style.axisTextStyle, fontSize: style.axisTextStyle.fontSize * ratio},
+                    tickTextStyle: {...style.tickTextStyle, fontSize: style.tickTextStyle.fontSize * ratio},
+                    tickLabelPixelOffset: style.tickLabelPixelOffset * ratio,
+                    axisTitlePixelOffset: style.axisTitlePixelOffset * ratio,
+                });
+            };
+            const findRepresentation = () => {
+                const element = document.getElementById(__SURFACE_ID__);
+                if (!element) {
+                    return null;
+                }
+                const fiberKey = Object.keys(element).find(
+                    (key) => key.startsWith("__reactFiber$")
+                        || key.startsWith("__reactInternalInstance$")
+                );
+                let fiber = fiberKey ? element[fiberKey] : null;
+                for (; fiber; fiber = fiber.return) {
+                    if (fiber.stateNode && fiber.stateNode.cubeAxes && fiber.stateNode.view) {
+                        return fiber.stateNode;
+                    }
+                }
+                return null;
+            };
+            const thinTicks = (representation, ticks, labels) => {
+                const cubeAxes = representation.cubeAxes;
+                const view = representation.view;
+                const bounds = cubeAxes.getDataBounds();
+                const fontSize = (cubeAxes.getTickTextStyle() || {}).fontSize || 11;
+                const center = [0, 1, 2].map((axis) => 0.5 * (bounds[2 * axis] + bounds[2 * axis + 1]));
+                const toDisplay = (point) => view.openglRenderWindow.worldToDisplay(
+                    point[0], point[1], point[2], view.renderer
+                );
+                const thinnedTicks = [];
+                const thinnedLabels = [];
+                for (let axis = 0; axis < 3; axis++) {
+                    const values = ticks[axis] || [];
+                    const texts = labels ? labels[axis] || [] : [];
+                    if (values.length < 3) {
+                        thinnedTicks.push(values);
+                        thinnedLabels.push(texts);
+                        continue;
+                    }
+                    const step = values[1] - values[0];
+                    const start = center.slice();
+                    const end = center.slice();
+                    end[axis] += step;
+                    const a = toDisplay(start);
+                    const b = toDisplay(end);
+                    const dx = Math.abs(b[0] - a[0]);
+                    const dy = Math.abs(b[1] - a[1]);
+                    const longest = Math.max(...values.map((value, i) => String(texts[i] ?? value).length));
+                    const width = 0.65 * fontSize * longest + 6;
+                    const height = 1.4 * fontSize;
+                    let stride = 1;
+                    while (stride < values.length && stride * dx < width && stride * dy < height) {
+                        stride += 1;
+                    }
+                    const keptTicks = [];
+                    const keptTexts = [];
+                    values.forEach((value, i) => {
+                        if (Math.round(value / step) % stride === 0) {
+                            keptTicks.push(value);
+                            keptTexts.push(texts[i]);
+                        }
+                    });
+                    thinnedTicks.push(keptTicks);
+                    thinnedLabels.push(keptTexts);
+                }
+                return [thinnedTicks, thinnedLabels];
+            };
+            const installHook = (representation) => {
+                const cubeAxes = representation.cubeAxes;
+                cubeAxes.getProperty().setColor(lineGrey, lineGrey, lineGrey);
+                if (cubeAxes.__mtvisTickThinning) {
+                    return;
+                }
+                cubeAxes.__mtvisTickThinning = true;
+                const updatePolyData = cubeAxes.updatePolyData;
+                const updateTextData = cubeAxes.updateTextData;
+                cubeAxes.updatePolyData = (faces, edges, ticks) => updatePolyData(
+                    faces, edges, thinTicks(representation, ticks, null)[0]
+                );
+                cubeAxes.updateTextData = (faces, edges, ticks, labels) => {
+                    const [keptTicks, keptLabels] = thinTicks(representation, ticks, labels);
+                    return updateTextData(faces, edges, keptTicks, keptLabels);
+                };
+                // Rebuild once with the wrapped builders.
+                cubeAxes.modified();
+            };
+            return new Promise((resolve) => {
+                let attempts = 0;
+                const apply = () => {
+                    const representation = findRepresentation();
+                    if (representation) {
+                        setHiDpi(representation.view);
+                        if (nativeMode) {
+                            installHook(representation);
+                            scaleNativeText(representation);
+                        }
+                        representation.view.renderView();
+                        resolve(Date.now());
+                    } else if (++attempts > 50) {
+                        resolve(noUpdate);
+                    } else {
+                        window.setTimeout(apply, 100);
+                    }
+                };
+                // Deferred so dash_vtk has applied the new props (it resets
+                // the cube-axes text style from them) before they are scaled.
+                window.setTimeout(apply, 0);
+            });
+        }
+        """.replace("__NATIVE_MODE__", f'"{AXES_MODE_NATIVE}"').replace(
+            "__SURFACE_ID__", f'"{MODEL_SURFACE_REPRESENTATION_ID}"'
+        ),
+        Output("vtk-native-axes-styled", "data"),
+        Input("vtk-viewer", "children"),
+        Input("vtk-hidpi-checkbox", "value"),
+        State("vtk-axes-mode", "value"),
+        State("vtk-axes-line-tone", "value"),
+        prevent_initial_call=True,
+    )
+
+    # PNG export: the vtk.js render window renders once at `scale` times the
+    # on-screen (CSS) size and captures that frame; the colour bar SVG is drawn
+    # beside it at the same scale, so it stays sharp. Optional trimming removes
+    # the white background around the model.
+    app.clientside_callback(
+        """
+        async function(nClicks, scaleValue, trimValue) {
+            if (!nClicks) {
+                return window.dash_clientside.no_update;
+            }
+            const findView = () => {
+                const element = document.getElementById(__SURFACE_ID__);
+                if (!element) {
+                    return null;
+                }
+                const fiberKey = Object.keys(element).find(
+                    (key) => key.startsWith("__reactFiber$")
+                        || key.startsWith("__reactInternalInstance$")
+                );
+                let fiber = fiberKey ? element[fiberKey] : null;
+                for (; fiber; fiber = fiber.return) {
+                    if (fiber.stateNode && fiber.stateNode.view && fiber.stateNode.view.openglRenderWindow) {
+                        return fiber.stateNode.view;
+                    }
+                }
+                return null;
+            };
+            const loadImage = (src) => new Promise((resolve, reject) => {
+                const image = new Image();
+                image.onload = () => resolve(image);
+                image.onerror = () => reject(new Error("image"));
+                image.src = src;
+            });
+            const view = findView();
+            const container = view && view.containerRef && view.containerRef.current;
+            if (!container) {
+                return "3D-сцена не найдена";
+            }
+            const glWindow = view.openglRenderWindow;
+            const gl = glWindow.get3DContext();
+            const maxSide = gl ? Math.min(...gl.getParameter(gl.MAX_VIEWPORT_DIMS)) : 4096;
+            const rect = container.getBoundingClientRect();
+            const scale = Math.min(
+                Math.max(Number(scaleValue) || 1, 1),
+                maxSide / Math.max(rect.width, rect.height, 1)
+            );
+            const width = Math.round(rect.width * scale);
+            const height = Math.round(rect.height * scale);
+
+            const originalSize = glWindow.getSize().slice();
+            let sceneUrl;
+            try {
+                glWindow.setSize(width, height);
+                const capture = glWindow.captureNextImage("image/png");
+                view.renderWindow.render();
+                sceneUrl = await capture;
+            } finally {
+                glWindow.setSize(originalSize[0], originalSize[1]);
+                view.renderWindow.render();
+            }
+            const scene = await loadImage(sceneUrl);
+
+            let box = {x: 0, y: 0, w: width, h: height};
+            let margin = 0;
+            if ((trimValue || []).includes("trim")) {
+                const probe = document.createElement("canvas");
+                probe.width = width;
+                probe.height = height;
+                const probeContext = probe.getContext("2d", {willReadFrequently: true});
+                probeContext.drawImage(scene, 0, 0);
+                const pixels = new Uint32Array(probeContext.getImageData(0, 0, width, height).data.buffer);
+                let left = width, right = -1, top = height, bottom = -1;
+                for (let y = 0; y < height; y++) {
+                    const row = y * width;
+                    for (let x = 0; x < width; x++) {
+                        const pixel = pixels[row + x];
+                        // Background: opaque white or fully transparent.
+                        if (pixel !== 0xffffffff && (pixel >>> 24) !== 0) {
+                            if (x < left) left = x;
+                            if (x > right) right = x;
+                            if (y < top) top = y;
+                            if (y > bottom) bottom = y;
+                        }
+                    }
+                }
+                if (right >= left && bottom >= top) {
+                    box = {x: left, y: top, w: right - left + 1, h: bottom - top + 1};
+                    margin = Math.round(12 * scale);
+                }
+            }
+
+            const colorbarElement = document.querySelector("#vtk-colorbar-container img");
+            let colorbar = null;
+            let colorbarWidth = 0;
+            let colorbarHeight = 0;
+            let gap = 0;
+            if (colorbarElement && colorbarElement.src) {
+                const colorbarRect = colorbarElement.getBoundingClientRect();
+                if (colorbarRect.width > 0 && colorbarRect.height > 0) {
+                    colorbar = await loadImage(colorbarElement.src);
+                    colorbarWidth = Math.round(colorbarRect.width * scale);
+                    colorbarHeight = Math.round(colorbarRect.height * scale);
+                    gap = Math.round(12 * scale);
+                }
+            }
+
+            const output = document.createElement("canvas");
+            output.width = box.w + (colorbar ? gap + colorbarWidth : 0) + 2 * margin;
+            output.height = Math.max(box.h, colorbarHeight) + 2 * margin;
+            const context = output.getContext("2d");
+            context.fillStyle = "#ffffff";
+            context.fillRect(0, 0, output.width, output.height);
+            context.drawImage(
+                scene, box.x, box.y, box.w, box.h,
+                margin, Math.round((output.height - box.h) / 2), box.w, box.h
+            );
+            if (colorbar) {
+                context.drawImage(
+                    colorbar,
+                    margin + box.w + gap,
+                    Math.round((output.height - colorbarHeight) / 2),
+                    colorbarWidth,
+                    colorbarHeight
+                );
+            }
+            const blob = await new Promise((resolve) => output.toBlob(resolve, "image/png"));
+            if (!blob) {
+                return "Не удалось сохранить PNG";
+            }
+            const link = document.createElement("a");
+            link.href = URL.createObjectURL(blob);
+            link.download = "mtvis3d_view.png";
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            window.setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+            return `Сохранено: ${output.width}×${output.height} px`;
+        }
+        """.replace("__SURFACE_ID__", f'"{MODEL_SURFACE_REPRESENTATION_ID}"'),
+        Output("vtk-png-export-status", "children"),
+        Input("vtk-png-export-button", "n_clicks"),
+        State("vtk-png-export-scale", "value"),
+        State("vtk-png-export-trim", "value"),
+        prevent_initial_call=True,
+    )
+
+    @app.callback(
         [
             Output("vtk-viewer", "children"),
             Output("vtk-viewer", "triggerRender"),
@@ -1675,7 +2020,6 @@ def register_visualization_callbacks(
             Output("vtk-viewer", "cameraViewUp"),
             Output("vtk-colorbar-container", "children"),
             Output("vtk-status-message", "children"),
-            Output("vtk-legend-info", "children"),
         ],
         [
             Input("model-file-info", "children"),
@@ -1685,12 +2029,12 @@ def register_visualization_callbacks(
             Input("lighting-enabled-checkbox", "value"),
             Input("lighting-ambient", "value"),
             Input("lighting-diffuse", "value"),
-            Input("show-cube-axes-checkbox", "value"),
             Input("hide-air-cells-checkbox", "value"),
             Input("hide-high-resistivity-cells-checkbox", "value"),
             Input("high-resistivity-threshold", "value"),
             Input("colormap-dropdown", "value"),
             Input("invert-colormap-checkbox", "value"),
+            Input("vis-colorscale-stops", "data"),
             Input("clip-x-start", "value"),
             Input("clip-x-end", "value"),
             Input("clip-y-start", "value"),
@@ -1700,6 +2044,8 @@ def register_visualization_callbacks(
             Input("use-profile-cut", "value"),
             Input("profile-direction", "value"),
             Input("invert-profile-cut", "value"),
+            Input("cut-profile-stations", "value"),
+            Input("profile-station-cut-tolerance", "value"),
             Input("show-stations", "value"),
             Input("station-marker-shape", "value"),
             Input("station-marker-size-percent", "value"),
@@ -1711,6 +2057,21 @@ def register_visualization_callbacks(
             Input("vtk-axis-x-tick-step", "value"),
             Input("vtk-axis-y-tick-step", "value"),
             Input("vtk-axis-z-tick-step", "value"),
+            Input("vtk-axes-mode", "value"),
+            Input("vtk-native-axis-title-size", "value"),
+            Input("vtk-native-axis-tick-size", "value"),
+            Input("vtk-native-axis-grid", "value"),
+            Input("vtk-facing-axis-title-size", "value"),
+            Input("vtk-facing-axis-number-size", "value"),
+            Input("vtk-facing-axis-tick-length", "value"),
+            Input("vtk-facing-axis-gap", "value"),
+            Input("vtk-facing-axis-x-step", "value"),
+            Input("vtk-facing-axis-y-step", "value"),
+            Input("vtk-facing-axis-z-step", "value"),
+            Input("vtk-facing-axis-grid", "value"),
+            Input("vtk-facing-axis-front-edges", "value"),
+            Input("vtk-facing-view-corner", "value"),
+            Input("vtk-axes-line-tone", "value"),
             Input("color-range-slider", "value"),
             Input("active-profile-store", "data"),
             Input("profile-stations-info", "children"),
@@ -1726,12 +2087,12 @@ def register_visualization_callbacks(
         lighting_enabled,
         lighting_ambient,
         lighting_diffuse,
-        show_axes,
         hide_air_cells,
         hide_high_resistivity_cells,
         high_resistivity_threshold,
         colormap,
         invert_colormap,
+        colormap_nodes,
         clip_x_start,
         clip_x_end,
         clip_y_start,
@@ -1741,6 +2102,8 @@ def register_visualization_callbacks(
         use_profile,
         profile_direction,
         invert_profile,
+        cut_profile_stations,
+        profile_station_cut_tolerance,
         show_stations,
         station_marker_shape,
         station_marker_size_percent,
@@ -1752,6 +2115,21 @@ def register_visualization_callbacks(
         axis_x_tick_step,
         axis_y_tick_step,
         axis_z_tick_step,
+        axes_mode,
+        native_axis_title_size,
+        native_axis_tick_size,
+        native_axis_grid,
+        facing_axis_title_size,
+        facing_axis_number_size,
+        facing_axis_tick_length,
+        facing_axis_gap,
+        facing_axis_x_step,
+        facing_axis_y_step,
+        facing_axis_z_step,
+        facing_axis_grid,
+        facing_axis_front_edges,
+        facing_view_corner,
+        axes_line_tone,
         selected_color_range,
         active_profile,
         _profile_stations_info,
@@ -1759,6 +2137,8 @@ def register_visualization_callbacks(
         *clip_km_values,
     ):
         del _model_file_info, _profile_stations_info, _clip_to_core_trigger
+        if _is_palette_switch_only(getattr(ctx, "triggered_prop_ids", None)):
+            raise dash.exceptions.PreventUpdate
         field_name = None
         data_type = "Point"
 
@@ -1769,7 +2149,7 @@ def register_visualization_callbacks(
 
         show_edges_bool = "show" in (show_edges or [])
         lighting_enabled_bool = "enabled" in (lighting_enabled or [])
-        show_axes_bool = "show" in (show_axes or [])
+        show_axes_bool = normalize_axes_mode(axes_mode) != AXES_MODE_OFF
         hide_air_cells_bool = "hide" in (hide_air_cells or [])
         hide_high_resistivity_cells_bool = "hide" in (hide_high_resistivity_cells or [])
         invert_colormap_bool = "show" in (invert_colormap or [])
@@ -1819,6 +2199,7 @@ def register_visualization_callbacks(
             hide_air_cells=hide_air_cells_bool,
             colormap=colormap,
             invert_colors=invert_colormap_bool,
+            colormap_nodes=colormap_nodes,
             clip_x_start=clip_x_start or 0,
             clip_x_end=clip_x_end or 0,
             clip_y_start=clip_y_start or 0,
@@ -1829,6 +2210,12 @@ def register_visualization_callbacks(
             use_profile=("enabled" in use_profile),
             extend_direction=resolved_profile_direction,
             invert_cut=("invert" in invert_profile),
+            cut_stations_by_profile="cut" in (cut_profile_stations or []),
+            station_cut_tolerance_km=(
+                profile_station_cut_tolerance
+                if profile_station_cut_tolerance is not None
+                else 0.5 * profile_state["corridor_width_km"]
+            ),
             show_stations=("show" in show_stations),
             station_coords=(
                 station_dataset.coordinates
@@ -1839,7 +2226,9 @@ def register_visualization_callbacks(
             color_range=selected_color_range,
             station_marker_shape=station_marker_shape if station_marker_shape is not None else "pyramid",
             station_marker_size_percent=(
-                station_marker_size_percent if station_marker_size_percent is not None else 0.35
+                station_marker_size_percent
+                if station_marker_size_percent is not None
+                else DEFAULT_STATION_MARKER_SIZE_PERCENT
             ),
             station_marker_color=station_marker_color if station_marker_color is not None else "#4b5563",
             hide_high_resistivity_cells=hide_high_resistivity_cells_bool,
@@ -1851,6 +2240,25 @@ def register_visualization_callbacks(
             axis_x_tick_spacing=axis_x_tick_step,
             axis_y_tick_spacing=axis_y_tick_step,
             axis_z_tick_spacing=axis_z_tick_step,
+            axes_mode=axes_mode,
+            native_axes_style={
+                "title_font_size": native_axis_title_size,
+                "tick_font_size": native_axis_tick_size,
+                "grid": "show" in (native_axis_grid or []),
+            },
+            facing_axes_style={
+                "label_size_pct": facing_axis_title_size,
+                "number_size_pct": facing_axis_number_size,
+                "tick_length_pct": facing_axis_tick_length,
+                "gap_pct": facing_axis_gap,
+                "x_tick_step": facing_axis_x_step,
+                "y_tick_step": facing_axis_y_step,
+                "z_tick_step": facing_axis_z_step,
+                "grid": "show" in (facing_axis_grid or []),
+                "front_edges": "show" in (facing_axis_front_edges or []),
+                "view_corner": facing_view_corner,
+            },
+            axes_line_tone=axes_line_tone,
         )
         triggered_prop_ids = set((getattr(ctx, "triggered_prop_ids", {}) or {}).keys())
         render_token = (
@@ -1862,8 +2270,15 @@ def register_visualization_callbacks(
         reset_token = render_token if camera_refit else no_update
         scene_bounds = payload.get("bounds")
         if camera_refit and scene_bounds is not None:
-            camera_position, camera_view_up = _compute_start_camera_from_bounds(
-                tuple(scene_bounds)
+            # The corner switch belongs to the adaptive axes: their text faces it.
+            camera_position, camera_view_up = compute_start_camera(
+                tuple(scene_bounds),
+                north_east_down=payload.get("north_east_down", False),
+                view_corner=(
+                    facing_view_corner
+                    if normalize_axes_mode(axes_mode) == AXES_MODE_FACING
+                    else DEFAULT_VIEW_CORNER
+                ),
             )
         else:
             camera_position = no_update
@@ -1877,5 +2292,4 @@ def register_visualization_callbacks(
             camera_view_up,
             payload.get("colorbar_children", []),
             payload.get("status_children", []),
-            payload.get("legend_children", []),
         )

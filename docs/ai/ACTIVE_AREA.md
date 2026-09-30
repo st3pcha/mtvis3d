@@ -1,5 +1,34 @@
 # ACTIVE_AREA
 
+## Active Revision 2026-09-29 - 3D axes modes
+
+Files: `mtvis/vtk_render.py`, `mtvis/callbacks/visualization_callbacks.py`,
+`mtvis/layout/main_layout.py`, `mtvis/app.py` (labels).
+
+Pipeline: `vtk-axes-mode` → `update_visualization` → `create_vtk_visualization(
+axes_mode, native_axes_style, facing_axes_style)` → `_build_axes_representations`
+(legacy/facing) or `_native_cube_axes_props` (native, on the surface rep).
+
+Risky zones:
+- Never let a render remove a dash_vtk representation: a removed one leaves
+  its vtkCubeAxesActor on the camera, the next camera change throws in
+  `getViewMatrix`, and Dash reverts the last UI change (looks like a frozen
+  viewer and dead buttons). All scene output goes through `_scene_slots`
+  (fixed slots, stable ids, placeholders, all PolyData cell arrays sent).
+- Two scene frames: legacy mirrors east; facing/native/off swap east/north. Any new
+  scene geometry (markers, profiles, overlays) must go through the same frame,
+  and the camera must come from `compute_start_camera(north_east_down=...)`.
+- Native line color and tick thinning rely on dash_vtk 0.0.9 internals via
+  React fiber; a dash_vtk/React upgrade can silently disable them. The same
+  holds for the HiDPI checkbox (override of the View's `onResize`).
+  The PNG export button (clientside, `vtk-png-export-button`) reaches the
+  View the same way and uses `openglRenderWindow.setSize/captureNextImage`.
+- Facing text is oriented for the start camera only; the server has no camera
+  feedback after manual rotation.
+
+Open questions:
+- Browser acceptance of all modes (default is now `facing`).
+
 ## Active Revision 2026-09-12 - Regular geographic relief exact-point sampling
 
 Current state:

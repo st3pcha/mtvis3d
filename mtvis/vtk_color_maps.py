@@ -1,20 +1,10 @@
-"""Цветовые пресеты vtk.js, переиспользуемые в matplotlib.
+"""RGBPoints пресетов vtk.js (формат [x0, r0, g0, b0, x1, ...]).
 
-Для каждого пресета хранится массив RGBPoints в формате vtk.js:
-[x0, r0, g0, b0, x1, r1, g1, b1, ...]
-Значения x могут быть в любом диапазоне (например, [-1..1]) - внутри
-модуля они нормируются в [0..1] перед построением matplotlib-cmap.
-
-Эти девять пресетов - ровно те, что доступны в выпадающем списке
-"colormap-dropdown" (см. mtvis/layout/main_layout.py).
-Если в будущем туда добавляются новые пресеты - их RGBPoints надо
-взять из:
-https://raw.githubusercontent.com/Kitware/vtk-js/master/Sources/Rendering/Core/ColorTransferFunction/ColorMaps.json
-(поле RGBPoints у нужного Name) и добавить сюда в _PRESETS.
+Исходные данные для части шкал из mtvis/color_scales.py - единого списка
+цветовых шкал обеих вкладок. Значения x нормируются там в [0..1].
+Источник: https://raw.githubusercontent.com/Kitware/vtk-js/master/Sources/Rendering/Core/ColorTransferFunction/ColorMaps.json
+(поле RGBPoints у нужного Name).
 """
-
-import numpy as np
-from matplotlib.colors import LinearSegmentedColormap
 
 
 _PRESETS = {
@@ -598,54 +588,3 @@ _PRESETS = {
     ],
 }
 
-
-def get_preset_rgbpoints(name):
-    """Возвращает копию RGBPoints для пресета или None, если не зашит."""
-    rgb = _PRESETS.get(name)
-    return list(rgb) if rgb is not None else None
-
-
-def make_matplotlib_cmap(name, reverse=False, n_samples=256):
-    """Строит matplotlib LinearSegmentedColormap из RGBPoints пресета vtk.js.
-
-    Возвращает None, если имени нет в _PRESETS - вызывающий код может
-    откатиться на plt.get_cmap(name) или дефолт.
-    """
-    rgb = _PRESETS.get(name)
-    if not rgb or len(rgb) < 8:
-        return None
-
-    xs, rs, gs, bs = [], [], [], []
-    for i in range(0, len(rgb), 4):
-        xs.append(float(rgb[i]))
-        rs.append(float(rgb[i + 1]))
-        gs.append(float(rgb[i + 2]))
-        bs.append(float(rgb[i + 3]))
-
-    xs = np.asarray(xs, dtype=float)
-    order = np.argsort(xs)
-    xs = xs[order]
-    rs = [rs[i] for i in order]
-    gs = [gs[i] for i in order]
-    bs = [bs[i] for i in order]
-
-    x0, x1 = xs[0], xs[-1]
-    span = (x1 - x0) if x1 > x0 else 1.0
-    t = (xs - x0) / span
-
-    if reverse:
-        t = 1.0 - t[::-1]
-        rs = list(reversed(rs))
-        gs = list(reversed(gs))
-        bs = list(reversed(bs))
-
-    segs = {
-        "red": [(float(t[i]), float(rs[i]), float(rs[i])) for i in range(len(t))],
-        "green": [
-            (float(t[i]), float(gs[i]), float(gs[i])) for i in range(len(t))
-        ],
-        "blue": [(float(t[i]), float(bs[i]), float(bs[i])) for i in range(len(t))],
-    }
-    return LinearSegmentedColormap(
-        name + ("_r" if reverse else ""), segs, N=n_samples
-    )
