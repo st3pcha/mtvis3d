@@ -74,7 +74,7 @@ def test_profile_station_info_prefers_observed_station_count():
         ]
     )
 
-    assert runtime.get_profile_station_info_text() == "ℹ Профиль: 18 станций"
+    assert runtime.get_profile_station_info_text() == "Пунктов МТЗ: 18"
 
 
 def test_refresh_visualization_cache_state_accepts_unstructured_grid():

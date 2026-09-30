@@ -4,6 +4,7 @@ import pyvista as pv
 import vtk
 
 from mtvis.callbacks.visualization_callbacks import (
+    _axes_settings_block_styles,
     _core_bottom_edge,
     _detect_core_run_from_widths,
     _detect_visualization_core_clip,
@@ -208,6 +209,23 @@ def test_camera_refits_only_for_geometry_changes():
     assert _should_refit_vtk_camera({"clip-x-start.value"})
     assert _should_refit_vtk_camera({"hide-air-cells-checkbox.value"})
     assert not _should_refit_vtk_camera({"edge-color.value"})
+
+
+def test_axes_mode_change_refits_camera_for_new_scene_frame():
+    assert _should_refit_vtk_camera({"vtk-axes-mode.value"})
+    assert _should_refit_vtk_camera({"vtk-facing-view-corner.value"})
+    assert not _should_refit_vtk_camera({"vtk-native-axis-tick-size.value"})
+
+
+def test_axes_settings_blocks_follow_selected_mode():
+    hidden = {"display": "none"}
+
+    for index, mode in enumerate(("legacy", "native", "facing")):
+        styles = _axes_settings_block_styles(mode)
+        assert styles[index] != hidden
+        assert [style for style in styles if style == hidden] == [hidden, hidden]
+    assert _axes_settings_block_styles("off") == (hidden, hidden, hidden)
+    assert _axes_settings_block_styles("unknown") == _axes_settings_block_styles("facing")
 
 
 def test_vtk_binary_download_payload_round_trips_dataset():
