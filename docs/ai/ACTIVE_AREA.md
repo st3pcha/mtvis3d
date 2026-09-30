@@ -21,6 +21,8 @@ Risky zones:
 - Native line color and tick thinning rely on dash_vtk 0.0.9 internals via
   React fiber; a dash_vtk/React upgrade can silently disable them. The same
   holds for the HiDPI checkbox (override of the View's `onResize`).
+  The PNG export button (clientside, `vtk-png-export-button`) reaches the
+  View the same way and uses `openglRenderWindow.setSize/captureNextImage`.
 - Facing text is oriented for the start camera only; the server has no camera
   feedback after manual rotation.
 

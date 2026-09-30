@@ -292,15 +292,31 @@ def normalize_axes_mode(axes_mode) -> str:
     return axes_mode if axes_mode in AXES_MODES else AXES_MODE_FACING
 
 
+# Start camera corners: (north sign, east sign) of the camera offset.
+VIEW_CORNERS = {
+    "south_west": (-1.0, -1.0),
+    "south_east": (-1.0, 1.0),
+    "north_east": (1.0, 1.0),
+    "north_west": (1.0, -1.0),
+}
+DEFAULT_VIEW_CORNER = "south_west"
+
+
+def normalize_view_corner(view_corner) -> str:
+    return view_corner if view_corner in VIEW_CORNERS else DEFAULT_VIEW_CORNER
+
+
 def compute_start_camera(
     bounds,
     *,
     north_east_down: bool = False,
+    view_corner: str = DEFAULT_VIEW_CORNER,
 ) -> tuple[list[float], list[float]]:
     """Start camera in scene coordinates for (east, north, depth) model bounds.
 
-    The view is from south-west and above. dash_vtk pairs the position with
-    focal point [0, 0, 0] and then resets the camera to the scene bounds.
+    The view is from above and from `view_corner`, mostly from its north or
+    south side. dash_vtk pairs the position with focal point [0, 0, 0] and
+    then resets the camera to the scene bounds.
     """
     xmin, xmax, ymin, ymax, zmin, zmax = [float(value) for value in bounds]
     x_span = max(xmax - xmin, 1.0)
@@ -310,12 +326,15 @@ def compute_start_camera(
     center_x = 0.5 * (xmin + xmax)
     center_y = 0.5 * (ymin + ymax)
     height = zmin - 0.35 * max(horizontal_span, z_span)
+    north_sign, east_sign = VIEW_CORNERS[normalize_view_corner(view_corner)]
+    north = center_y + north_sign * 1.1 * y_span
+    east = center_x + east_sign * 0.4 * x_span
 
     if north_east_down:
-        camera_position = [center_y - 1.1 * y_span, center_x - 0.4 * x_span, height]
+        camera_position = [north, east, height]
     else:
         # The mirrored east axis puts west at +X in scene coordinates.
-        camera_position = [center_x + 0.4 * x_span, center_y - 1.1 * y_span, height]
+        camera_position = [2.0 * center_x - east, north, height]
     return camera_position, [0.0, 0.0, -1.0]
 
 
@@ -393,9 +412,13 @@ def _normalize_station_marker_shape(marker_shape: str | None) -> str:
     return "sphere"
 
 
+DEFAULT_STATION_MARKER_SIZE_PERCENT = 0.6
+MAX_STATION_MARKER_SIZE_PERCENT = 5.0
+
+
 def _coerce_station_marker_size_percent(
     marker_size_percent: float | int | None,
-    default: float = 0.35,
+    default: float = DEFAULT_STATION_MARKER_SIZE_PERCENT,
 ) -> float:
     try:
         value = float(marker_size_percent)
@@ -403,7 +426,7 @@ def _coerce_station_marker_size_percent(
         value = default
     if not math.isfinite(value):
         value = default
-    return min(max(value, 0.05), 3.0)
+    return min(max(value, 0.05), MAX_STATION_MARKER_SIZE_PERCENT)
 
 
 def _parse_hex_color_to_rgb(hex_color: str | None) -> list[float]:
@@ -480,36 +503,17 @@ def _surface_material_property(
     return material
 
 
-def _characteristic_station_marker_span(
-    bounds: tuple[float, float, float, float, float, float],
-) -> float:
-    xmin, xmax, ymin, ymax, _zmin, _zmax = [float(value) for value in bounds]
-    span_x = max(abs(xmax - xmin), 1e-9)
-    span_y = max(abs(ymax - ymin), 1e-9)
-    return math.sqrt(span_x * span_y)
+def _station_marker_radius(bounds, size_percent: float) -> float:
+    """Marker radius as a percent of the displayed model diagonal.
 
-
-def _characteristic_station_marker_span_from_coords(
-    station_coords: np.ndarray | None,
-) -> float | None:
-    if station_coords is None:
-        return None
-    coords = np.asarray(station_coords, dtype=float)
-    if coords.ndim != 2 or coords.shape[0] < 2 or coords.shape[1] < 2:
-        return None
-
-    x_values = coords[:, 0]
-    y_values = coords[:, 1]
-    finite_mask = np.isfinite(x_values) & np.isfinite(y_values)
-    if np.count_nonzero(finite_mask) < 2:
-        return None
-
-    x_span = float(np.nanmax(x_values[finite_mask]) - np.nanmin(x_values[finite_mask]))
-    y_span = float(np.nanmax(y_values[finite_mask]) - np.nanmin(y_values[finite_mask]))
-    if x_span <= 0.0 and y_span <= 0.0:
-        return None
-
-    return math.sqrt(max(x_span, 1e-9) * max(y_span, 1e-9))
+    The camera is fitted to the model, so this keeps the on-screen marker size
+    constant, like the adaptive axes text, whatever the station layout is.
+    """
+    box = np.asarray(bounds, dtype=float).reshape((3, 2))
+    diagonal = float(np.linalg.norm(box[:, 1] - box[:, 0]))
+    if not math.isfinite(diagonal) or diagonal <= 0.0:
+        diagonal = 1.0
+    return diagonal * float(size_percent) / 100.0
 
 
 def _build_station_marker_source(
@@ -2930,7 +2934,11 @@ def _build_axes_representations(
         )
 
     if axes_mode == AXES_MODE_FACING:
-        camera_position, view_up = compute_start_camera(bounds, north_east_down=True)
+        camera_position, view_up = compute_start_camera(
+            bounds,
+            north_east_down=True,
+            view_corner=(facing_style or {}).get("view_corner", DEFAULT_VIEW_CORNER),
+        )
         xmin, xmax, ymin, ymax, zmin, zmax = bounds
         return create_camera_facing_axes(
             (ymin, ymax, xmin, xmax, zmin, zmax),
@@ -2998,12 +3006,14 @@ def create_vtk_visualization(
     use_profile=False,
     extend_direction="x",
     invert_cut=True,
+    cut_stations_by_profile=True,
+    station_cut_tolerance_km=None,
     show_stations=False,
     station_coords=None,
     profile_points=None,
     color_range=None,
     station_marker_shape="pyramid",
-    station_marker_size_percent=0.35,
+    station_marker_size_percent=DEFAULT_STATION_MARKER_SIZE_PERCENT,
     station_marker_color="#4b5563",
     mirror_east_axis=True,
     hide_high_resistivity_cells=False,
@@ -3119,6 +3129,7 @@ def create_vtk_visualization(
         if hide_air_cells and use_profile:
             clipped_dataset = _filter_air_cells_for_visualization(clipped_dataset)
 
+        marker_station_coords = station_coords
         if use_profile:
             try:
                 logger.info("🔄 Приеняе профильную обрезку...")
@@ -3126,6 +3137,12 @@ def create_vtk_visualization(
                 preserve_profile_order = clipping_profile_points is not None
                 if clipping_profile_points is None:
                     clipping_profile_points = station_coords
+                cut_polyline = _profile_cut_polyline(
+                    clipping_profile_points,
+                    pv.wrap(clipped_dataset).bounds,
+                    extend_direction,
+                    preserve_profile_order,
+                )
                 clipped_dataset = clip_by_profile_pyvista(
                     clipped_dataset,
                     clipping_profile_points,
@@ -3134,6 +3151,21 @@ def create_vtk_visualization(
                     preserve_profile_order=preserve_profile_order,
                 )
                 logger.info("✓ Профильная обрезка успешно применена")
+                if cut_stations_by_profile and station_coords is not None and len(station_coords):
+                    station_array = np.asarray(station_coords, dtype=float)
+                    tolerance = _coerce_float_setting(
+                        station_cut_tolerance_km, DEFAULT_STATION_CUT_TOLERANCE_KM, 0.0
+                    )
+                    keep = profile_cut_keep_mask(
+                        station_array[:, :2], cut_polyline, invert_cut, tolerance
+                    )
+                    marker_station_coords = station_array[keep]
+                    logger.info(
+                        "Stations kept by the profile cut: %d of %d (tolerance %.3f km)",
+                        int(keep.sum()),
+                        len(station_array),
+                        tolerance,
+                    )
             except Exception as e:
                 logger.exception(f"❌ Ошибка профильной обрезки: {e}")
 
@@ -3198,6 +3230,7 @@ def create_vtk_visualization(
                     cell_points.append(cell.GetPointId(j))
                 polys.extend([len(cell_points)] + cell_points)
 
+        station_coords = marker_station_coords
         show_station_markers = bool(
             show_stations and station_coords is not None and len(station_coords) > 0
         )
@@ -3209,14 +3242,7 @@ def create_vtk_visualization(
 
         station_marker_representation = None
         if show_station_markers:
-            marker_reference_span = _characteristic_station_marker_span_from_coords(
-                station_coords
-            )
-            marker_reference_source = "stations"
-            if marker_reference_span is None:
-                marker_reference_span = _characteristic_station_marker_span(bounds)
-                marker_reference_source = "model"
-            marker_size = max(marker_reference_span * marker_size_percent_value / 100.0, 0.02)
+            marker_size = _station_marker_radius(bounds, marker_size_percent_value)
             projection_surface = (
                 _get_unstructured_station_projection_surface(dataset)
                 if dataset.IsA("vtkUnstructuredGrid")
@@ -3240,12 +3266,10 @@ def create_vtk_visualization(
                     center_x=mirror_center_x,
                 )
             logger.info(
-                "Station markers: shape=%s size=%.3f (%s%% of %s XY span %.3f) color=%s count=%d",
+                "Station markers: shape=%s size=%.3f (%s%% of model diagonal) color=%s count=%d",
                 marker_shape_value,
                 marker_size,
                 marker_size_percent_value,
-                marker_reference_source,
-                marker_reference_span,
                 marker_color_value,
                 len(marker_coords),
             )
@@ -3895,6 +3919,40 @@ def _project_points_to_polyline_signed_offset(
     return signed_offsets, chainages
 
 
+# Stations this close to the profile cut line stay visible on the cut-off side.
+DEFAULT_STATION_CUT_TOLERANCE_KM = 2.5
+
+
+def _profile_cut_polyline(
+    profile_points,
+    gridbounds,
+    extend_direction="x",
+    preserve_profile_order=False,
+) -> np.ndarray:
+    """Ordered 2D profile extended far past the model: the profile cut line."""
+    sitecoords = _normalize_profile_points_3d(profile_points)
+    if preserve_profile_order:
+        ordered_points = sitecoords.copy()
+    else:
+        sort_axis = 0 if extend_direction == "x" else 1
+        ordered_points = sitecoords[np.argsort(sitecoords[:, sort_axis], kind="stable")]
+    return _extend_profile_points_2d(_normalize_profile_points_2d(ordered_points), gridbounds)
+
+
+def profile_cut_keep_mask(
+    points_xy,
+    cut_polyline: np.ndarray,
+    invert_cut: bool,
+    tolerance: float = 0.0,
+) -> np.ndarray:
+    """Points on the kept side of the cut line or within `tolerance` of it."""
+    signed_offsets, _chainages = _project_points_to_polyline_signed_offset(
+        np.asarray(points_xy, dtype=float), cut_polyline
+    )
+    side_sign = -1.0 if invert_cut else 1.0
+    return signed_offsets * side_sign >= -float(tolerance)
+
+
 def clip_by_profile_pyvista(
     dataset,
     profile_points,
@@ -3918,16 +3976,9 @@ def clip_by_profile_pyvista(
     logger.info(f"  X: [{np.min(sitecoords[:, 0]):.1f}, {np.max(sitecoords[:, 0]):.1f}]")
     logger.info(f"  Y: [{np.min(sitecoords[:, 1]):.1f}, {np.max(sitecoords[:, 1]):.1f}]")
 
-    if preserve_profile_order:
-        ordered_points = sitecoords.copy()
-    else:
-        if extend_direction == "x":
-            ordered_points = np.array(sorted(sitecoords, key=lambda point: point[0]))
-        else:
-            ordered_points = np.array(sorted(sitecoords, key=lambda point: point[1]))
-
-    profile_points_2d = _normalize_profile_points_2d(ordered_points)
-    extended_profile = _extend_profile_points_2d(profile_points_2d, gridbounds)
+    extended_profile = _profile_cut_polyline(
+        sitecoords, gridbounds, extend_direction, preserve_profile_order
+    )
     side_sign = -1.0 if invert_cut else 1.0
 
     logger.info(f"Extended profile points: {len(extended_profile)}")

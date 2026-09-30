@@ -213,6 +213,7 @@ def test_camera_refits_only_for_geometry_changes():
 
 def test_axes_mode_change_refits_camera_for_new_scene_frame():
     assert _should_refit_vtk_camera({"vtk-axes-mode.value"})
+    assert _should_refit_vtk_camera({"vtk-facing-view-corner.value"})
     assert not _should_refit_vtk_camera({"vtk-native-axis-tick-size.value"})
 
 

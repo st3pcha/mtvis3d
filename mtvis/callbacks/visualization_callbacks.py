@@ -17,6 +17,8 @@ from mtvis.vtk_render import (
     AXES_MODE_LEGACY,
     AXES_MODE_NATIVE,
     AXES_MODE_OFF,
+    DEFAULT_STATION_MARKER_SIZE_PERCENT,
+    DEFAULT_VIEW_CORNER,
     MODEL_SURFACE_REPRESENTATION_ID,
     compute_auto_axes_style,
     compute_start_camera,
@@ -174,6 +176,7 @@ _VTK_CAMERA_REFIT_TRIGGER_PROPS = {
     "active-profile-store.data",
     # Legacy and north/east/down modes use different scene coordinates.
     "vtk-axes-mode.value",
+    "vtk-facing-view-corner.value",
 }
 
 _AXES_SETTINGS_BLOCK_STYLE = {}
@@ -1861,6 +1864,152 @@ def register_visualization_callbacks(
         prevent_initial_call=True,
     )
 
+    # PNG export: the vtk.js render window renders once at `scale` times the
+    # on-screen (CSS) size and captures that frame; the colour bar SVG is drawn
+    # beside it at the same scale, so it stays sharp. Optional trimming removes
+    # the white background around the model.
+    app.clientside_callback(
+        """
+        async function(nClicks, scaleValue, trimValue) {
+            if (!nClicks) {
+                return window.dash_clientside.no_update;
+            }
+            const findView = () => {
+                const element = document.getElementById(__SURFACE_ID__);
+                if (!element) {
+                    return null;
+                }
+                const fiberKey = Object.keys(element).find(
+                    (key) => key.startsWith("__reactFiber$")
+                        || key.startsWith("__reactInternalInstance$")
+                );
+                let fiber = fiberKey ? element[fiberKey] : null;
+                for (; fiber; fiber = fiber.return) {
+                    if (fiber.stateNode && fiber.stateNode.view && fiber.stateNode.view.openglRenderWindow) {
+                        return fiber.stateNode.view;
+                    }
+                }
+                return null;
+            };
+            const loadImage = (src) => new Promise((resolve, reject) => {
+                const image = new Image();
+                image.onload = () => resolve(image);
+                image.onerror = () => reject(new Error("image"));
+                image.src = src;
+            });
+            const view = findView();
+            const container = view && view.containerRef && view.containerRef.current;
+            if (!container) {
+                return "3D-сцена не найдена";
+            }
+            const glWindow = view.openglRenderWindow;
+            const gl = glWindow.get3DContext();
+            const maxSide = gl ? Math.min(...gl.getParameter(gl.MAX_VIEWPORT_DIMS)) : 4096;
+            const rect = container.getBoundingClientRect();
+            const scale = Math.min(
+                Math.max(Number(scaleValue) || 1, 1),
+                maxSide / Math.max(rect.width, rect.height, 1)
+            );
+            const width = Math.round(rect.width * scale);
+            const height = Math.round(rect.height * scale);
+
+            const originalSize = glWindow.getSize().slice();
+            let sceneUrl;
+            try {
+                glWindow.setSize(width, height);
+                const capture = glWindow.captureNextImage("image/png");
+                view.renderWindow.render();
+                sceneUrl = await capture;
+            } finally {
+                glWindow.setSize(originalSize[0], originalSize[1]);
+                view.renderWindow.render();
+            }
+            const scene = await loadImage(sceneUrl);
+
+            let box = {x: 0, y: 0, w: width, h: height};
+            let margin = 0;
+            if ((trimValue || []).includes("trim")) {
+                const probe = document.createElement("canvas");
+                probe.width = width;
+                probe.height = height;
+                const probeContext = probe.getContext("2d", {willReadFrequently: true});
+                probeContext.drawImage(scene, 0, 0);
+                const pixels = new Uint32Array(probeContext.getImageData(0, 0, width, height).data.buffer);
+                let left = width, right = -1, top = height, bottom = -1;
+                for (let y = 0; y < height; y++) {
+                    const row = y * width;
+                    for (let x = 0; x < width; x++) {
+                        const pixel = pixels[row + x];
+                        // Background: opaque white or fully transparent.
+                        if (pixel !== 0xffffffff && (pixel >>> 24) !== 0) {
+                            if (x < left) left = x;
+                            if (x > right) right = x;
+                            if (y < top) top = y;
+                            if (y > bottom) bottom = y;
+                        }
+                    }
+                }
+                if (right >= left && bottom >= top) {
+                    box = {x: left, y: top, w: right - left + 1, h: bottom - top + 1};
+                    margin = Math.round(12 * scale);
+                }
+            }
+
+            const colorbarElement = document.querySelector("#vtk-colorbar-container img");
+            let colorbar = null;
+            let colorbarWidth = 0;
+            let colorbarHeight = 0;
+            let gap = 0;
+            if (colorbarElement && colorbarElement.src) {
+                const colorbarRect = colorbarElement.getBoundingClientRect();
+                if (colorbarRect.width > 0 && colorbarRect.height > 0) {
+                    colorbar = await loadImage(colorbarElement.src);
+                    colorbarWidth = Math.round(colorbarRect.width * scale);
+                    colorbarHeight = Math.round(colorbarRect.height * scale);
+                    gap = Math.round(12 * scale);
+                }
+            }
+
+            const output = document.createElement("canvas");
+            output.width = box.w + (colorbar ? gap + colorbarWidth : 0) + 2 * margin;
+            output.height = Math.max(box.h, colorbarHeight) + 2 * margin;
+            const context = output.getContext("2d");
+            context.fillStyle = "#ffffff";
+            context.fillRect(0, 0, output.width, output.height);
+            context.drawImage(
+                scene, box.x, box.y, box.w, box.h,
+                margin, Math.round((output.height - box.h) / 2), box.w, box.h
+            );
+            if (colorbar) {
+                context.drawImage(
+                    colorbar,
+                    margin + box.w + gap,
+                    Math.round((output.height - colorbarHeight) / 2),
+                    colorbarWidth,
+                    colorbarHeight
+                );
+            }
+            const blob = await new Promise((resolve) => output.toBlob(resolve, "image/png"));
+            if (!blob) {
+                return "Не удалось сохранить PNG";
+            }
+            const link = document.createElement("a");
+            link.href = URL.createObjectURL(blob);
+            link.download = "mtvis3d_view.png";
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+            window.setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+            return `Сохранено: ${output.width}×${output.height} px`;
+        }
+        """.replace("__SURFACE_ID__", f'"{MODEL_SURFACE_REPRESENTATION_ID}"'),
+        Output("vtk-png-export-status", "children"),
+        Input("vtk-png-export-button", "n_clicks"),
+        State("vtk-png-export-scale", "value"),
+        State("vtk-png-export-trim", "value"),
+        prevent_initial_call=True,
+    )
+
     @app.callback(
         [
             Output("vtk-viewer", "children"),
@@ -1895,6 +2044,8 @@ def register_visualization_callbacks(
             Input("use-profile-cut", "value"),
             Input("profile-direction", "value"),
             Input("invert-profile-cut", "value"),
+            Input("cut-profile-stations", "value"),
+            Input("profile-station-cut-tolerance", "value"),
             Input("show-stations", "value"),
             Input("station-marker-shape", "value"),
             Input("station-marker-size-percent", "value"),
@@ -1919,6 +2070,7 @@ def register_visualization_callbacks(
             Input("vtk-facing-axis-z-step", "value"),
             Input("vtk-facing-axis-grid", "value"),
             Input("vtk-facing-axis-front-edges", "value"),
+            Input("vtk-facing-view-corner", "value"),
             Input("vtk-axes-line-tone", "value"),
             Input("color-range-slider", "value"),
             Input("active-profile-store", "data"),
@@ -1950,6 +2102,8 @@ def register_visualization_callbacks(
         use_profile,
         profile_direction,
         invert_profile,
+        cut_profile_stations,
+        profile_station_cut_tolerance,
         show_stations,
         station_marker_shape,
         station_marker_size_percent,
@@ -1974,6 +2128,7 @@ def register_visualization_callbacks(
         facing_axis_z_step,
         facing_axis_grid,
         facing_axis_front_edges,
+        facing_view_corner,
         axes_line_tone,
         selected_color_range,
         active_profile,
@@ -2055,6 +2210,12 @@ def register_visualization_callbacks(
             use_profile=("enabled" in use_profile),
             extend_direction=resolved_profile_direction,
             invert_cut=("invert" in invert_profile),
+            cut_stations_by_profile="cut" in (cut_profile_stations or []),
+            station_cut_tolerance_km=(
+                profile_station_cut_tolerance
+                if profile_station_cut_tolerance is not None
+                else 0.5 * profile_state["corridor_width_km"]
+            ),
             show_stations=("show" in show_stations),
             station_coords=(
                 station_dataset.coordinates
@@ -2065,7 +2226,9 @@ def register_visualization_callbacks(
             color_range=selected_color_range,
             station_marker_shape=station_marker_shape if station_marker_shape is not None else "pyramid",
             station_marker_size_percent=(
-                station_marker_size_percent if station_marker_size_percent is not None else 0.35
+                station_marker_size_percent
+                if station_marker_size_percent is not None
+                else DEFAULT_STATION_MARKER_SIZE_PERCENT
             ),
             station_marker_color=station_marker_color if station_marker_color is not None else "#4b5563",
             hide_high_resistivity_cells=hide_high_resistivity_cells_bool,
@@ -2093,6 +2256,7 @@ def register_visualization_callbacks(
                 "z_tick_step": facing_axis_z_step,
                 "grid": "show" in (facing_axis_grid or []),
                 "front_edges": "show" in (facing_axis_front_edges or []),
+                "view_corner": facing_view_corner,
             },
             axes_line_tone=axes_line_tone,
         )
@@ -2106,9 +2270,15 @@ def register_visualization_callbacks(
         reset_token = render_token if camera_refit else no_update
         scene_bounds = payload.get("bounds")
         if camera_refit and scene_bounds is not None:
+            # The corner switch belongs to the adaptive axes: their text faces it.
             camera_position, camera_view_up = compute_start_camera(
                 tuple(scene_bounds),
                 north_east_down=payload.get("north_east_down", False),
+                view_corner=(
+                    facing_view_corner
+                    if normalize_axes_mode(axes_mode) == AXES_MODE_FACING
+                    else DEFAULT_VIEW_CORNER
+                ),
             )
         else:
             camera_position = no_update
