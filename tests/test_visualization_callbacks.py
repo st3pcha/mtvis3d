@@ -4,18 +4,21 @@ import pyvista as pv
 import vtk
 
 from mtvis.callbacks.visualization_callbacks import (
+    _axes_settings_block_styles,
+    _core_bottom_edge,
     _detect_core_run_from_widths,
     _detect_visualization_core_clip,
     _format_model_dims_info,
     _grid_upload_matches_filename,
+    _km_clip_bounds,
     _pick_profile_dataset,
     _sites_vtk_download_payload,
     _should_refit_vtk_camera,
     _should_suppress_vtk_trigger_render,
-    _unstructured_vertical_clip_counts,
     _vtk_binary_download_payload,
 )
 from mtvis.mt_data_structures import MTDataset, StationData
+from mtvis.vtk_render import clip_unstructured_by_box_overlap
 
 
 class _FakeVtkArray:
@@ -82,122 +85,79 @@ def test_detect_visualization_core_clip_returns_padding_cell_counts():
         "clip_y_start": 1,
         "clip_y_end": 1,
         "clip_z_start": 0,
-        "clip_z_end": 3,
+        "clip_z_end": 2,
         "core_nx": 3,
         "core_ny": 4,
     }
 
 
-def test_detect_visualization_core_clip_uses_logical_dhexa_edges():
-    x_edges = np.asarray([-10.0, -6.0, -3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0, 6.0, 10.0])
-    y_edges = x_edges.copy()
-    z_edges = np.asarray([-100.0, -10.0, 0.0, 1.0, 2.0, 4.0, 8.0])
-    grid = pv.RectilinearGrid(x_edges, y_edges, z_edges).cast_to_unstructured_grid()
-    grid.field_data["_mtvis_dhexa_logical_x_edges"] = x_edges
-    grid.field_data["_mtvis_dhexa_logical_y_edges"] = y_edges
-    grid.cell_data["Level"] = np.zeros(grid.n_cells, dtype=int)
-
-    clip = _detect_visualization_core_clip(grid)
-
-    assert clip == {
-        "clip_x_start": 1,
-        "clip_x_end": 1,
-        "clip_y_start": 1,
-        "clip_y_end": 1,
-        "clip_z_start": 0,
-        "clip_z_end": 0,
-        "core_nx": 6,
-        "core_ny": 6,
-    }
-    assert _format_model_dims_info(grid, 10, 10, 4) == (
-        "Логическая DHexa-сетка: 10×10×4 ячеек"
-    )
+def _dhexa_like_grid():
+    """Core of 1 km cells (-6..6) inside 1 padding cell per side, 1 air layer on top."""
+    edges = np.asarray([-10.0, -6.0, *np.arange(-5.0, 6.0), 6.0, 10.0])
+    z_edges = np.asarray([-2.0, *np.arange(0.0, 11.0)])
+    grid = pv.RectilinearGrid(edges, edges, z_edges).cast_to_unstructured_grid()
+    centers_z = np.asarray(grid.cell_centers().points)[:, 2]
+    grid.cell_data["resistivity"] = np.where(centers_z < 0.0, 1e10, 100.0)
+    return grid
 
 
-def test_detect_visualization_core_clip_returns_dhexa_bounds():
-    cubes = [
-        (-3.0, -1.0, -3.0, -1.0),
-        (0.0, 1.0, 0.0, 1.0),
-        (2.0, 4.0, 2.0, 4.0),
-    ]
-    points = []
-    cells = []
-    for x0, x1, y0, y1 in cubes:
-        offset = len(points)
-        points.extend(
-            [
-                (x0, y0, 0.0),
-                (x1, y0, 0.0),
-                (x1, y1, 0.0),
-                (x0, y1, 0.0),
-                (x0, y0, 1.0),
-                (x1, y0, 1.0),
-                (x1, y1, 1.0),
-                (x0, y1, 1.0),
-            ]
-        )
-        cells.extend([8, *range(offset, offset + 8)])
-    grid = pv.UnstructuredGrid(
-        np.asarray(cells),
-        np.full(3, pv.CellType.HEXAHEDRON, dtype=np.uint8),
-        np.asarray(points),
-    )
-    grid.cell_data["Level"] = np.asarray([0, 1, 0])
-    grid.cell_data["resistivity"] = np.asarray([100.0, 100.0, 100.0])
+def test_detect_visualization_core_clip_uses_most_common_hexa_cell_size():
+    clip = _detect_visualization_core_clip(_dhexa_like_grid())
 
-    clip = _detect_visualization_core_clip(grid)
-
-    assert clip == {"clip_bounds": (-2.0, 3.0, -2.0, 3.0, 0.0, 1.0)}
+    # 10 earth layers: the lowest 15 % (1 layer) is padding, so L15 = 9 < W = 12.
+    assert clip == {"clip_bounds": (-6.0, 6.0, -6.0, 6.0, 0.0, 9.0)}
 
 
-def test_unstructured_vertical_clip_counts_enclose_core_bounds():
-    clip = _unstructured_vertical_clip_counts(
-        np.asarray([-10.0, -5.0, 0.0, 10.0, 30.0]),
-        z_min=-4.0,
-        z_max=8.0,
-    )
+def test_detect_visualization_core_clip_prefers_station_bbox_with_margin():
+    stations = np.asarray([[-1.0, -1.0, 0.0], [3.0, 1.0, 0.0]])
 
-    assert clip == (1, 1, -5.0, 10.0)
+    clip = _detect_visualization_core_clip(_dhexa_like_grid(), stations)
+
+    # margin = 10 % of 4 km; W = 4.8 km, moved down to the next layer edge.
+    assert np.allclose(clip["clip_bounds"], (-1.4, 3.4, -1.4, 1.4, 0.0, 5.0))
 
 
-def test_detect_visualization_core_clip_without_level_uses_padding_geometry():
-    cubes = [
-        (0.0, 2.0, 0.0, 2.0),
-        (8.0, 10.0, 0.0, 2.0),
-        (0.0, 2.0, 8.0, 10.0),
-        (8.0, 10.0, 8.0, 10.0),
-        (4.0, 5.0, 4.0, 5.0),
-        (5.0, 6.0, 4.0, 5.0),
-        (4.0, 5.0, 5.0, 6.0),
-        (5.0, 6.0, 5.0, 6.0),
-    ]
-    points = []
-    cells = []
-    for x0, x1, y0, y1 in cubes:
-        offset = len(points)
-        points.extend(
-            [
-                (x0, y0, 0.0),
-                (x1, y0, 0.0),
-                (x1, y1, 0.0),
-                (x0, y1, 0.0),
-                (x0, y0, 1.0),
-                (x1, y0, 1.0),
-                (x1, y1, 1.0),
-                (x0, y1, 1.0),
-            ]
-        )
-        cells.extend([8, *range(offset, offset + 8)])
-    grid = pv.UnstructuredGrid(
-        np.asarray(cells),
-        np.full(len(cubes), pv.CellType.HEXAHEDRON, dtype=np.uint8),
-        np.asarray(points),
-    )
-    grid.cell_data["resistivity"] = np.full(len(cubes), 100.0)
+def test_detect_visualization_core_clip_tetra_needs_stations():
+    grid = _dhexa_like_grid().triangulate()
+    stations = np.asarray([[-1.0, -1.0, 0.0], [3.0, 1.0, 0.0]])
 
-    clip = _detect_visualization_core_clip(grid)
+    assert _detect_visualization_core_clip(grid) is None
+    clip = _detect_visualization_core_clip(grid, stations)
+    assert np.allclose(clip["clip_bounds"], (-1.4, 3.4, -1.4, 1.4, 0.0, 4.8))
 
-    assert clip == {"clip_bounds": (2.0, 8.0, 2.0, 8.0, 0.0, 1.0)}
+
+def test_core_bottom_edge_is_capped_at_150_km():
+    edges = np.arange(0.0, 1001.0, 50.0)
+
+    assert _core_bottom_edge(edges, 400.0) == 150.0
+    assert _core_bottom_edge(edges[:2], 0.0) is None
+
+
+def test_km_clip_bounds_requires_six_ordered_values():
+    assert _km_clip_bounds([0, 1, 0, 1, 0, 1]) == (0.0, 1.0, 0.0, 1.0, 0.0, 1.0)
+    assert _km_clip_bounds([None] * 6) is None
+    assert _km_clip_bounds([1, 0, 0, 1, 0, 1]) is None
+
+
+def test_clip_unstructured_by_box_overlap_keeps_whole_cells():
+    grid = pv.RectilinearGrid(
+        np.asarray([0.0, 1.0, 2.0, 4.0, 8.0]), np.arange(0.0, 3.0), np.arange(0.0, 3.0)
+    ).cast_to_unstructured_grid()
+
+    # Face on a cell boundary: the neighbour that only touches it is dropped.
+    on_edge = pv.wrap(clip_unstructured_by_box_overlap(grid, (0.0, 2.0, 0.0, 2.0, 0.0, 2.0)))
+    assert on_edge.n_cells == 8
+    assert on_edge.bounds[1] == 2.0
+
+    # Face inside a coarse cell: the whole cell is kept and sticks out.
+    crossing = pv.wrap(clip_unstructured_by_box_overlap(grid, (0.0, 3.0, 0.0, 2.0, 0.0, 2.0)))
+    assert crossing.n_cells == 12
+    assert crossing.bounds[1] == 4.0
+
+    # Z uses cell centres: the lower layer reaches in but its centre (1.5) is outside.
+    shallow = pv.wrap(clip_unstructured_by_box_overlap(grid, (0.0, 2.0, 0.0, 2.0, 0.0, 1.4)))
+    assert shallow.n_cells == 4
+    assert shallow.bounds[5] == 1.0
 
 
 def test_pick_profile_dataset_prefers_observed_station_geometry():
@@ -249,6 +209,23 @@ def test_camera_refits_only_for_geometry_changes():
     assert _should_refit_vtk_camera({"clip-x-start.value"})
     assert _should_refit_vtk_camera({"hide-air-cells-checkbox.value"})
     assert not _should_refit_vtk_camera({"edge-color.value"})
+
+
+def test_axes_mode_change_refits_camera_for_new_scene_frame():
+    assert _should_refit_vtk_camera({"vtk-axes-mode.value"})
+    assert _should_refit_vtk_camera({"vtk-facing-view-corner.value"})
+    assert not _should_refit_vtk_camera({"vtk-native-axis-tick-size.value"})
+
+
+def test_axes_settings_blocks_follow_selected_mode():
+    hidden = {"display": "none"}
+
+    for index, mode in enumerate(("legacy", "native", "facing")):
+        styles = _axes_settings_block_styles(mode)
+        assert styles[index] != hidden
+        assert [style for style in styles if style == hidden] == [hidden, hidden]
+    assert _axes_settings_block_styles("off") == (hidden, hidden, hidden)
+    assert _axes_settings_block_styles("unknown") == _axes_settings_block_styles("facing")
 
 
 def test_vtk_binary_download_payload_round_trips_dataset():
