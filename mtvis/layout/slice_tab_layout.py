@@ -2,6 +2,9 @@ from dash import dcc, html
 import dash_mantine_components as dmc
 import numpy as np
 
+from mtvis.color_scales import DEFAULT_SCALE, SCALE_OPTIONS, default_nodes
+from mtvis.plotly_views import COLORBAR_EDITOR_CONFIG
+
 
 def build_slice_tab_layout(clean_values, labels=None):
     labels = labels or {}
@@ -111,48 +114,48 @@ def build_slice_tab_layout(clean_values, labels=None):
             dmc.Select(
                 id="colorscale-name",
                 label="Цветовая шкала",
-                value="rainbow_new",
-                data=[
-                    {"value": "rainbow_new", "label": "Радуга"},
-                    {"value": "RdBl", "label": "Сине-бело-красная"},
-                ],
+                value=DEFAULT_SCALE,
+                data=[dict(option) for option in SCALE_OPTIONS],
+                searchable=True,
                 clearable=False,
+                allowDeselect=False,
                 mb=6,
             ),
             dmc.Checkbox(
                 id="invert-colors",
                 label="Инвертировать цвета",
-                checked=False,
+                checked=True,
                 mb=2,
             ),
             dcc.Graph(
                 id="colorbar-editor",
                 style={"height": "60px", "width": "100%"},
-                config={
-                    "editable": True,
-                    "edits": {
-                        "shapePosition": True,
-                        "titleText": False,
-                        "axisTitleText": False,
-                        "annotationText": False,
-                        "annotationPosition": False,
-                    },
-                    "displayModeBar": False,
-                    "scrollZoom": False,
-                },
+                config=COLORBAR_EDITOR_CONFIG,
             ),
             dmc.Button("Сбросить узлы", id="reset-nodes", size="xs", variant="default"),
             dcc.Store(
                 id="colorscale-stops",
-                data=[0.0, 0.11, 0.22, 0.33, 0.44, 0.55, 0.66, 0.77, 0.88, 1.0],
+                data=default_nodes(DEFAULT_SCALE),
             ),
             dmc.Divider(),
+            dmc.Select(
+                id="export-depth-station",
+                label="Пункт МТЗ для выгрузки Rho(Z)",
+                placeholder="Загрузите пункты МТЗ",
+                data=[],
+                value=None,
+                searchable=True,
+                clearable=False,
+                allowDeselect=False,
+            ),
             dmc.Button(
-                "Выгрузить Rho(Z) под выбранной станицей",
+                "Выгрузить Rho(Z) под выбранным пунктом МТЗ",
                 id="export-depth-res",
                 size="xs",
                 variant="default",
             ),
+            dmc.Text(id="export-depth-status", size="xs", c="dimmed"),
+            dcc.Download(id="export-depth-download"),
         ],
     )
 
