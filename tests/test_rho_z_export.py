@@ -69,6 +69,7 @@ def _callbacks(state):
     return {
         entry["callback"].__wrapped__.__name__: entry["callback"].__wrapped__
         for entry in app.callback_map.values()
+        if "callback" in entry  # clientside callbacks have no Python function
     }
 
 

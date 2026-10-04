@@ -11,6 +11,7 @@ import pyvista as pv
 from dash import Input, Output, State, ctx, html, no_update
 
 from mtvis import callbacks_utils
+from mtvis.profile_direction import estimate_profile_direction
 from mtvis.vtk_render import (
     AIR_RESISTIVITY_MIN,
     AXES_MODE_FACING,
@@ -256,6 +257,23 @@ def _active_profile_length_km(points: list[dict]) -> float:
             )
         )
     return total
+
+
+def _profile_direction_text(points: list[dict]) -> str:
+    direction = estimate_profile_direction(
+        [(float(point["x"]), float(point["y"])) for point in points]
+    )
+    if direction is None:
+        return ""
+    if not direction.reliable:
+        return (
+            "Профиль слишком изогнут для автоматического направления: "
+            "задайте подписи концов вручную во вкладках разрезов."
+        )
+    return (
+        f"Направление: {direction.start_label} → {direction.end_label} "
+        f"(азимут {direction.azimuth_deg:.0f}°)."
+    )
 
 
 def _polyline_vertex_normals(points_array: np.ndarray) -> np.ndarray:
@@ -1461,7 +1479,8 @@ def register_visualization_callbacks(
             status_text = (
                 f"Активный профиль: {len(profile_state['points'])} вершин, "
                 f"длина {profile_length:.2f} км, "
-                f"ширина коридора {profile_state['corridor_width_km']:.1f} км."
+                f"ширина коридора {profile_state['corridor_width_km']:.1f} км. "
+                + _profile_direction_text(profile_state["points"])
             )
 
         return figure, status_text
@@ -1830,6 +1849,18 @@ def register_visualization_callbacks(
                 // Rebuild once with the wrapped builders.
                 cubeAxes.modified();
             };
+            // Without a model surface in the new scene there is nothing to
+            // style; polling for it would keep Dash "Updating..." for 5 s.
+            const hasSurface = (node) => {
+                if (Array.isArray(node)) {
+                    return node.some(hasSurface);
+                }
+                const props = node && node.props;
+                return Boolean(props) && (props.id === __SURFACE_ID__ || hasSurface(props.children));
+            };
+            if (!hasSurface(_children)) {
+                return noUpdate;
+            }
             return new Promise((resolve) => {
                 let attempts = 0;
                 const apply = () => {

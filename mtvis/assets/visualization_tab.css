@@ -32,33 +32,68 @@
   background-color: var(--vis-active) !important;
 }
 
-.vis-load-dot {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  margin-right: 10px;
-  background-color: var(--vis-mark);
-}
-
-.vis-load-ext {
-  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0.02em;
-  color: var(--vis-mark);
-}
-
+/* Upload palette: pale aqua (model), sage (observed), peach (modelled). */
 .vis-load-btn--model {
-  --vis-mark: #5b6fa6;
+  --vis-fill: #f0f8f6;
+  --vis-edge: #e0ebe7;
+  --vis-mark: #527d73;
+  --vis-fill-hover: #e8f1ef;
 }
 
 .vis-load-btn--observed {
-  --vis-mark: #4f8a73;
+  --vis-fill: #f6f8f1;
+  --vis-edge: #e8ecdd;
+  --vis-mark: #738461;
+  --vis-fill-hover: #eef1e7;
 }
 
 .vis-load-btn--modelled {
-  --vis-mark: #b8793f;
+  --vis-fill: #fdf8f5;
+  --vis-edge: #efe8e2;
+  --vis-mark: #a37b65;
+  --vis-fill-hover: #f4ece6;
+}
+
+.vis-load-btn:is(.vis-load-btn--model, .vis-load-btn--observed, .vis-load-btn--modelled) {
+  height: 40px;
+  padding-inline: 11px;
+  border-radius: 5px;
+  background-color: var(--vis-fill) !important;
+  border-color: var(--vis-edge) !important;
+  color: #253044 !important;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.vis-load-btn:is(.vis-load-btn--model, .vis-load-btn--observed, .vis-load-btn--modelled):hover {
+  background-color: var(--vis-fill-hover) !important;
+  border-color: var(--vis-mark) !important;
+}
+
+.vis-load-btn:is(.vis-load-btn--model, .vis-load-btn--observed, .vis-load-btn--modelled):active {
+  background-color: var(--vis-fill-hover) !important;
+}
+
+/* Label fills the space between icon and formats, so all labels start at one line. */
+.vis-load-btn:is(.vis-load-btn--model, .vis-load-btn--observed, .vis-load-btn--modelled) .mantine-Button-label {
+  flex: 1 1 auto;
+  justify-content: flex-start;
+}
+
+.vis-load-icon {
+  color: var(--vis-mark);
+  flex-shrink: 0;
+}
+
+.vis-load-formats {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--vis-mark);
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 10px;
+  font-weight: 400;
+  white-space: nowrap;
 }
 
 .vis-load-btn--neutral {
