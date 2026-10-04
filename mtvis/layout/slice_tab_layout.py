@@ -4,6 +4,11 @@ import numpy as np
 
 from mtvis.color_scales import DEFAULT_SCALE, SCALE_OPTIONS, default_nodes
 from mtvis.plotly_views import COLORBAR_EDITOR_CONFIG
+from mtvis.sections_plotting import (
+    SLICE_RASTER_DEFAULT_SIZE,
+    SLICE_RASTER_MAX_SIZE,
+    SLICE_RASTER_MIN_SIZE,
+)
 
 
 def build_slice_tab_layout(clean_values, labels=None):
@@ -108,6 +113,46 @@ def build_slice_tab_layout(clean_values, labels=None):
                     ),
                 ],
                 gutter="md",
+            ),
+            # Shown only for FEMTIC tetra/DHexa models (see analysis_callbacks).
+            html.Div(
+                id="slice-raster-settings",
+                style={"display": "none"},
+                children=dmc.Grid(
+                    [
+                        dmc.GridCol(
+                            dmc.NumberInput(
+                                id="slice-raster-width",
+                                label="Растр по горизонтали, пикс.",
+                                description="Больше — четче, но медленнее",
+                                value=SLICE_RASTER_DEFAULT_SIZE[0],
+                                min=SLICE_RASTER_MIN_SIZE,
+                                max=SLICE_RASTER_MAX_SIZE[0],
+                                step=100,
+                                debounce=500,
+                                allowDecimal=False,
+                                w="100%",
+                            ),
+                            span=6,
+                        ),
+                        dmc.GridCol(
+                            dmc.NumberInput(
+                                id="slice-raster-height",
+                                label="Растр по вертикали, пикс.",
+                                description="По умолчанию 800 × 500",
+                                value=SLICE_RASTER_DEFAULT_SIZE[1],
+                                min=SLICE_RASTER_MIN_SIZE,
+                                max=SLICE_RASTER_MAX_SIZE[1],
+                                step=100,
+                                debounce=500,
+                                allowDecimal=False,
+                                w="100%",
+                            ),
+                            span=6,
+                        ),
+                    ],
+                    gutter="md",
+                ),
             ),
             dmc.Divider(),
             dmc.Title("Параметры цветовой шкалы", order=5, mb=4),

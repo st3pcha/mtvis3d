@@ -36,10 +36,10 @@ STRINGS = {
         "north": "<b>С</b>",
         "south": "<b>Ю</b>",
         "points": "Пункты МТЗ",
-        "distance": "Расстояние (X), км",
+        "distance": "Расстояние, км",
         "period": "Период, с",
         "col_titles": [
-            "<b>Наблюдённые данные</b>",
+            "<b>Наблюденные данные</b>",
             "<b>Модельные данные</b>",
             "<b>Невязка</b>",
         ],
@@ -88,7 +88,7 @@ STRINGS = {
         "north": "<b>N</b>",
         "south": "<b>S</b>",
         "points": "MT sites",
-        "distance": "Distance (X), km",
+        "distance": "Distance, km",
         "period": "Period, s",
         "col_titles": [
             "<b>Observed responses</b>",
