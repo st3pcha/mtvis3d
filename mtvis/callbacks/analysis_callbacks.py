@@ -263,6 +263,19 @@ def register_analysis_callbacks(
         return round(float(max_depth), 1)
 
     @app.callback(
+        Output("slice-raster-settings", "style"),
+        [
+            Input("model-file-info", "children"),
+            Input("vis-load-status", "children"),
+        ],
+    )
+    def toggle_slice_raster_settings(_model_file_info, _vis_load_status):
+        # The raster size applies only to the FEMTIC tetra/DHexa section.
+        dataset = get_runtime_state()["cache_dataset"]
+        is_unstructured = dataset is not None and dataset.IsA("vtkUnstructuredGrid")
+        return {} if is_unstructured else {"display": "none"}
+
+    @app.callback(
         Output("profile-heatmap-container", "children"),
         [
             Input("create-profile-heatmap-button", "n_clicks"),
@@ -275,6 +288,8 @@ def register_analysis_callbacks(
             Input("colorscale-name", "value"),
             Input("invert-colors", "checked"),
             Input("active-profile-store", "data"),
+            Input("slice-raster-width", "value"),
+            Input("slice-raster-height", "value"),
             Input("profile-heatmap-graph", "relayoutData", allow_optional=True),
         ],
     )
@@ -289,6 +304,8 @@ def register_analysis_callbacks(
         cmap_name,
         invert,
         active_profile,
+        raster_width,
+        raster_height,
         relayout_data,
     ):
         if n_clicks is None or n_clicks == 0:
@@ -297,6 +314,17 @@ def register_analysis_callbacks(
         state = get_runtime_state()
         if state["cache_dataset"] is None:
             return dmc.Alert("❌ Загрузите модель", color="red")
+
+        # A cleared or non-positive field: keep the current section while typing.
+        if not all(
+            isinstance(value, (int, float)) and value > 0 for value in (val_min, val_max)
+        ):
+            if ctx.triggered_id == "create-profile-heatmap-button":
+                return dmc.Alert(
+                    "❌ Задайте положительные значения сопротивления min и max",
+                    color="red",
+                )
+            return no_update
 
         try:
             logger.info(f"[Heatmap update] Min={val_min:.3f}, Max={val_max:.3f}")
@@ -323,6 +351,7 @@ def register_analysis_callbacks(
                 hide_air_cells=bool(hide_air_cells),
                 equal_axis_scale=bool(equal_axis_scale),
                 viewport=None if reset_viewport else relayout_data,
+                raster_size=(raster_width, raster_height),
             )
 
             if fig is not None:

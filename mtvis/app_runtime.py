@@ -279,6 +279,7 @@ class AppRuntime:
         hide_air_cells=False,
         equal_axis_scale=True,
         viewport=None,
+        raster_size=None,
     ):
         self._sync_sections_plotting_runtime()
         return self.sections_plotting.create_profile_heatmap_plotly(
@@ -291,6 +292,7 @@ class AppRuntime:
             hide_air_cells=hide_air_cells,
             equal_axis_scale=equal_axis_scale,
             viewport=viewport,
+            raster_size=raster_size,
         )
 
     def estimate_profile_heatmap_max_depth(self):

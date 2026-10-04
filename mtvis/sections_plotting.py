@@ -48,11 +48,32 @@ _PERIOD_LOG_TOL = 1.0e-3
 _UNSTRUCTURED_HEATMAP_MAX_PIXELS = 100_000
 _PROFILE_HEATMAP_RENDER_WIDTH_PX = 800
 _PROFILE_HEATMAP_RENDER_HEIGHT_PX = 500
+# User-set display raster of the FEMTIC section. Peak memory grows with the
+# pixel count: about 450 MB at 2400x1500 (2x supersampling).
+SLICE_RASTER_DEFAULT_SIZE = (_PROFILE_HEATMAP_RENDER_WIDTH_PX, _PROFILE_HEATMAP_RENDER_HEIGHT_PX)
+SLICE_RASTER_MIN_SIZE = 100
+SLICE_RASTER_MAX_SIZE = (2400, 1600)
 _USE_LEGACY_UNSTRUCTURED_PROFILE_FALLBACK = False
 _unstructured_cache_lock = threading.RLock()
 _unstructured_locator_cache = None
 _unstructured_raster_cache = None
 _canonical_display_raster_cache = None
+
+
+def normalize_slice_raster_size(width: Any, height: Any) -> tuple[int, int]:
+    """Display raster size from the UI fields: default for empty, clamped to limits."""
+    size = []
+    for value, default, maximum in zip(
+        (width, height), SLICE_RASTER_DEFAULT_SIZE, SLICE_RASTER_MAX_SIZE
+    ):
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            number = float("nan")
+        if not np.isfinite(number):
+            number = default
+        size.append(int(min(max(round(number), SLICE_RASTER_MIN_SIZE), maximum)))
+    return size[0], size[1]
 
 
 def _periods_match(left: float, right: float) -> bool:
@@ -382,6 +403,23 @@ def _period_axis_lower_bound(periods: np.ndarray) -> float:
 
     ratio = float(values[1] / values[0]) if values[1] > values[0] else 10.0
     return float(values[0] / max(np.sqrt(ratio), 1.1))
+
+
+def _period_decade_ticks(
+    low: float, high: float, max_ticks: int = 5
+) -> tuple[list[float], list[str]]:
+    """Whole-decade period ticks in [low, high] as 10^k labels, at most max_ticks."""
+    try:
+        low_exp = int(np.ceil(np.log10(float(low)) - 1e-9))
+        high_exp = int(np.floor(np.log10(float(high)) + 1e-9))
+    except (TypeError, ValueError, OverflowError):
+        return [], []
+    if high_exp < low_exp:
+        return [], []
+    step = max(1, int(np.ceil((high_exp - low_exp + 1) / max_ticks)))
+    exponents = range(low_exp, high_exp + 1, step)
+    text = [f"10<sup>{k}</sup>".replace("-", "−") for k in exponents]
+    return [10.0**k for k in exponents], text
 
 
 def _station_marker_period(periods: np.ndarray) -> float:
@@ -2085,13 +2123,17 @@ def _build_unstructured_profile_heatmap_figure(
     if compact_transport:
         plot_data = np.asarray(heatmap_data, dtype=np.float32)
         linear_text = None
+        # Linear rho for the hover as a compact float32 array (strings would be
+        # several times larger); "~r" keeps decimal notation from 0.01 to 1e5.
+        hover_rho = np.power(np.float32(10.0), plot_data)
         hovertemplate = (
             "<b>\u0420\u0430\u0441\u0441\u0442\u043e\u044f\u043d\u0438\u0435:</b> %{x:.2f} \u043a\u043c<br>"
             "<b>\u0413\u043b\u0443\u0431\u0438\u043d\u0430:</b> %{y:.2f} \u043a\u043c<br>"
-            "<b>\u03c1:</b> 10<sup>%{z:.2f}</sup> \u041e\u043c\u00b7\u043c<extra></extra>"
+            "<b>\u03c1:</b> %{customdata:.3~r} \u041e\u043c\u00b7\u043c<extra></extra>"
         )
     else:
         plot_data = heatmap_data
+        hover_rho = None
         linear_text = np.where(
             np.isnan(heatmap_data),
             "",
@@ -2110,6 +2152,7 @@ def _build_unstructured_profile_heatmap_figure(
             x=x_render_edges,
             y=depth_edges,
             text=linear_text,
+            customdata=hover_rho,
             colorscale=colorscale,
             xgap=0,
             ygap=0,
@@ -2578,6 +2621,7 @@ def _create_unstructured_profile_heatmap_plotly(
     hide_air_cells: bool,
     equal_axis_scale: bool,
     viewport: dict[str, Any] | None,
+    raster_size: tuple[int, int] = SLICE_RASTER_DEFAULT_SIZE,
 ):
     if _USE_LEGACY_UNSTRUCTURED_PROFILE_FALLBACK:
         logger.warning(
@@ -2609,6 +2653,11 @@ def _create_unstructured_profile_heatmap_plotly(
     ) = _resolve_heatmap_profile_context(station_dataset, active_profile)
     if profile_points_2d.size == 0:
         raise ValueError("Profile points could not be ordered")
+    # Co-located stations of the automatic profile give zero-length segments.
+    distinct_vertices = np.concatenate(
+        ([True], np.any(np.diff(profile_points_2d, axis=0) != 0.0, axis=1))
+    )
+    profile_points_2d = profile_points_2d[distinct_vertices]
 
     default_depth = estimate_profile_heatmap_max_depth()
     plot_depth = default_depth if max_depth_auto else max_depth
@@ -2630,14 +2679,15 @@ def _create_unstructured_profile_heatmap_plotly(
         viewport,
     )
     s_min, s_max, z_min, z_max = display_viewport["raster"]
+    raster_width, raster_height = raster_size
     raster = _get_canonical_profile_display_raster(
         canonical,
         s_min=s_min,
         s_max=s_max,
         z_min=z_min,
         z_max=z_max,
-        width_px=_PROFILE_HEATMAP_RENDER_WIDTH_PX,
-        height_px=_PROFILE_HEATMAP_RENDER_HEIGHT_PX,
+        width_px=raster_width,
+        height_px=raster_height,
         hide_air_cells=hide_air_cells,
     )
     chainage_offset = float(display_viewport["chainage_offset"])
@@ -2665,12 +2715,12 @@ def _create_unstructured_profile_heatmap_plotly(
         f"\u2705 canonical cell-driven slice: "
         f"{canonical.diagnostics['distinct_source_cells']} source cells / "
         f"{canonical.fragment_count} fragments, display "
-        f"{_PROFILE_HEATMAP_RENDER_WIDTH_PX}\u00d7{_PROFILE_HEATMAP_RENDER_HEIGHT_PX}"
+        f"{raster_width}\u00d7{raster_height}"
     )
     return _build_unstructured_profile_heatmap_figure(
         heatmap_data=raster.log10_rho,
         profile_distances=display_centers,
-        sample_distance=(s_max - s_min) / _PROFILE_HEATMAP_RENDER_WIDTH_PX,
+        sample_distance=(s_max - s_min) / raster_width,
         depth_edges=raster.depth_edges,
         station_distances=display_stations,
         ordered_profile_stations=ordered_profile_stations,
@@ -2699,6 +2749,7 @@ def create_profile_heatmap_plotly(
     hide_air_cells=False,
     equal_axis_scale=True,
     viewport=None,
+    raster_size=None,
 ):
     """
     Создает heatmap со среднии значенияи ячеек вдоль профиля
@@ -2735,6 +2786,7 @@ def create_profile_heatmap_plotly(
                 hide_air_cells=hide_air_cells,
                 equal_axis_scale=equal_axis_scale,
                 viewport=_profile_heatmap_viewport_from_relayout(viewport),
+                raster_size=normalize_slice_raster_size(*(raster_size or (None, None))),
             )
 
         dims = cache_dataset.GetDimensions()
@@ -3671,6 +3723,9 @@ def create_multiple_pseudo_sections_plotly(
         )
 
         minor_tick_vals = generate_controlled_minor_ticks(periods)
+        period_tick_vals, period_tick_text = _period_decade_ticks(
+            _period_axis_lower_bound(periods), periods[-1]
+        )
 
         for i in range(1, rows * cols + 1):
             row = (i - 1) // cols + 1
@@ -3704,8 +3759,11 @@ def create_multiple_pseudo_sections_plotly(
                         np.log10(periods[-1]),
                         np.log10(_period_axis_lower_bound(periods)),
                     ],
-                    tickmode="auto",
-                    nticks=5,
+                    # Explicit decade labels: Plotly's auto labels on this axis
+                    # share one exponent ("0.1k", "0.01×10⁴").
+                    tickmode="array" if len(period_tick_vals) >= 2 else "auto",
+                    tickvals=period_tick_vals if len(period_tick_vals) >= 2 else None,
+                    ticktext=period_tick_text if len(period_tick_vals) >= 2 else None,
                     minor=dict(
                         ticks="outside",
                         tickmode="array",
