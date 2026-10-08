@@ -6,6 +6,7 @@ from mtvis.callbacks.colorbar_callbacks import register_colorbar_callbacks
 from mtvis.callbacks.model_building_callbacks import register_model_building_callbacks
 from mtvis.callbacks.visualization_callbacks import register_visualization_callbacks
 from mtvis.layout.main_layout import build_app_layout
+from mtvis.layout.pseudo_section_tab_layout import build_pseudo_section_tab_layout
 from mtvis.layout.slice_tab_layout import build_slice_tab_layout
 from mtvis.mt_data_analysis import InversionAnalysis, parse_femtic_cnv, parse_modular_nlcg_log
 from mtvis.mt_data_structures import MTDataset
@@ -35,6 +36,7 @@ STRINGS = {
     "ru": {
         "north": "<b>С</b>",
         "south": "<b>Ю</b>",
+        "compass_points": "С, СВ, В, ЮВ, Ю, ЮЗ, З, СЗ",
         "points": "Пункты МТЗ",
         "distance": "Расстояние, км",
         "period": "Период, с",
@@ -45,6 +47,8 @@ STRINGS = {
         ],
         "site": "Пикет",
         "rho_app": "ρ<sub>к</sub>, Ом·м",
+        "rho_diff": "Δlg ρ<sub>к</sub>",
+        "phase_diff": "Δφ, °",
         "rho": "ρ, Ом·м",
         "hide_high_resistivity_cells": "Скрывать ячейки с ρ ≥",
         "axis_settings": "Настройки осей",
@@ -80,13 +84,14 @@ STRINGS = {
         "view_corner_north_west": "СЗ",
         "auto_value": "авто",
         "nlcg_label_by_alpha": "Переименовать усл. обозн. по α",
-        "slice_max_depth": "Макс. глубина, км",
-        "slice_hide_air_cells": "Скрыть воздушные ячейки",
-        "slice_equal_axis_scale": "Равный масштаб осей",
+        "slice_max_depth": "Глубина разреза, км",
+        "slice_hide_air_cells": "Скрыть ячейки воздуха",
+        "slice_vertical_exaggeration": "Растяжение по вертикали",
     },
     "en": {
         "north": "<b>N</b>",
         "south": "<b>S</b>",
+        "compass_points": "N, NE, E, SE, S, SW, W, NW",
         "points": "MT sites",
         "distance": "Distance, km",
         "period": "Period, s",
@@ -97,6 +102,8 @@ STRINGS = {
         ],
         "site": "Site",
         "rho_app": "ρ<sub>a</sub>, Ω·m",
+        "rho_diff": "Δlog ρ<sub>a</sub>",
+        "phase_diff": "Δφ, °",
         "rho": "ρ, Ω·m",
         "hide_high_resistivity_cells": "Hide cells with ρ ≥",
         "axis_settings": "Axis settings",
@@ -134,7 +141,7 @@ STRINGS = {
         "nlcg_label_by_alpha": "Legend by α for FEMTIC .cnv",
         "slice_max_depth": "Max depth, km",
         "slice_hide_air_cells": "Hide air cells",
-        "slice_equal_axis_scale": "Equal axis scale",
+        "slice_vertical_exaggeration": "Vertical exaggeration",
     },
 }
 
@@ -192,6 +199,7 @@ app.layout = build_app_layout(
     make_padding_block_editor_rows=model_building_helpers._make_padding_block_editor_rows,
     create_empty_mesh_slice_figure=plotly_views.create_empty_mesh_slice_figure,
     labels=LABELS,
+    pseudo_section_tab_layout=build_pseudo_section_tab_layout(),
 )
 
 register_colorbar_callbacks(app=app, logger=logger)
