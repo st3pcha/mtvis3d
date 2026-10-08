@@ -92,7 +92,7 @@ def test_visualization_path_load_controls_exist_in_layout():
     assert _find_component_by_id(layout, "vis-file-axis-order").value == "north_east"
 
 
-def test_axes_mode_switch_defaults_to_flexible_axes():
+def test_axes_mode_switch_defaults_to_vtk_axes():
     layout = build_app_layout(
         field_options=[{"label": "resistivity", "value": "Cell:resistivity"}],
         max_x=0,
@@ -111,7 +111,7 @@ def test_axes_mode_switch_defaults_to_flexible_axes():
 
     axes_mode = _find_component_by_id(layout, "vtk-axes-mode")
 
-    assert axes_mode.value == "facing"
+    assert axes_mode.value == "native"
     assert [option["value"] for option in axes_mode.data] == ["legacy", "facing", "native", "off"]
     assert "show-cube-axes-checkbox" not in _collect_component_ids(layout)
     assert {
@@ -132,10 +132,10 @@ def test_axes_mode_switch_defaults_to_flexible_axes():
         "vtk-facing-axis-grid",
         "vtk-facing-axis-front-edges",
     }.issubset(_collect_component_ids(layout))
-    assert _find_component_by_id(layout, "vtk-native-axis-settings").style == {"display": "none"}
+    assert _find_component_by_id(layout, "vtk-facing-axis-settings").style == {"display": "none"}
     assert _find_component_by_id(layout, "vtk-legacy-axis-settings").style == {"display": "none"}
-    facing_settings = _find_component_by_id(layout, "vtk-facing-axis-settings")
-    assert facing_settings.style != {"display": "none"}
+    native_settings = _find_component_by_id(layout, "vtk-native-axis-settings")
+    assert native_settings.style != {"display": "none"}
     assert _find_component_by_id(layout, "vtk-facing-axis-title-size").value == 1.6
     assert _find_component_by_id(layout, "vtk-native-axis-tick-size").value == 11
 
@@ -319,14 +319,16 @@ def test_model_builder_separates_shared_regular_and_dhexa_controls():
     assert _find_component_by_id(layout, "cov-create-enabled").checked is True
 
 
-def test_slice_air_and_equal_axis_checkboxes_keep_original_layout():
+def test_slice_depth_scale_and_figure_size_controls():
     layout = build_slice_tab_layout(
         [1.0, 10.0],
-        labels={"slice_equal_axis_scale": "Equal axis scale"},
+        labels={"slice_vertical_exaggeration": "Vertical exaggeration"},
     )
 
     hide_air = _find_component_by_id(layout, "slice-hide-air-cells")
-    equal_axis = _find_component_by_id(layout, "slice-equal-axis-scale")
+    exaggeration = _find_component_by_id(layout, "slice-vertical-exaggeration")
+    section_height = _find_component_by_id(layout, "slice-section-height")
+    colorbar_length = _find_component_by_id(layout, "slice-colorbar-length")
     control_grid = next(
         grid
         for grid in _collect_components_by_type(layout, dmc.Grid)
@@ -335,12 +337,16 @@ def test_slice_air_and_equal_axis_checkboxes_keep_original_layout():
 
     assert hide_air.checked is True
     assert hide_air.mt == 28
-    assert equal_axis.checked is True
-    assert equal_axis.mt == 8
+    # Default 1:1; an empty field stretches the section over the panel.
+    assert exaggeration.value == 1.0
+    assert section_height.value is None
+    assert colorbar_length.value == 60
+    assert _find_component_by_id(layout, "slice-equal-axis-scale") is None
     assert [
         _collect_component_ids(column) for column in control_grid.children
     ] == [
         {"slice-max-depth"},
+        {"slice-vertical-exaggeration"},
+        {"slice-section-height"},
         {"slice-hide-air-cells"},
-        {"slice-equal-axis-scale"},
     ]

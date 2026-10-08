@@ -1,4 +1,5 @@
 import logging
+import re
 import threading
 import traceback
 from typing import Any
@@ -17,6 +18,7 @@ from mtvis.mt_data_structures import (
     StationData,
     apparent_resistivity_from_component,
 )
+from mtvis.profile_direction import COMPASS_POINTS_RU, profile_end_labels
 from mtvis.profile_slice_geometry import (
     build_unstructured_canonical_profile_slice as _build_unstructured_canonical_profile_slice,
     clear_unstructured_canonical_profile_cache,
@@ -32,6 +34,8 @@ from mtvis.station_matching import (
 from mtvis.vtk_render import (
     AIR_RESISTIVITY_MIN,
     _build_top_connected_air_mask_from_model,
+    _format_resistivity_tick,
+    _nice_resistivity_colorbar_ticks,
     get_unstructured_vertical_edges,
 )
 
@@ -48,11 +52,292 @@ _PERIOD_LOG_TOL = 1.0e-3
 _UNSTRUCTURED_HEATMAP_MAX_PIXELS = 100_000
 _PROFILE_HEATMAP_RENDER_WIDTH_PX = 800
 _PROFILE_HEATMAP_RENDER_HEIGHT_PX = 500
+# User-set display raster of the FEMTIC section. Peak memory grows with the
+# pixel count: about 450 MB at 2400x1500 (2x supersampling).
+SLICE_RASTER_DEFAULT_SIZE = (_PROFILE_HEATMAP_RENDER_WIDTH_PX, _PROFILE_HEATMAP_RENDER_HEIGHT_PX)
+SLICE_RASTER_MIN_SIZE = 100
+SLICE_RASTER_MAX_SIZE = (2400, 1600)
+# Section look: font size in px, family as a CSS font stack (rendered by the browser,
+# so a missing font falls back to Arial).
+SLICE_FONT_SIZE_DEFAULT = 18
+SLICE_FONT_SIZE_RANGE = (8, 36)
+SLICE_FONT_FAMILY_OPTIONS = (
+    {"label": "Segoe UI", "value": "'Segoe UI', Arial, sans-serif"},
+    {"label": "Arial", "value": "Arial, sans-serif"},
+    {"label": "Helvetica", "value": "Helvetica, Arial, sans-serif"},
+    {"label": "Open Sans", "value": "'Open Sans', Arial, sans-serif"},
+    {"label": "Calibri", "value": "Calibri, Arial, sans-serif"},
+    {"label": "Verdana", "value": "Verdana, Arial, sans-serif"},
+    {"label": "Times New Roman", "value": "'Times New Roman', Arial, serif"},
+    {"label": "Georgia", "value": "Georgia, Arial, serif"},
+)
+SLICE_FONT_FAMILY_DEFAULT = SLICE_FONT_FAMILY_OPTIONS[0]["value"]
+# Colorbar and legend: "vertical" - right of the plot, "horizontal" - above it.
+SLICE_LEGEND_LAYOUTS = ("vertical", "horizontal")
+SLICE_LEGEND_LAYOUT_DEFAULT = "vertical"
+SLICE_STATION_SIZE_DEFAULT = 11
+SLICE_STATION_SIZE_RANGE = (4, 30)
+# Colorbar length in % of the plot side it runs along (height or width).
+SLICE_COLORBAR_LENGTH_DEFAULT = 60
+SLICE_COLORBAR_LENGTH_RANGE = (10, 100)
+# Vertical exaggeration V:H; empty field = stretch the section over the panel.
+SLICE_VERTICAL_EXAGGERATION_DEFAULT = 1.0
+SLICE_VERTICAL_EXAGGERATION_RANGE = (0.1, 100.0)
+# Fixed height of the section itself (plot area); empty field = fit into the panel.
+# Same depth, V:H and height give the same km scale for profiles of any length.
+SLICE_SECTION_HEIGHT_RANGE = (50, 4000)
+_SLICE_TEXT_COLOR = "#1f2937"
+_SLICE_COLORBAR_THICKNESS_PX = 14
+# Gap between the section and the side legend ("vertical" layout).
+_SLICE_SIDE_GAP_PX = 24
+# Gap between the plot's top corners and the direction labels outside them.
+_SLICE_END_LABEL_GAP_PX = 6
 _USE_LEGACY_UNSTRUCTURED_PROFILE_FALLBACK = False
 _unstructured_cache_lock = threading.RLock()
 _unstructured_locator_cache = None
 _unstructured_raster_cache = None
 _canonical_display_raster_cache = None
+
+
+def normalize_slice_raster_size(width: Any, height: Any) -> tuple[int, int]:
+    """Display raster size from the UI fields: default for empty, clamped to limits."""
+    size = []
+    for value, default, maximum in zip(
+        (width, height), SLICE_RASTER_DEFAULT_SIZE, SLICE_RASTER_MAX_SIZE
+    ):
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            number = float("nan")
+        if not np.isfinite(number):
+            number = default
+        size.append(int(min(max(round(number), SLICE_RASTER_MIN_SIZE), maximum)))
+    return size[0], size[1]
+
+
+def _clamped_int(value: Any, default: int, value_range: tuple[int, int]) -> int:
+    try:
+        number = int(round(float(value)))
+    except (TypeError, ValueError):
+        number = default
+    return min(max(number, value_range[0]), value_range[1])
+
+
+def _optional_clamped_float(value: Any, value_range: tuple[float, float]) -> float | None:
+    """None for an empty or invalid field, otherwise the value clamped to the range."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not np.isfinite(number) or number <= 0.0:
+        return None
+    return min(max(number, value_range[0]), value_range[1])
+
+
+def normalize_slice_style(
+    font_size: Any = None,
+    font_family: Any = None,
+    legend_layout: Any = None,
+    station_size: Any = None,
+    colorbar_length: Any = None,
+) -> dict[str, Any]:
+    """Section look from the UI fields: defaults for empty values, sizes clamped."""
+    return {
+        "colorbar_length": _clamped_int(
+            colorbar_length, SLICE_COLORBAR_LENGTH_DEFAULT, SLICE_COLORBAR_LENGTH_RANGE
+        ),
+        "font_size": _clamped_int(font_size, SLICE_FONT_SIZE_DEFAULT, SLICE_FONT_SIZE_RANGE),
+        "font_family": font_family
+        if isinstance(font_family, str) and font_family.strip()
+        else SLICE_FONT_FAMILY_DEFAULT,
+        "legend_layout": legend_layout
+        if legend_layout in SLICE_LEGEND_LAYOUTS
+        else SLICE_LEGEND_LAYOUT_DEFAULT,
+        "station_size": _clamped_int(station_size, SLICE_STATION_SIZE_DEFAULT, SLICE_STATION_SIZE_RANGE),
+    }
+
+
+def _style_profile_heatmap_figure(
+    fig: go.Figure,
+    *,
+    font_size: int = SLICE_FONT_SIZE_DEFAULT,
+    font_family: str = SLICE_FONT_FAMILY_DEFAULT,
+    legend_layout: str = SLICE_LEGEND_LAYOUT_DEFAULT,
+    station_size: int = SLICE_STATION_SIZE_DEFAULT,
+    colorbar_length: int = SLICE_COLORBAR_LENGTH_DEFAULT,
+    end_labels: tuple[str, str] | None = None,
+) -> go.Figure:
+    """Shared look of the 2D section: fonts, colorbar ticks, colorbar/legend place.
+
+    "horizontal" puts the colorbar and the legend in a header above the plot
+    (pinned to the figure top in pixels), "vertical" right of the plot. The
+    colorbar length is a fraction of the plot area: assets/slice_figure_fit.js
+    sizes the figure so that the plot area is the section itself.
+    """
+    tick_size = max(font_size - 2, 8)
+    heatmap = fig.data[0]
+    color_min, color_max = float(heatmap.zmin), float(heatmap.zmax)
+    tick_values = _nice_resistivity_colorbar_ticks(10.0**color_min, 10.0**color_max)
+    colorbar = {
+        "title": {"text": LABELS.get("rho", "ρ, Ом·м"), "side": "top", "font": {"size": font_size}},
+        "tickmode": "array",
+        "tickvals": [float(np.log10(value)) for value in tick_values],
+        "ticktext": [_format_resistivity_tick(value) for value in tick_values],
+        "tickfont": {"size": tick_size},
+        "ticks": "outside",
+        "ticklen": 4,
+        "thickness": _SLICE_COLORBAR_THICKNESS_PX,
+        "outlinewidth": 0.75,
+        "outlinecolor": "rgba(50,50,50,1)",
+    }
+    # Transparent: the legend box starts at the plot edge and, once the figure
+    # is fitted to the section, its default white fill covered the last
+    # station marker and the frame.
+    legend = {"font_size": tick_size, "bgcolor": "rgba(0,0,0,0)"}
+    if legend_layout == "horizontal":
+        colorbar.update(
+            orientation="h",
+            len=colorbar_length / 100.0,
+            x=0.0,
+            xanchor="left",
+            y=1.0,
+            yref="container",
+            yanchor="top",
+            ypad=6,
+        )
+        legend.update(
+            orientation="h", x=1.0, xanchor="right", y=1.0, yref="container", yanchor="top"
+        )
+        # Colorbar title + bar + tick labels, plus room for the station arrows.
+        top_margin = int(round(2.6 * font_size + _SLICE_COLORBAR_THICKNESS_PX + 24))
+    else:
+        # Right of the plot, legend above the colorbar. Both start at the plot
+        # edge and are shifted in pixels: the bar is centred under the legend
+        # symbol (Plotly draws it 20 px right of the legend's left edge).
+        colorbar.update(
+            orientation="v",
+            len=colorbar_length / 100.0,
+            x=1.0,
+            xanchor="left",
+            xpad=_SLICE_SIDE_GAP_PX + 20 - _SLICE_COLORBAR_THICKNESS_PX // 2,
+            y=0.5,
+            yanchor="middle",
+        )
+        legend.update(
+            orientation="v",
+            x=1.0,
+            xanchor="left",
+            y=1.0,
+            yanchor="top",
+            indentation=_SLICE_SIDE_GAP_PX,
+        )
+        top_margin = 30
+    heatmap.colorbar = colorbar
+    right_margin = 20
+    if end_labels:
+        # "x/y domain" follow the plot area also when equal scale shrinks it.
+        # The labels sit just outside the top corners, clear of the end stations.
+        for text, x, anchor, shift in (
+            (end_labels[0], 0.0, "right", -_SLICE_END_LABEL_GAP_PX),
+            (end_labels[1], 1.0, "left", _SLICE_END_LABEL_GAP_PX),
+        ):
+            if text:
+                fig.add_annotation(
+                    text=f"<b>{text}</b>",
+                    xref="x domain",
+                    yref="y domain",
+                    x=x,
+                    y=1.0,
+                    xanchor=anchor,
+                    yanchor="bottom",
+                    xshift=shift,
+                    yshift=4,
+                    showarrow=False,
+                    font={"size": font_size},
+                )
+        top_margin += int(round(1.4 * font_size))
+        # Annotations do not expand the margins; the left one has the y axis
+        # labels' room, the right one needs its own when nothing else is there.
+        right_margin = max(
+            right_margin,
+            int(round(0.8 * font_size * len(end_labels[1] or ""))) + _SLICE_END_LABEL_GAP_PX + 4,
+        )
+    axis_style = {
+        "title_font_size": font_size,
+        "tickfont_size": tick_size,
+        "linecolor": "black",
+        "ticks": "outside",
+        "automargin": True,
+    }
+    fig.update_traces(
+        selector={"type": "scatter", "name": "Пункты МТЗ"},
+        marker={"size": station_size, "line": {"width": max(1.0, station_size / 8.0)}},
+    )
+    fig.update_layout(
+        font={"family": font_family, "size": font_size, "color": _SLICE_TEXT_COLOR},
+        xaxis=axis_style,
+        yaxis=axis_style,
+        legend=legend,
+        hoverlabel={"font_family": font_family},
+        margin={"l": 20, "r": right_margin, "t": top_margin, "b": 20, "autoexpand": True},
+    )
+    _add_profile_heatmap_frame(fig)
+    return fig
+
+
+def _add_section_frame(fig: go.Figure, xref: str, yref: str, bottom, left_top, right_top) -> None:
+    """Section frame: bottom axis line and side lines up to the given tops.
+
+    Full-height y axis lines would rise through the air and the station marker
+    strip above the section and look like long ticks at the top corners.
+    """
+    axis_suffix = xref.split()[0][1:]
+    fig.update_layout(
+        {
+            f"xaxis{axis_suffix}": {"showline": True, "mirror": False, "linecolor": "black"},
+            f"yaxis{axis_suffix}": {"showline": False, "mirror": False},
+        }
+    )
+    for x, top in ((0.0, left_top), (1.0, right_top)):
+        fig.add_shape(
+            type="line",
+            xref=xref,
+            yref=yref,
+            x0=x,
+            x1=x,
+            y0=bottom,
+            y1=top,
+            line={"color": "black", "width": 1},
+            layer="above",
+        )
+
+
+def _add_profile_heatmap_frame(fig: go.Figure) -> None:
+    """Frame of the 2D section, its sides up to the ground at the section ends."""
+    heatmap = fig.data[0]
+    z = np.asarray(heatmap.z, dtype=float)
+    x = np.asarray(heatmap.x, dtype=float)
+    y = np.asarray(heatmap.y, dtype=float)
+    y_range = fig.layout.yaxis.range
+    if z.ndim != 2 or z.size == 0 or not y_range:
+        return
+    if x.size == z.shape[1] + 1:
+        x = 0.5 * (x[:-1] + x[1:])
+    x_range = fig.layout.xaxis.range or (float(x[0]), float(x[-1]))
+
+    def ground(x_value: float) -> float:
+        column = z[:, int(np.argmin(np.abs(x - x_value)))]
+        finite_rows = np.flatnonzero(np.isfinite(column))
+        return float(y[finite_rows[0]] if finite_rows.size else y[0])
+
+    _add_section_frame(
+        fig,
+        "x domain",
+        "y",
+        float(max(y_range)),
+        ground(float(min(x_range))),
+        ground(float(max(x_range))),
+    )
 
 
 def _periods_match(left: float, right: float) -> bool:
@@ -280,10 +565,43 @@ def _cumulative_profile_distances(coords_2d: np.ndarray) -> np.ndarray:
     return np.insert(np.cumsum(segment_lengths), 0, 0.0).astype(float)
 
 
-def _profile_edge_labels(axis: np.ndarray) -> tuple[str, str]:
-    if abs(float(axis[1])) >= abs(float(axis[0])):
-        return LABELS.get("south", "South"), LABELS.get("north", "North")
-    return LABELS.get("west", "West"), LABELS.get("east", "East")
+def _compass_points() -> tuple[str, ...]:
+    points = tuple(point.strip() for point in str(LABELS.get("compass_points", "")).split(","))
+    return points if len(points) == 8 else COMPASS_POINTS_RU
+
+
+def _section_end_labels(
+    path: np.ndarray,
+    is_manual_profile: bool,
+    show: Any,
+    left: Any,
+    right: Any,
+) -> tuple[str, str] | None:
+    """Direction labels for the section ends; ``path`` is in chainage order."""
+    return profile_end_labels(
+        path,
+        show=bool(show),
+        left_override=left if isinstance(left, str) else None,
+        right_override=right if isinstance(right, str) else None,
+        compass_points=_compass_points(),
+        is_path=is_manual_profile,
+    )
+
+
+def _heatmap_profile_end_labels(active_profile, show, left, right) -> tuple[str, str] | None:
+    if not show:
+        return None
+    profile_points, _ = _normalize_active_profile(active_profile)
+    if profile_points.shape[0] >= 2:
+        return _section_end_labels(profile_points, True, show, left, right)
+    # Automatic profile: the same station set and order as the section.
+    station_dataset = (
+        obs_data if obs_data is not None and len(obs_data.stations) > 0 else model_data
+    )
+    if station_dataset is None or not station_dataset.stations:
+        return None
+    _, ordered_coords, _, _ = _ordered_profile_stations(station_dataset)
+    return _section_end_labels(ordered_coords, False, show, left, right)
 
 
 def _ordered_profile_stations(dataset: MTDataset) -> tuple[list, np.ndarray, np.ndarray, np.ndarray]:
@@ -382,6 +700,23 @@ def _period_axis_lower_bound(periods: np.ndarray) -> float:
 
     ratio = float(values[1] / values[0]) if values[1] > values[0] else 10.0
     return float(values[0] / max(np.sqrt(ratio), 1.1))
+
+
+def _period_decade_ticks(
+    low: float, high: float, max_ticks: int = 5
+) -> tuple[list[float], list[str]]:
+    """Whole-decade period ticks in [low, high] as 10^k labels, at most max_ticks."""
+    try:
+        low_exp = int(np.ceil(np.log10(float(low)) - 1e-9))
+        high_exp = int(np.floor(np.log10(float(high)) + 1e-9))
+    except (TypeError, ValueError, OverflowError):
+        return [], []
+    if high_exp < low_exp:
+        return [], []
+    step = max(1, int(np.ceil((high_exp - low_exp + 1) / max_ticks)))
+    exponents = range(low_exp, high_exp + 1, step)
+    text = [f"10<sup>{k}</sup>".replace("-", "−") for k in exponents]
+    return [10.0**k for k in exponents], text
 
 
 def _station_marker_period(periods: np.ndarray) -> float:
@@ -2085,13 +2420,17 @@ def _build_unstructured_profile_heatmap_figure(
     if compact_transport:
         plot_data = np.asarray(heatmap_data, dtype=np.float32)
         linear_text = None
+        # Linear rho for the hover as a compact float32 array (strings would be
+        # several times larger); "~r" keeps decimal notation from 0.01 to 1e5.
+        hover_rho = np.power(np.float32(10.0), plot_data)
         hovertemplate = (
             "<b>\u0420\u0430\u0441\u0441\u0442\u043e\u044f\u043d\u0438\u0435:</b> %{x:.2f} \u043a\u043c<br>"
             "<b>\u0413\u043b\u0443\u0431\u0438\u043d\u0430:</b> %{y:.2f} \u043a\u043c<br>"
-            "<b>\u03c1:</b> 10<sup>%{z:.2f}</sup> \u041e\u043c\u00b7\u043c<extra></extra>"
+            "<b>\u03c1:</b> %{customdata:.3~r} \u041e\u043c\u00b7\u043c<extra></extra>"
         )
     else:
         plot_data = heatmap_data
+        hover_rho = None
         linear_text = np.where(
             np.isnan(heatmap_data),
             "",
@@ -2110,6 +2449,7 @@ def _build_unstructured_profile_heatmap_figure(
             x=x_render_edges,
             y=depth_edges,
             text=linear_text,
+            customdata=hover_rho,
             colorscale=colorscale,
             xgap=0,
             ygap=0,
@@ -2578,6 +2918,7 @@ def _create_unstructured_profile_heatmap_plotly(
     hide_air_cells: bool,
     equal_axis_scale: bool,
     viewport: dict[str, Any] | None,
+    raster_size: tuple[int, int] = SLICE_RASTER_DEFAULT_SIZE,
 ):
     if _USE_LEGACY_UNSTRUCTURED_PROFILE_FALLBACK:
         logger.warning(
@@ -2609,6 +2950,11 @@ def _create_unstructured_profile_heatmap_plotly(
     ) = _resolve_heatmap_profile_context(station_dataset, active_profile)
     if profile_points_2d.size == 0:
         raise ValueError("Profile points could not be ordered")
+    # Co-located stations of the automatic profile give zero-length segments.
+    distinct_vertices = np.concatenate(
+        ([True], np.any(np.diff(profile_points_2d, axis=0) != 0.0, axis=1))
+    )
+    profile_points_2d = profile_points_2d[distinct_vertices]
 
     default_depth = estimate_profile_heatmap_max_depth()
     plot_depth = default_depth if max_depth_auto else max_depth
@@ -2630,14 +2976,15 @@ def _create_unstructured_profile_heatmap_plotly(
         viewport,
     )
     s_min, s_max, z_min, z_max = display_viewport["raster"]
+    raster_width, raster_height = raster_size
     raster = _get_canonical_profile_display_raster(
         canonical,
         s_min=s_min,
         s_max=s_max,
         z_min=z_min,
         z_max=z_max,
-        width_px=_PROFILE_HEATMAP_RENDER_WIDTH_PX,
-        height_px=_PROFILE_HEATMAP_RENDER_HEIGHT_PX,
+        width_px=raster_width,
+        height_px=raster_height,
         hide_air_cells=hide_air_cells,
     )
     chainage_offset = float(display_viewport["chainage_offset"])
@@ -2665,12 +3012,12 @@ def _create_unstructured_profile_heatmap_plotly(
         f"\u2705 canonical cell-driven slice: "
         f"{canonical.diagnostics['distinct_source_cells']} source cells / "
         f"{canonical.fragment_count} fragments, display "
-        f"{_PROFILE_HEATMAP_RENDER_WIDTH_PX}\u00d7{_PROFILE_HEATMAP_RENDER_HEIGHT_PX}"
+        f"{raster_width}\u00d7{raster_height}"
     )
     return _build_unstructured_profile_heatmap_figure(
         heatmap_data=raster.log10_rho,
         profile_distances=display_centers,
-        sample_distance=(s_max - s_min) / _PROFILE_HEATMAP_RENDER_WIDTH_PX,
+        sample_distance=(s_max - s_min) / raster_width,
         depth_edges=raster.depth_edges,
         station_distances=display_stations,
         ordered_profile_stations=ordered_profile_stations,
@@ -2699,6 +3046,109 @@ def create_profile_heatmap_plotly(
     hide_air_cells=False,
     equal_axis_scale=True,
     viewport=None,
+    raster_size=None,
+    font_size=None,
+    font_family=None,
+    legend_layout=None,
+    station_size=None,
+    show_direction=True,
+    direction_left=None,
+    direction_right=None,
+    colorbar_length=None,
+    vertical_exaggeration=SLICE_VERTICAL_EXAGGERATION_DEFAULT,
+    section_height=None,
+):
+    """Section figure; ``equal_axis_scale`` keeps the V:H ratio ``vertical_exaggeration``.
+
+    ``layout.meta["sliceFit"]`` drives assets/slice_figure_fit.js, which sizes
+    the figure in the browser to the section's proportions. An empty (None)
+    bound of ``color_range`` is taken from the section values, rounded outward;
+    ``layout.meta["autoColorRange"]`` then holds that rounded data range.
+    """
+    color_min, color_max = color_range if color_range is not None else (None, None)
+    auto_color = color_min is None or color_max is None
+    fig, status = _create_profile_heatmap_figure(
+        sample_distance=sample_distance,
+        max_depth_auto=max_depth_auto,
+        max_depth=max_depth,
+        color_range=None if auto_color else [color_min, color_max],
+        colorscale=colorscale,
+        active_profile=active_profile,
+        hide_air_cells=hide_air_cells,
+        equal_axis_scale=equal_axis_scale,
+        viewport=viewport,
+        raster_size=raster_size,
+    )
+    auto_range = None
+    if fig is not None and auto_color:
+        auto_range = _rounded_section_color_range(fig.data[0].z)
+        if auto_range is not None:
+            low = auto_range[0] if color_min is None else float(color_min)
+            high = auto_range[1] if color_max is None else float(color_max)
+            if not 0.0 < low < high:
+                low, high = auto_range
+            # The colorbar ticks (styling below) follow zmin / zmax.
+            fig.data[0].update(zmin=float(np.log10(low)), zmax=float(np.log10(high)))
+    if fig is not None:
+        _style_profile_heatmap_figure(
+            fig,
+            **normalize_slice_style(
+                font_size, font_family, legend_layout, station_size, colorbar_length
+            ),
+            end_labels=_heatmap_profile_end_labels(
+                active_profile, show_direction, direction_left, direction_right
+            ),
+        )
+        if equal_axis_scale:
+            exaggeration = (
+                _optional_clamped_float(vertical_exaggeration, SLICE_VERTICAL_EXAGGERATION_RANGE)
+                or SLICE_VERTICAL_EXAGGERATION_DEFAULT
+            )
+            # One km along x spans 1/exaggeration of the pixels of one km in depth.
+            fig.update_xaxes(scaleratio=1.0 / exaggeration)
+        height = _optional_clamped_float(section_height, SLICE_SECTION_HEIGHT_RANGE)
+        fig.update_layout(
+            meta={
+                "sliceFit": {"plotHeight": None if height is None else int(round(height))},
+                "autoColorRange": None if auto_range is None else list(auto_range),
+            }
+        )
+    return fig, status
+
+
+def _round_to_one_digit(value: float, up: bool) -> float:
+    """``value`` rounded down (or up) to one significant digit: 3.7 -> 3, 2345 -> 3000."""
+    exponent = 10.0 ** np.floor(np.log10(value))
+    mantissa = value / exponent
+    # The tolerance keeps exact values (3.0, 1000) from moving a step.
+    digit = np.ceil(mantissa - 1e-9) if up else np.floor(mantissa + 1e-9)
+    return float(f"{digit * exponent:.12g}")  # 0.30000000000000004 -> 0.3
+
+
+def _rounded_section_color_range(log10_values) -> tuple[float, float] | None:
+    """Resistivity range of a section (``log10_values`` = log10 rho), rounded outward."""
+    values = np.asarray(log10_values, dtype=float)
+    values = values[np.isfinite(values)]
+    if values.size == 0:
+        return None
+    low = _round_to_one_digit(float(10.0 ** values.min()), up=False)
+    high = _round_to_one_digit(float(10.0 ** values.max()), up=True)
+    if not low < high:
+        high = _round_to_one_digit(high * 1.5, up=True)
+    return low, high
+
+
+def _create_profile_heatmap_figure(
+    sample_distance=None,
+    max_depth_auto=True,
+    max_depth=None,
+    color_range=None,
+    colorscale=None,
+    active_profile=None,
+    hide_air_cells=False,
+    equal_axis_scale=True,
+    viewport=None,
+    raster_size=None,
 ):
     """
     Создает heatmap со среднии значенияи ячеек вдоль профиля
@@ -2735,6 +3185,7 @@ def create_profile_heatmap_plotly(
                 hide_air_cells=hide_air_cells,
                 equal_axis_scale=equal_axis_scale,
                 viewport=_profile_heatmap_viewport_from_relayout(viewport),
+                raster_size=normalize_slice_raster_size(*(raster_size or (None, None))),
             )
 
         dims = cache_dataset.GetDimensions()
@@ -3167,6 +3618,80 @@ def create_profile_pseudo_section_plotly(points_data: MTDataset, param: str):
     return fig, status_msg
 
 
+# Pseudosections: the figure is laid out in px from the font size (gaps, label
+# columns, colorbars), so its proportions do not depend on the panel size.
+PSEUDO_FONT_SIZE_DEFAULT = 16
+PSEUDO_TITLE_FONT_SIZE_DEFAULT = 20
+PSEUDO_FONT_SIZE_RANGE = (8, 40)
+# Figure size in px; empty = the figure fills the window. The panels (one
+# pseudosection each) get what remains after labels, colorbars and gaps.
+PSEUDO_FIGURE_WIDTH_RANGE = (300, 8000)
+PSEUDO_FIGURE_HEIGHT_RANGE = (200, 8000)
+PSEUDO_PANEL_MIN_SIZE = (80, 50)
+PSEUDO_PANEL_FALLBACK_SIZE = (320, 150)
+# Colour scales (names from color_scales.SCALES, invert flag) as in the
+# previous fixed look; φ and Δφ run reversed to ρ and Δlg ρ.
+PSEUDO_COLORSCALE_DEFAULTS = {
+    "rho": ("Rainbow", True),
+    "phase": ("Rainbow", False),
+    "residual": ("Blue-White-Red", False),
+}
+
+
+def normalize_pseudo_section_style(
+    font_family: Any = None,
+    font_size: Any = None,
+    title_font_size: Any = None,
+    figure_width: Any = None,
+    figure_height: Any = None,
+) -> dict[str, Any]:
+    """Pseudosection look from the UI fields: defaults for empty values, sizes clamped."""
+    return {
+        "font_family": font_family
+        if isinstance(font_family, str) and font_family.strip()
+        else SLICE_FONT_FAMILY_DEFAULT,
+        "font_size": _clamped_int(font_size, PSEUDO_FONT_SIZE_DEFAULT, PSEUDO_FONT_SIZE_RANGE),
+        "title_font_size": _clamped_int(
+            title_font_size, PSEUDO_TITLE_FONT_SIZE_DEFAULT, PSEUDO_FONT_SIZE_RANGE
+        ),
+        "figure_width": _optional_clamped_float(figure_width, PSEUDO_FIGURE_WIDTH_RANGE),
+        "figure_height": _optional_clamped_float(figure_height, PSEUDO_FIGURE_HEIGHT_RANGE),
+    }
+
+
+# Character widths in em of Segoe UI / Arial-like fonts.
+_NARROW_CHARS = set(".,:;'|!iIlj1()[] ")
+
+
+def _pseudo_text_width(text: str, size: float, bold: bool = False) -> float:
+    """Rough width of a label in px from per-character widths; sub/sup at 0.7."""
+    def _em(chars: str) -> float:
+        return sum(
+            0.3 if char in _NARROW_CHARS else 0.56 if char.isdigit() else 0.62
+            for char in chars
+        )
+
+    small = "".join(re.findall(r"<su[bp]>(.*?)</su[bp]>", text))
+    plain = re.sub(r"<[^>]+>", "", text)
+    return (1.08 if bold else 1.0) * size * (_em(plain) - 0.3 * _em(small))
+
+
+def _nice_linear_ticks(low: float, high: float, target: int = 5) -> tuple[list[float], list[str]]:
+    """Round ticks (1, 2, 2.5, 5 x 10^k steps) in [low, high] and their labels."""
+    low, high = float(low), float(high)
+    if not (np.isfinite(low) and np.isfinite(high)) or high <= low:
+        return [low], [f"{low:g}".replace("-", "−")]
+    raw_step = (high - low) / target
+    magnitude = 10.0 ** np.floor(np.log10(raw_step))
+    step = next(m * magnitude for m in (1.0, 2.0, 2.5, 5.0, 10.0) if m * magnitude >= raw_step * 0.999)
+    decimals = max(0, -int(np.floor(np.log10(step) + 1e-9)))
+    if not np.isclose(round(step, decimals), step):
+        decimals += 1
+    values = np.arange(np.ceil(low / step - 1e-9), np.floor(high / step + 1e-9) + 1) * step
+    values = [0.0 if abs(value) < step * 1e-9 else float(value) for value in values]
+    return values, [f"{value:.{decimals}f}".replace("-", "−") for value in values]
+
+
 def create_multiple_pseudo_sections_plotly(
     model_data: MTDataset,
     obs_data: MTDataset,
@@ -3174,9 +3699,25 @@ def create_multiple_pseudo_sections_plotly(
     color_ranges: dict,
     rms_data: dict = None,
     active_profile: Any = None,
+    show_direction: bool = True,
+    direction_left: str | None = None,
+    direction_right: str | None = None,
+    font_family: str | None = None,
+    font_size: Any = None,
+    title_font_size: Any = None,
+    figure_width: Any = None,
+    figure_height: Any = None,
+    container_width: Any = None,
+    container_height: Any = None,
+    rho_colorscale: Any = None,
+    phase_colorscale: Any = None,
+    residual_colorscale: Any = None,
 ):
     """
     Создает несколько heatmap в одном графике с subplot.
+
+    Figure size None = fill ``container_width`` / ``container_height`` (px).
+    Colour scales None = the default look (Δφ always runs reversed to Δlg ρ).
 
     Args:
         points_data: MT-данные.
@@ -3225,136 +3766,19 @@ def create_multiple_pseudo_sections_plotly(
             rms_data,
         )
         x_axis_range = _profile_axis_range(final_distances, fallback_step=1.0)
-        start_label, end_label = _profile_edge_labels(profile_axis)
+        end_labels = _section_end_labels(
+            _normalize_active_profile(active_profile)[0] if is_manual_profile else coords,
+            is_manual_profile,
+            show_direction,
+            direction_left,
+            direction_right,
+        )
+        start_label, end_label = end_labels or ("", "")
         station_names = [
             str(station.name)
             for station in (ordered_obs_stations or ordered_model_stations)
             if station is not None
         ]
-
-        rows = 4 if rms_data is None else 5
-        cols_real = int(len(params_list) / 4)
-        cols_empty_spaces = int(cols_real - 1)
-        cols = int(cols_real + cols_empty_spaces)
-
-        specs = []
-        for row_idx in range(rows):
-            specs.append([{"type": "xy"}, None, {"type": "xy"}, None, {"type": "xy"}])
-        empty_col_width = 0.05
-        colbar_col_width = 0.11
-        plot_col_width = (
-            1
-            - empty_col_width * min(cols_empty_spaces, 1)
-            - colbar_col_width * max(0, cols_empty_spaces - 1)
-        ) / cols_real
-        column_widths = [
-            plot_col_width,
-            empty_col_width,
-            plot_col_width,
-            colbar_col_width,
-            plot_col_width,
-        ]
-
-        col_titles = LABELS["col_titles"][:cols_real]
-        row_titles = [
-            "ρ<sub>xy</sub>",
-            "ρ<sub>yx</sub>",
-            "φ<sub>xy</sub>",
-            "φ<sub>yx</sub>",
-            "nRMS",
-        ][:rows]
-
-        vert_spacing = 0.055
-        hor_spacing = 0.00001
-
-        fig = make_subplots(
-            rows=rows,
-            cols=cols,
-            specs=[row[:cols] for row in specs],
-            column_widths=column_widths[:cols],
-            shared_xaxes=False,
-            shared_yaxes=False,
-            vertical_spacing=vert_spacing,
-            horizontal_spacing=hor_spacing,
-        )
-
-        plot_height = (1 - (rows - 1) * vert_spacing) / rows
-        plot_width = plot_col_width - hor_spacing
-
-        for row_idx, title in enumerate(row_titles):
-            if row_idx < rows:
-
-                y_position = (
-                    1 - (row_idx * (plot_height + vert_spacing)) - plot_height / 2
-                )
-
-                fig.add_annotation(
-                    text=f"<b>{title}</b>",
-                    xref="paper",
-                    yref="paper",
-                    x=-0.1,
-                    y=y_position,
-                    xanchor="center",
-                    yanchor="middle",
-                    font=dict(size=28, color="black"),
-                    showarrow=False,
-                )
-
-        for col_idx, title in enumerate(col_titles):
-            if col_idx < cols:
-                width = col_idx * plot_col_width
-                if col_idx >= 1:
-                    width += empty_col_width
-                if col_idx >= 2:
-                    width += colbar_col_width
-
-                x_position = 0 + (width) + plot_col_width / 2
-
-                fig.add_annotation(
-                    text=f"<b>{title}</b>",
-                    xref="paper",
-                    yref="paper",
-                    x=x_position,
-                    y=1.06,
-                    xanchor="center",
-                    yanchor="middle",
-                    font=dict(size=28, color="black"),
-                    showarrow=False,
-                )
-
-        for col_idx in range(cols_real):
-            pos = col_idx * plot_col_width
-            if col_idx >= 1:
-                pos += empty_col_width
-            if col_idx >= 2:
-                pos += colbar_col_width
-
-            x_position_left = pos
-            x_position_right = x_position_left + plot_width
-
-            fig.add_annotation(
-                text=start_label,
-                xref="paper",
-                yref="paper",
-                x=x_position_left,
-                y=1.02,
-                xanchor="center",
-                yanchor="middle",
-                font=dict(size=20, color="black"),
-                showarrow=False,
-            )
-
-            fig.add_annotation(
-                text=end_label,
-                xref="paper",
-                yref="paper",
-                x=x_position_right,
-                y=1.02,
-                xanchor="center",
-                yanchor="middle",
-                font=dict(size=20, color="black"),
-                showarrow=False,
-            )
 
         rho_xy_model = _aligned_component_matrix(
             ordered_model_stations,
@@ -3409,203 +3833,326 @@ def create_multiple_pseudo_sections_plotly(
         ph_xy_diff = np.subtract(ph_xy_obs, ph_xy_model)
         ph_yx_diff = np.subtract(ph_yx_obs, ph_yx_model)
 
-        rho_min, rho_max = _finite_min_max(
-            rho_xy_model,
-            rho_yx_model,
-            rho_xy_obs,
-            rho_yx_obs,
+        style = normalize_pseudo_section_style(
+            font_family, font_size, title_font_size, figure_width, figure_height
         )
-        ph_min, ph_max = _finite_min_max(
-            ph_xy_model,
-            ph_yx_model,
-            ph_xy_obs,
-            ph_yx_obs,
+        f = style["font_size"]
+        h = style["title_font_size"]
+        show_rms = rms_data is not None
+        rows = 5 if show_rms else 4
+        cols = 2 if show_rms else 3
+
+        # All sizes in px and derived from the font size, so that the figure
+        # keeps its proportions for any panel size and number of stations.
+        line = 1.3 * f
+        tick_len = max(3, round(0.3 * f))
+        label_pad = 4
+        gap = max(6, round(0.75 * f))
+        pad = max(6, round(0.5 * f))
+        text_gap = max(4, round(0.35 * f))
+        cb_thick = max(8, round(0.7 * f))
+
+        rho_cs = rho_colorscale or JET_COLORMAP
+        phase_cs, phase_rev = (phase_colorscale, False) if phase_colorscale else (JET_COLORMAP, True)
+        diff_cs, diff_rev = (
+            (residual_colorscale, False) if residual_colorscale else (RDBL_COLORMAP, True)
         )
-        rho_diff_min, rho_diff_max = _finite_min_max(rho_xy_diff, rho_yx_diff)
-        ph_diff_min, ph_diff_max = _finite_min_max(ph_xy_diff, ph_yx_diff)
+        quantities = {
+            "rho": (_finite_min_max(rho_xy_model, rho_yx_model, rho_xy_obs, rho_yx_obs), rho_cs, False, LABELS["rho_app"]),
+            "phase": (_finite_min_max(ph_xy_model, ph_yx_model, ph_xy_obs, ph_yx_obs), phase_cs, phase_rev, "φ, °"),
+            "rho_diff": (_finite_min_max(rho_xy_diff, rho_yx_diff), diff_cs, diff_rev, LABELS.get("rho_diff", "Δlg ρ")),
+            "phase_diff": (_finite_min_max(ph_xy_diff, ph_yx_diff), diff_cs, not diff_rev, LABELS.get("phase_diff", "Δφ, °")),
+        }
+        color_axes = {}
+        for kind, ((zmin, zmax), colorscale, reverse, title) in quantities.items():
+            user_range = color_ranges.get(kind)
+            if user_range is not None:
+                low, high = (float(value) for value in user_range)
+                if kind != "rho":
+                    zmin, zmax = low, high
+                elif low > 0.0 and high > 0.0:
+                    zmin, zmax = float(np.log10(low)), float(np.log10(high))
+            elif kind == "rho":
+                # As in the 2D section: 3.7..2345 -> 3..3000, round end labels.
+                rounded = _rounded_section_color_range([zmin, zmax])
+                if rounded is not None:
+                    zmin, zmax = float(np.log10(rounded[0])), float(np.log10(rounded[1]))
+            if kind == "rho":
+                values = _nice_resistivity_colorbar_ticks(10.0**zmin, 10.0**zmax)
+                tick_vals = [float(np.log10(value)) for value in values]
+                tick_text = [_format_resistivity_tick(value) for value in values]
+            else:
+                tick_vals, tick_text = _nice_linear_ticks(zmin, zmax)
+            color_axes[kind] = {
+                "zmin": zmin,
+                "zmax": zmax,
+                "colorscale": colorscale,
+                "reverse": reverse,
+                "title": title,
+                "tick_vals": tick_vals,
+                "tick_text": tick_text,
+            }
 
-        col_mapping = {0: 1, 1: 3, 2: 5}
+        matrices = {
+            "rhoxy_o": rho_xy_obs,
+            "rhoxy_m": rho_xy_model,
+            "rhoxy_diff": rho_xy_diff,
+            "rhoyx_o": rho_yx_obs,
+            "rhoyx_m": rho_yx_model,
+            "rhoyx_diff": rho_yx_diff,
+            "phxy_o": ph_xy_obs,
+            "phxy_m": ph_xy_model,
+            "phxy_diff": ph_xy_diff,
+            "phyx_o": ph_yx_obs,
+            "phyx_m": ph_yx_model,
+            "phyx_diff": ph_yx_diff,
+        }
+        # Colorbars: ρ for rows 1-2, φ for rows 3-4, right of the model column
+        # (observed and model data share them) and right of the residual column.
+        # Value: (first spanned row, column left of the colorbar).
+        colorbar_owners = {
+            "rhoxy_o": (1, 2),
+            "phxy_o": (3, 2),
+            "rhoxy_diff": (1, 3),
+            "phxy_diff": (3, 3),
+        }
 
+        def _kind(param: str) -> str:
+            quantity = "rho" if param.startswith("rho") else "phase"
+            return f"{quantity}_diff" if param.endswith("_diff") else quantity
+
+        def _colorbar_zone_width(kinds: list[str]) -> float:
+            # Bar with tick labels, or its title above it if that is wider.
+            tick_w = max(
+                _pseudo_text_width(text, f)
+                for kind in kinds
+                for text in color_axes[kind]["tick_text"] or [""]
+            )
+            title_w = max(_pseudo_text_width(color_axes[kind]["title"], f) for kind in kinds)
+            return gap + max(cb_thick + tick_len + label_pad + tick_w, title_w)
+
+        zone_main = _colorbar_zone_width(["rho", "phase"])
+        zone_diff = _colorbar_zone_width(["rho_diff", "phase_diff"])
+
+        row_labels = ["ρ<sub>xy</sub>", "ρ<sub>yx</sub>", "φ<sub>xy</sub>", "φ<sub>yx</sub>", "nRMS"][:rows]
+        row_label_w = max(_pseudo_text_width(text, h, bold=True) for text in row_labels)
+        period_tick_vals, period_tick_text = _period_decade_ticks(
+            _period_axis_lower_bound(periods), periods[-1]
+        )
+        y_tick_text = list(period_tick_text) or ["10<sup>−1</sup>"]
+        if show_rms:
+            rms_range = [float(value) for value in rms_data["rms_range"]]
+            rms_tick_vals, rms_tick_text = _nice_linear_ticks(*rms_range)
+            # No labels above the station line, outside the frame.
+            rms_marker = rms_range[1] - 0.1 * (rms_range[1] - rms_range[0])
+            rms_ticks = [
+                (value, text)
+                for value, text in zip(rms_tick_vals, rms_tick_text)
+                if value <= rms_marker
+            ]
+            rms_tick_vals = [value for value, _ in rms_ticks]
+            rms_tick_text = [text for _, text in rms_ticks]
+            y_tick_text += rms_tick_text
+        y_tick_w = max(_pseudo_text_width(text, f) for text in y_tick_text)
+        y_title_shift = tick_len + label_pad + y_tick_w + text_gap
+        margin_l = round(pad + row_label_w + gap + line + y_title_shift)
+        margin_r = round((zone_main if show_rms else zone_diff) + pad)
+        # Between the columns: a gap, then the shared colorbar of ρ and φ and a
+        # double gap that sets the residual column apart.
+        inner_w = gap + (0 if show_rms else zone_main + 2 * gap)
+
+        def _size(value: Any, container: Any) -> float | None:
+            for candidate in (value, container):
+                try:
+                    number = float(candidate)
+                except (TypeError, ValueError):
+                    continue
+                if np.isfinite(number) and number > 0.0:
+                    return number
+            return None
+
+        # The panels take what is left of the figure size.
+        width = _size(style["figure_width"], container_width)
+        cell_w = (
+            (width - margin_l - margin_r - inner_w) / cols
+            if width is not None
+            else PSEUDO_PANEL_FALLBACK_SIZE[0]
+        )
+        cell_w = float(max(cell_w, PSEUDO_PANEL_MIN_SIZE[0]))
+        column_left = [0.0, cell_w + gap]
+        if not show_rms:
+            column_left.append(2 * cell_w + gap + zone_main + 2 * gap)
+        plot_w = cols * cell_w + inner_w
+
+        # Column titles wider than the panel go on two lines (all of them, alike).
+        plain_titles = [re.sub(r"<[^>]+>", "", title) for title in LABELS["col_titles"][:cols]]
+        if any(_pseudo_text_width(title, h, bold=True) > cell_w for title in plain_titles):
+            plain_titles = [title.replace(" ", "<br>", 1) for title in plain_titles]
+        col_titles = [f"<b>{title}</b>" for title in plain_titles]
+        title_lines = max(title.count("<br>") + 1 for title in col_titles)
+        end_label_h = line + round(0.2 * f) if end_labels else 0
+        margin_t = round(pad + 1.3 * h * title_lines + end_label_h + 4)
+        x_axis_h = tick_len + label_pad + line + round(0.3 * f) + line
+        legend_h = round(0.5 * f) + line + 6
+        margin_b = round(x_axis_h + legend_h + pad)
+        height = _size(style["figure_height"], container_height)
+        cell_h = (
+            (height - margin_t - margin_b - (rows - 1) * gap) / rows
+            if height is not None
+            else PSEUDO_PANEL_FALLBACK_SIZE[1]
+        )
+        cell_h = float(max(cell_h, PSEUDO_PANEL_MIN_SIZE[1]))
+        plot_h = rows * cell_h + (rows - 1) * gap
+
+        def _row_domain(row: int) -> list[float]:
+            top = plot_h - (row - 1) * (cell_h + gap)
+            return [max(0.0, (top - cell_h) / plot_h), min(1.0, top / plot_h)]
+
+        def _column_domain(col: int) -> list[float]:
+            left = column_left[col - 1]
+            return [max(0.0, left / plot_w), min(1.0, (left + cell_w) / plot_w)]
+
+        fig = make_subplots(rows=rows, cols=cols)
+
+        for row_idx, title in enumerate(row_labels, start=1):
+            fig.add_annotation(
+                text=f"<b>{title}</b>",
+                xref="paper",
+                yref="paper",
+                x=0.0,
+                xshift=pad - margin_l,
+                y=float(np.mean(_row_domain(row_idx))),
+                xanchor="left",
+                yanchor="middle",
+                font={"size": h},
+                showarrow=False,
+            )
+        # Axis titles as annotations: exact place next to the tick labels.
+        period_rows = range(1, 5)
+        if cell_h >= _pseudo_text_width(LABELS["period"], f) + 8:
+            period_title_rows = [(row, float(np.mean(_row_domain(row)))) for row in period_rows]
+        else:
+            # Too low a panel for the title: one title for all period rows.
+            period_title_rows = [(0, (_row_domain(4)[0] + _row_domain(1)[1]) / 2)]
+        for _, y_position in period_title_rows:
+            fig.add_annotation(
+                text=LABELS["period"],
+                xref="paper",
+                yref="paper",
+                x=0.0,
+                # Rotated text: centre anchors do not depend on the rotation.
+                xshift=-(y_title_shift + line / 2),
+                y=y_position,
+                xanchor="center",
+                yanchor="middle",
+                textangle=-90,
+                showarrow=False,
+            )
+
+        for col_idx, title in enumerate(col_titles, start=1):
+            left, right = _column_domain(col_idx)
+            fig.add_annotation(
+                text=title,
+                xref="paper",
+                yref="paper",
+                x=(left + right) / 2,
+                y=1.0,
+                xanchor="center",
+                yanchor="bottom",
+                yshift=2 + end_label_h,
+                font={"size": h},
+                showarrow=False,
+            )
+            for text, x, anchor in ((start_label, left, "left"), (end_label, right, "right")):
+                if end_labels and text:
+                    fig.add_annotation(
+                        text=f"<b>{text}</b>",
+                        xref="paper",
+                        yref="paper",
+                        x=x,
+                        y=1.0,
+                        xanchor=anchor,
+                        yanchor="bottom",
+                        yshift=2,
+                        showarrow=False,
+                    )
+
+        marker_size = max(6, round(0.55 * f))
         for idx, param in enumerate(params_list):
-            row = (idx // (cols_real)) + 1
-            logical_col = idx % (cols_real)
-            col = col_mapping[logical_col]
+            row = idx // cols + 1
+            col = idx % cols + 1
 
-            is_reversescale = False
-            is_showscale = False
-            is_rho_param = False
-
-            if param == "rhoxy_m":
-                data = rho_xy_model
-                colorscale = JET_COLORMAP
-                title_suffix = LABELS["rho_app"]
-            elif param == "rhoyx_m":
-                data = rho_yx_model
-                colorscale = JET_COLORMAP
-                title_suffix = LABELS["rho_app"]
-            elif param == "phxy_m":
-                data = ph_xy_model
-                colorscale = JET_COLORMAP
-                title_suffix = "φ, °"
-                is_reversescale = True
-            elif param == "phyx_m":
-                data = ph_yx_model
-                colorscale = JET_COLORMAP
-                title_suffix = "φ, °"
-                is_reversescale = True
-            elif param == "rhoxy_o":
-                data = rho_xy_obs
-                colorscale = JET_COLORMAP
-                title_suffix = LABELS["rho_app"]
-                is_showscale = True
-                colbar_x_pos = 2 * plot_col_width + empty_col_width
-                colbar_y_pos = 1 - plot_height - vert_spacing / 2
-                is_rho_param = True
-            elif param == "rhoyx_o":
-                data = rho_yx_obs
-                colorscale = JET_COLORMAP
-                title_suffix = LABELS["rho_app"]
-            elif param == "phxy_o":
-                data = ph_xy_obs
-                colorscale = JET_COLORMAP
-                title_suffix = "φ, °"
-                is_showscale = True
-                colbar_x_pos = 2 * plot_col_width + empty_col_width
-                colbar_y_pos = (
-                    plot_height * (rows - 3)
-                    + vert_spacing * (rows - 4)
-                    + vert_spacing / 2
-                )
-                is_reversescale = True
-            elif param == "phyx_o":
-                data = ph_yx_obs
-                colorscale = JET_COLORMAP
-                title_suffix = "φ, °"
-                is_reversescale = True
-            elif param == "rhoxy_diff":
-                data = rho_xy_diff
-                colorscale = RDBL_COLORMAP
-                title_suffix = "log10(ρ<sub>diff</sub>)"
-                is_showscale = True
-                colbar_x_pos = 1.005
-                colbar_y_pos = 1 - plot_height - vert_spacing / 2
-                is_reversescale = True
-            elif param == "rhoyx_diff":
-                data = rho_yx_diff
-                colorscale = RDBL_COLORMAP
-                title_suffix = "log10(ρ<sub>diff</sub>)"
-            elif param == "phxy_diff":
-                data = ph_xy_diff
-                colorscale = RDBL_COLORMAP
-                title_suffix = "φ, °"
-                is_showscale = True
-                colbar_x_pos = 1.005
-                colbar_y_pos = plot_height + vert_spacing / 2
-            elif param == "phyx_diff":
-                data = ph_yx_diff
-                colorscale = RDBL_COLORMAP
-                title_suffix = "φ, °"
-            else:
-                """"""
-
-            pseudo_section_values = np.asarray(data, dtype=float)
-            if ("rho" in param) and ("diff" in param):
-                zmin = rho_diff_min
-                zmax = rho_diff_max
-                if "rho_diff" in color_ranges:
-                    zmin = color_ranges["rho_diff"][0]
-                    zmax = color_ranges["rho_diff"][1]
-                round_prec = 2
-            elif ("ph" in param) and ("diff" in param):
-                zmin = ph_diff_min
-                zmax = ph_diff_max
-                if "phase_diff" in color_ranges:
-                    zmin = color_ranges["phase_diff"][0]
-                    zmax = color_ranges["phase_diff"][1]
-                round_prec = 1
-            elif "rho" in param:
-                zmin = rho_min
-                zmax = rho_max
-                if "rho" in color_ranges:
-                    zmin = np.log10(color_ranges["rho"][0])
-                    zmax = np.log10(color_ranges["rho"][1])
-                round_prec = 2
-            elif "ph" in param:
-                zmin = ph_min
-                zmax = ph_max
-                if "phase" in color_ranges:
-                    zmin = color_ranges["phase"][0]
-                    zmax = color_ranges["phase"][1]
-                round_prec = 1
-            tick_len = (zmax - zmin) / 5
-
-            if "rho" in param:
-                linear_data_text = np.where(
-                    np.isnan(pseudo_section_values),
-                    "",
-                    np.char.mod("%g", 10**pseudo_section_values),
-                )
-                hover_template = (
-                    "<b>Расстояние:</b> %{x:.2f} км<br>"
-                    + "<b>Период:</b> %{y:%g} с<br>"
-                    + "<b>log10(ρ):</b> %{z:.2f}<br>"
-                    + "<b>ρ:</b> %{text} Ом·м<extra></extra>"
-                )
-            else:
-                linear_data_text = np.where(
-                    np.isnan(pseudo_section_values),
-                    "",
-                    np.char.mod("%.1f", pseudo_section_values),
-                )
-                hover_template = (
-                    "<b>Расстояние:</b> %{x:.2f} км<br>"
-                    + "<b>Период:</b> %{y:%g} с<br>"
-                    + "<b>Фаза:</b> %{z:.1f}°<extra></extra>"
-                )
-
-            if not ("rms" in param):
+            if "rms" not in param:
+                kind = _kind(param)
+                axis = color_axes[kind]
+                values = np.asarray(matrices[param], dtype=float)
+                if kind.startswith("rho"):
+                    text = np.where(np.isnan(values), "", np.char.mod("%g", 10**values))
+                    hover_template = (
+                        "<b>Расстояние:</b> %{x:.2f} км<br>"
+                        + "<b>Период:</b> %{y:%g} с<br>"
+                        + "<b>log10(ρ):</b> %{z:.2f}<br>"
+                        + "<b>ρ:</b> %{text} Ом·м<extra></extra>"
+                    )
+                else:
+                    text = np.where(np.isnan(values), "", np.char.mod("%.1f", values))
+                    hover_template = (
+                        "<b>Расстояние:</b> %{x:.2f} км<br>"
+                        + "<b>Период:</b> %{y:%g} с<br>"
+                        + "<b>Фаза:</b> %{z:.1f}°<extra></extra>"
+                    )
+                colorbar = {}
+                owner = colorbar_owners.get(param)
+                if owner is not None:
+                    owner_row, owner_col = owner
+                    bar_left = column_left[owner_col - 1] + cell_w + gap
+                    # Title above the bar; together they span the two rows:
+                    # title top at the upper panel top, bar end at the lower bottom.
+                    span_top = _row_domain(owner_row)[1]
+                    span_bottom = _row_domain(owner_row + 1)[0]
+                    # Title line plus the upper half of the top tick label.
+                    title_h = line + round(0.6 * f) + 2
+                    colorbar = {
+                        "x": bar_left / plot_w,
+                        "xanchor": "left",
+                        "xpad": 0,
+                        "y": span_bottom,
+                        "yanchor": "bottom",
+                        "ypad": 0,
+                        "len": (span_top - span_bottom) * plot_h - title_h,
+                        "lenmode": "pixels",
+                        "thickness": cb_thick,
+                        "tickmode": "array",
+                        "tickvals": axis["tick_vals"],
+                        "ticktext": axis["tick_text"],
+                        "ticks": "outside",
+                        "ticklen": tick_len,
+                        "tickfont": {"size": f},
+                        "outlinewidth": 0.75,
+                        "outlinecolor": "rgba(50,50,50,1)",
+                    }
+                    fig.add_annotation(
+                        text=axis["title"],
+                        xref="paper",
+                        yref="paper",
+                        x=bar_left / plot_w,
+                        y=span_top,
+                        xanchor="left",
+                        yanchor="top",
+                        showarrow=False,
+                    )
                 fig.add_trace(
                     go.Heatmap(
-                        z=pseudo_section_values,
+                        z=values,
                         x=final_distances,
                         y=periods,
-                        text=linear_data_text,
-                        colorscale=colorscale,
-                        reversescale=is_reversescale,
-                        showscale=is_showscale,
-                        xgap=0,
-                        ygap=0,
-                        zmin=zmin,
-                        zmax=zmax,
-                        colorbar=dict(
-                            title=title_suffix,
-                            title_font_size=20,
-                            orientation="v",
-                            **(
-                                dict(
-                                    tickmode="array",
-                                    tickvals=np.linspace(zmin, zmax, 6),
-                                    ticktext=[
-                                        (
-                                            f"{10**val:.0f}"
-                                            if 10**val >= 1
-                                            else f"{10**val:.2f}"
-                                        )
-                                        for val in np.linspace(zmin, zmax, 6)
-                                    ],
-                                )
-                                if is_rho_param
-                                else dict(tickmode="auto")
-                            ),
-                            tickfont_size=20,
-                            len=0.45 if rms_data is None else 0.35,
-                            thickness=15,
-                            outlinewidth=0.75,
-                            outlinecolor="rgba(50,50,50,1)",
-                            x=colbar_x_pos,
-                            y=colbar_y_pos,
-                            xanchor="left",
-                        ),
+                        text=text,
+                        colorscale=axis["colorscale"],
+                        reversescale=axis["reverse"],
+                        showscale=owner is not None,
+                        zmin=axis["zmin"],
+                        zmax=axis["zmax"],
+                        colorbar=colorbar,
                         hoverongaps=False,
                         hovertemplate=hover_template,
                     ),
@@ -3620,135 +4167,135 @@ def create_multiple_pseudo_sections_plotly(
                             y=data_array,
                             mode="lines+markers",
                             name=rms_data[param]["names"][i],
-                            marker_size=10,
-                            line=dict(
-                                color=rms_data[param]["colors"][i],
-                                width=3,
-                                dash="solid",
-                            ),
+                            marker_size=marker_size,
+                            line=dict(color=rms_data[param]["colors"][i], width=2),
                         ),
                         row=row,
                         col=col,
                     )
 
-            markers_y = [_station_marker_period(periods)] * len(final_distances)
-            if row == 5:
-                markers_y = [np.max(rms_data["rms_range"]) - 0.5] * len(final_distances)
+            markers_y = rms_marker if row == 5 else _station_marker_period(periods)
             fig.add_trace(
                 go.Scatter(
                     x=final_distances,
-                    y=markers_y,
+                    y=[markers_y] * len(final_distances),
                     customdata=np.asarray(station_names, dtype=object),
                     mode="markers",
                     marker=dict(
                         symbol="arrow-down",
-                        size=8,
+                        size=marker_size,
                         color="black",
                         line=dict(width=1, color="white"),
                         standoff=0,
                     ),
                     name=LABELS["points"] if idx == 0 else None,
                     showlegend=(idx == 0),
+                    # A station at the profile end is not cut in half.
+                    cliponaxis=False,
                     hovertemplate="<b>%{customdata}</b><br><b>Расстояние:</b> %{x:.2f} км<extra></extra>",
                 ),
                 row=row,
                 col=col,
             )
 
+        legend_y = -(x_axis_h + round(0.5 * f)) / plot_h
         fig.update_layout(
             title="",
-            height=300 * rows,
-            margin=dict(l=(170 if rms_data is None else 190), r=150, t=80, b=80),
+            width=round(margin_l + plot_w + margin_r),
+            height=round(margin_t + plot_h + margin_b),
+            autosize=False,
+            margin=dict(l=margin_l, r=margin_r, t=margin_t, b=margin_b, autoexpand=False),
+            font={"family": style["font_family"], "size": f, "color": "black"},
+            hoverlabel={"font_family": style["font_family"]},
             plot_bgcolor="white",
             paper_bgcolor="white",
+            showlegend=True,
             legend=dict(
-                x=1.01,
-                y=1.07 if rms_data is None else 0.2,
-                xanchor="left",
+                orientation="h",
+                x=0.5,
+                xanchor="center",
+                y=legend_y,
                 yanchor="top",
-                font_size=20,
+                font_size=f,
+                bgcolor="rgba(0,0,0,0)",
             ),
         )
 
         minor_tick_vals = generate_controlled_minor_ticks(periods)
-
-        for i in range(1, rows * cols + 1):
-            row = (i - 1) // cols + 1
-            col = (i - 1) % cols + 1
-
-            fig.update_xaxes(
-                title=LABELS["distance"] if (row == rows) else "",
-                title_font_size=20,
-                range=x_axis_range,
-                tickmode="auto",
-                minor=dict(ticks="outside", tickwidth=0.5, tickmode="auto", nticks=5),
-                nticks=8,
-                ticks="outside",
-                tickfont_size=20,
-                showgrid=True if (row == 5) else False,
-                gridcolor="rgba(120,120,120,0.5)",
-                griddash="dash",
-                gridwidth=0.75,
-                linecolor="rgba(0,0,0,1)",
-                row=row,
-                col=col,
-            )
-
-            if row != 5:
-
-                fig.update_yaxes(
-                    title=LABELS["period"] if col == 1 else "",
-                    title_font_size=20,
-                    type="log",
-                    range=[
-                        np.log10(periods[-1]),
-                        np.log10(_period_axis_lower_bound(periods)),
-                    ],
+        x_nticks = max(3, int(cell_w // (3.5 * f)))
+        for row in range(1, rows + 1):
+            for col in range(1, cols + 1):
+                is_bottom = row == rows
+                fig.update_xaxes(
+                    domain=_column_domain(col),
+                    title=LABELS["distance"] if is_bottom else "",
+                    title_standoff=round(0.3 * f),
+                    showticklabels=is_bottom,
+                    range=x_axis_range,
                     tickmode="auto",
-                    nticks=5,
-                    minor=dict(
-                        ticks="outside",
-                        tickmode="array",
-                        tickvals=minor_tick_vals,
-                        tickwidth=0.5,
-                        dtick="D2",
-                    ),
+                    nticks=x_nticks,
+                    minor=dict(ticks="outside", tickwidth=0.5, ticklen=max(2, tick_len // 2)),
                     ticks="outside",
-                    tickfont_size=20,
-                    tickwidth=0.5,
-                    showgrid=False,
-                    mirror=True,
-                    gridcolor="rgba(255,255,255,0.3)",
-                    linecolor="rgba(0,0,0,1)",
-                    row=row,
-                    col=col,
-                )
-            else:
-                fig.update_yaxes(
-                    title="nRms" if col == 1 else "",
-                    title_font_size=20,
-                    range=rms_data["rms_range"],
-                    type="linear",
-                    tickmode="auto",
-                    nticks=8,
-                    ticks="outside",
-                    tickfont_size=20,
-                    tickwidth=0.5,
-                    showgrid=True,
-                    mirror=True,
+                    ticklen=tick_len,
+                    showgrid=row == 5,
                     gridcolor="rgba(120,120,120,0.5)",
                     griddash="dash",
                     gridwidth=0.75,
-                    linecolor="rgba(0,0,0,1)",
+                    linecolor="black",
+                    zeroline=False,
                     row=row,
                     col=col,
                 )
+                y_common = dict(
+                    domain=_row_domain(row),
+                    title="",
+                    showticklabels=col == 1,
+                    ticks="outside",
+                    ticklen=tick_len,
+                    tickwidth=0.5,
+                    tickmode="array",
+                    linecolor="black",
+                    zeroline=False,
+                    row=row,
+                    col=col,
+                )
+                if row != 5:
+                    fig.update_yaxes(
+                        type="log",
+                        range=[
+                            np.log10(periods[-1]),
+                            np.log10(_period_axis_lower_bound(periods)),
+                        ],
+                        # Explicit decade labels: Plotly's auto labels on this axis
+                        # share one exponent ("0.1k", "0.01×10⁴").
+                        tickvals=period_tick_vals if len(period_tick_vals) >= 2 else None,
+                        ticktext=period_tick_text if len(period_tick_vals) >= 2 else None,
+                        minor=dict(
+                            ticks="outside",
+                            tickmode="array",
+                            tickvals=minor_tick_vals,
+                            tickwidth=0.5,
+                            ticklen=max(2, tick_len // 2),
+                        ),
+                        showgrid=False,
+                        **y_common,
+                    )
+                    if len(period_tick_vals) < 2:
+                        fig.update_yaxes(tickmode="auto", row=row, col=col)
+                else:
+                    fig.update_yaxes(
+                        type="linear",
+                        range=rms_range,
+                        tickvals=rms_tick_vals,
+                        ticktext=rms_tick_text,
+                        showgrid=True,
+                        gridcolor="rgba(120,120,120,0.5)",
+                        griddash="dash",
+                        gridwidth=0.75,
+                        **y_common,
+                    )
 
-            markers_y = _station_marker_period(periods)
-            if row == 5:
-                markers_y = np.max(rms_data["rms_range"]) - 0.5
-            if col in col_mapping.values():
-
+                markers_y = rms_marker if row == 5 else _station_marker_period(periods)
                 fig.add_hline(
                     y=markers_y,
                     line_dash="solid",
@@ -3757,27 +4304,25 @@ def create_multiple_pseudo_sections_plotly(
                     row=row,
                     col=col,
                 )
-            if row == 5 and col in col_mapping.values():
+                # Frame sides end at the station line, not at the top of the axis.
+                x_domain_ref, y_domain_ref = _subplot_domain_refs(fig, row, col)
+                y_axis = fig.get_subplot(row, col).yaxis
+                low, high = (float(value) for value in y_axis.range)
+                marker = np.log10(markers_y) if y_axis.type == "log" else markers_y
+                top = float(np.clip((marker - low) / (high - low), 0.0, 1.0))
+                _add_section_frame(fig, x_domain_ref, y_domain_ref, 0.0, top, top)
 
-                fig.add_vline(x=0, line_dash="dash", line_width=0.25, row=row, col=col)
-
-        if is_manual_profile:
-            status_msg = (
-                f"✅ Создано {len(params_list)} heatmap'ов в одном графике; "
-                f"пунктов МТЗ в коридоре: {len(ordered_model_stations)}"
-            )
-        else:
-            status_msg = f"✅ Создано {len(params_list)} heatmap'ов в одном графике"
-        if diagnostic_messages:
-            status_msg = "\n".join([status_msg, *diagnostic_messages])
-        logger.info(status_msg)
+        # Success needs no message; only station-matching warnings are returned.
+        status_msg = "\n".join(diagnostic_messages)
+        if status_msg:
+            logger.info(status_msg)
 
         return fig, status_msg
 
     except Exception as e:
         import traceback
 
-        error_msg = f"❌ Ошибка создания multiple heatmaps: {str(e)}"
+        error_msg = f"❌ Ошибка построения псевдоразрезов: {str(e)}"
         logger.error(error_msg)
         traceback.print_exc()
         return None, error_msg

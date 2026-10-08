@@ -318,10 +318,11 @@ def _polygon_area(vertices: np.ndarray) -> float:
         return 0.0
     x_values = vertices[:, 0]
     y_values = vertices[:, 1]
+    # Same arrays as np.roll(values, -1), without its per-call overhead (hot path).
     return 0.5 * abs(
         float(
-            np.dot(x_values, np.roll(y_values, -1))
-            - np.dot(y_values, np.roll(x_values, -1))
+            np.dot(x_values, np.concatenate((y_values[1:], y_values[:1])))
+            - np.dot(y_values, np.concatenate((x_values[1:], x_values[:1])))
         )
     )
 

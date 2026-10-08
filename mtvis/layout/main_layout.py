@@ -174,17 +174,30 @@ def _build_clip_km_block():
     )
 
 
+_UPLOAD_ICONS = {
+    "model": "lucide:box",
+    "observed": "lucide:chart-scatter",
+    "modelled": "lucide:chart-line",
+}
+
+
 def _upload_button(component_id, label, extensions, accept, multiple, tone):
     return dcc.Upload(
         id=component_id,
         multiple=multiple,
         accept=accept,
         children=dmc.Button(
-            [html.Span(className="vis-load-dot"), label],
+            label,
+            leftSection=DashIconify(
+                icon=_UPLOAD_ICONS[tone], width=16, className="vis-load-icon"
+            ),
+            rightSection=html.Span(
+                [html.Span(ext.strip()) for ext in extensions.split("·")],
+                className="vis-load-formats",
+            ),
             variant="default",
             fullWidth=True,
             justify="space-between",
-            rightSection=html.Span(extensions, className="vis-load-ext"),
             # Colours: mtvis/assets/visualization_tab.css
             className=f"vis-load-btn vis-load-btn--{tone}",
         ),
@@ -224,6 +237,7 @@ def build_app_layout(
     make_padding_block_editor_rows,
     create_empty_mesh_slice_figure,
     labels=None,
+    pseudo_section_tab_layout=None,
 ):
     labels = labels or {}
 
@@ -997,7 +1011,7 @@ def build_app_layout(
                         {"label": _label("axes_mode_native", "VTK"), "value": "native"},
                         {"label": _label("axes_mode_off", "Не показывать"), "value": "off"},
                     ],
-                    value="facing",
+                    value="native",
                     clearable=False,
                     allowDeselect=False,
                 ),
@@ -1066,7 +1080,6 @@ def build_app_layout(
                         ),
                         _checkbox("vtk-native-axis-grid", "show", _label("axis_grid", "Координатная сетка"), checked=True),
                     ],
-                    style={"display": "none"},
                 ),
                 _axis_settings_block(
                     "vtk-facing-axis-settings",
@@ -1135,6 +1148,7 @@ def build_app_layout(
                         _checkbox("vtk-facing-axis-grid", "show", _label("axis_grid", "Координатная сетка"), checked=True),
                         _checkbox("vtk-facing-axis-front-edges", "show", _label("axis_front_edges", "Передние ребра рамки"), checked=True),
                     ],
+                    style={"display": "none"},
                 ),
                 html.Div(
                     [
@@ -2426,16 +2440,7 @@ def build_app_layout(
                         ),
                         dmc.TabsPanel(
                             value="2d-slices",
-                            children=[
-                                dmc.Button(
-                                    "Создать Heatmap профиля",
-                                    id="create-profile-heatmap-button",
-                                    variant="filled",
-                                    size="sm",
-                                    style={"width": "100%", "margin-bottom": "15px"},
-                                ),
-                                slice_tab_layout,
-                            ],
+                            children=slice_tab_layout,
                         ),
                         dmc.TabsPanel(
                             value="model-building",
@@ -4185,151 +4190,7 @@ def build_app_layout(
                         ),
                         dmc.TabsPanel(
                             value="pseudo-section",
-                            children=[
-                                dmc.Flex(
-                                    [
-                                        dmc.Button(
-                                            "Создать псевдоразрезы",
-                                            id="create-pseudo-section-button",
-                                            variant="filled",
-                                            size="sm",
-                                            style={
-                                                "width": "100%",
-                                                "margin-bottom": "15px",
-                                            },
-                                        ),
-                                        dmc.Grid(
-                                            [
-                                                dmc.GridCol(
-                                                    [
-                                                        html.Div(
-                                                            id="pseudo-section-container",
-                                                            style={
-                                                                "width": "100%",
-                                                                "min-height": "600px",
-                                                                "border": (
-                                                                    "1px dashed #ccc"
-                                                                    if True
-                                                                    else None
-                                                                ),
-                                                            },
-                                                        ),
-                                                    ],
-                                                    span={"base": 12, "md": 11, "lg": 11},
-                                                ),
-                                                dmc.GridCol(
-                                                    [
-                                                        dmc.Flex(
-                                                            [
-                                                                dmc.Checkbox(
-                                                                    id="rms-checkbox",
-                                                                    label="Кобинация Rho/Ph + RMS",
-                                                                    checked=False,
-                                                                    color="blue",
-                                                                ),
-                                                                dmc.NumberInput(
-                                                                    id="rho-pseudo-min",
-                                                                    label="Rho min",
-                                                                    step=1,
-                                                                    debounce=500,
-                                                                    allowDecimal=True,
-                                                                    w="100%",
-                                                                ),
-                                                                dmc.NumberInput(
-                                                                    id="rho-pseudo-max",
-                                                                    label="Rho max",
-                                                                    step=1,
-                                                                    debounce=500,
-                                                                    allowDecimal=True,
-                                                                    w="100%",
-                                                                ),
-                                                                dmc.NumberInput(
-                                                                    id="phase-pseudo-min",
-                                                                    label="Phase min",
-                                                                    step=1,
-                                                                    debounce=500,
-                                                                    allowDecimal=True,
-                                                                    w="100%",
-                                                                ),
-                                                                dmc.NumberInput(
-                                                                    id="phase-pseudo-max",
-                                                                    label="Phase max",
-                                                                    step=1,
-                                                                    debounce=500,
-                                                                    allowDecimal=True,
-                                                                    w="100%",
-                                                                ),
-                                                                dmc.NumberInput(
-                                                                    id="rho-diff-pseudo-min",
-                                                                    label="Rho diff min",
-                                                                    step=0.1,
-                                                                    debounce=500,
-                                                                    allowDecimal=True,
-                                                                    w="100%",
-                                                                ),
-                                                                dmc.NumberInput(
-                                                                    id="rho-diff-pseudo-max",
-                                                                    label="Rho diff max",
-                                                                    step=0.1,
-                                                                    debounce=500,
-                                                                    allowDecimal=True,
-                                                                    w="100%",
-                                                                ),
-                                                                dmc.NumberInput(
-                                                                    id="phase-diff-pseudo-min",
-                                                                    label="Phase diff min",
-                                                                    step=1,
-                                                                    debounce=500,
-                                                                    allowDecimal=True,
-                                                                    w="100%",
-                                                                ),
-                                                                dmc.NumberInput(
-                                                                    id="phase-diff-pseudo-max",
-                                                                    label="Phase diff max",
-                                                                    step=1,
-                                                                    debounce=500,
-                                                                    allowDecimal=True,
-                                                                    w="100%",
-                                                                ),
-                                                                dmc.Checkbox(
-                                                                    id="type-rms-checkbox",
-                                                                    label="RMS как среднее арифетическое",
-                                                                    checked=False,
-                                                                    color="blue",
-                                                                ),
-                                                                dmc.NumberInput(
-                                                                    id="rms-min",
-                                                                    label="Rms min",
-                                                                    step=0.5,
-                                                                    debounce=500,
-                                                                    value=0,
-                                                                    allowDecimal=True,
-                                                                    w="100%",
-                                                                ),
-                                                                dmc.NumberInput(
-                                                                    id="rms-max",
-                                                                    label="Rms max",
-                                                                    step=0.5,
-                                                                    debounce=500,
-                                                                    value=5,
-                                                                    allowDecimal=True,
-                                                                    w="100%",
-                                                                ),
-                                                            ],
-                                                            direction="column",
-                                                            gap="md",
-                                                        )
-                                                    ],
-                                                    span={"base": 12, "md": 1, "lg": 1},
-                                                ),
-                                            ],
-                                            gutter="xl",
-                                            align="stretch",
-                                        ),
-                                    ],
-                                    direction="column",
-                                )
-                            ],
+                            children=pseudo_section_tab_layout,
                         ),
                     ],
                 )

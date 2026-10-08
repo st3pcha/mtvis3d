@@ -5,6 +5,7 @@ import dash_mantine_components as dmc
 from dash import Input, Output, State, ctx, dcc, html, no_update
 
 from mtvis.callbacks.visualization_callbacks import _pick_profile_dataset
+from mtvis.sections_plotting import _profile_heatmap_viewport_from_relayout
 
 
 def register_analysis_callbacks(
@@ -263,20 +264,52 @@ def register_analysis_callbacks(
         return round(float(max_depth), 1)
 
     @app.callback(
-        Output("profile-heatmap-container", "children"),
+        Output("slice-raster-settings", "style"),
+        [
+            Input("model-file-info", "children"),
+            Input("vis-load-status", "children"),
+        ],
+    )
+    def toggle_slice_raster_settings(_model_file_info, _vis_load_status):
+        # The raster size applies only to the FEMTIC tetra/DHexa section.
+        dataset = get_runtime_state()["cache_dataset"]
+        is_unstructured = dataset is not None and dataset.IsA("vtkUnstructuredGrid")
+        return {} if is_unstructured else {"display": "none"}
+
+    @app.callback(
+        [
+            Output("profile-heatmap-container", "children"),
+            Output("profile-heatmap-viewport", "data"),
+            Output("slice-auto-color-range", "data"),
+            Output("slice-value-min", "placeholder"),
+            Output("slice-value-max", "placeholder"),
+        ],
         [
             Input("create-profile-heatmap-button", "n_clicks"),
             Input("slice-value-min", "value"),
             Input("slice-value-max", "value"),
             Input("slice-max-depth", "value"),
             Input("slice-hide-air-cells", "checked"),
-            Input("slice-equal-axis-scale", "checked"),
+            Input("slice-vertical-exaggeration", "value"),
+            Input("slice-section-height", "value"),
+            Input("slice-colorbar-length", "value"),
             Input("colorscale-stops", "data"),
             Input("colorscale-name", "value"),
             Input("invert-colors", "checked"),
             Input("active-profile-store", "data"),
+            Input("slice-raster-width", "value"),
+            Input("slice-raster-height", "value"),
+            Input("slice-font-size", "value"),
+            Input("slice-font-family", "value"),
+            Input("slice-legend-layout", "value"),
+            Input("slice-station-size", "value"),
+            Input("slice-direction-show", "checked"),
+            Input("slice-direction-left", "value"),
+            Input("slice-direction-right", "value"),
             Input("profile-heatmap-graph", "relayoutData", allow_optional=True),
         ],
+        State("profile-heatmap-viewport", "data"),
+        State("slice-auto-color-range", "data"),
     )
     def create_heatmap_callback(
         n_clicks,
@@ -284,22 +317,62 @@ def register_analysis_callbacks(
         val_max,
         max_depth,
         hide_air_cells,
-        equal_axis_scale,
+        vertical_exaggeration,
+        section_height,
+        colorbar_length,
         stops,
         cmap_name,
         invert,
         active_profile,
+        raster_width,
+        raster_height,
+        font_size,
+        font_family,
+        legend_layout,
+        station_size,
+        show_direction,
+        direction_left,
+        direction_right,
         relayout_data,
+        stored_viewport,
+        stored_auto_range,
     ):
+        unchanged = (no_update, no_update, no_update)
         if n_clicks is None or n_clicks == 0:
-            return ""
+            return "", None, *unchanged
+
+        # Resizes (the figure fit, the window) send relayoutData without axis
+        # ranges: nothing to redraw, and the last zoom must stay in effect.
+        # Dash may deliver such a resize together with another change (e.g. a
+        # new profile): that one must still redraw.
+        triggers = set(ctx.triggered_prop_ids)
+        if "profile-heatmap-graph.relayoutData" in triggers:
+            if _profile_heatmap_viewport_from_relayout(relayout_data) is not None:
+                stored_viewport = relayout_data
+            elif triggers == {"profile-heatmap-graph.relayoutData"}:
+                return no_update, no_update, *unchanged
 
         state = get_runtime_state()
         if state["cache_dataset"] is None:
-            return dmc.Alert("❌ Загрузите модель", color="red")
+            return dmc.Alert("❌ Загрузите модель", color="red"), no_update, *unchanged
+
+        # Empty field (None or "") = from the section. A non-positive value:
+        # keep the current section while typing.
+        val_min = None if val_min == "" else val_min
+        val_max = None if val_max == "" else val_max
+        if not all(
+            value is None or (isinstance(value, (int, float)) and value > 0)
+            for value in (val_min, val_max)
+        ):
+            if ctx.triggered_id == "create-profile-heatmap-button":
+                return dmc.Alert(
+                    "❌ Сопротивление на шкале должно быть больше нуля",
+                    color="red",
+                ), no_update, *unchanged
+            return no_update, no_update, *unchanged
 
         try:
-            logger.info(f"[Heatmap update] Min={val_min:.3f}, Max={val_max:.3f}")
+            logger.info(f"[Heatmap update] Min={val_min}, Max={val_max}")
             logger.info(f"[Heatmap update] Color nodes: {stops}")
 
             cmap = get_custom_color_map(
@@ -308,24 +381,55 @@ def register_analysis_callbacks(
                 invert=bool(invert),
             )
 
-            reset_viewport = ctx.triggered_id in {
-                "create-profile-heatmap-button",
-                "slice-max-depth",
-                "active-profile-store",
-            }
+            if triggers & {
+                "create-profile-heatmap-button.n_clicks",
+                "slice-max-depth.value",
+                "active-profile-store.data",
+            }:
+                stored_viewport = None
+
+            # A zoomed section is rasterized over the visible part only: its
+            # empty bounds come from the last full section, not from the zoom.
+            color_range = [val_min, val_max]
+            if stored_viewport is not None and stored_auto_range:
+                color_range = [
+                    stored_auto_range[0] if val_min is None else val_min,
+                    stored_auto_range[1] if val_max is None else val_max,
+                ]
 
             fig, status_msg = create_profile_heatmap_plotly(
                 max_depth_auto=max_depth in (None, ""),
                 max_depth=max_depth,
-                color_range=[val_min, val_max],
+                color_range=color_range,
                 colorscale=cmap,
                 active_profile=active_profile,
                 hide_air_cells=bool(hide_air_cells),
-                equal_axis_scale=bool(equal_axis_scale),
-                viewport=None if reset_viewport else relayout_data,
+                # Empty exaggeration field: stretch the section over the panel.
+                equal_axis_scale=vertical_exaggeration not in (None, ""),
+                vertical_exaggeration=vertical_exaggeration,
+                section_height=section_height,
+                colorbar_length=colorbar_length,
+                viewport=stored_viewport,
+                raster_size=(raster_width, raster_height),
+                font_size=font_size,
+                font_family=font_family,
+                legend_layout=legend_layout,
+                station_size=station_size,
+                show_direction=show_direction,
+                direction_left=direction_left,
+                direction_right=direction_right,
             )
 
             if fig is not None:
+                auto_range = (fig.layout.meta or {}).get("autoColorRange")
+                if auto_range:
+                    auto_outputs = (
+                        auto_range,
+                        f"авто: {auto_range[0]:g}",
+                        f"авто: {auto_range[1]:g}",
+                    )
+                else:
+                    auto_outputs = unchanged
                 return html.Div(
                     [
                         dcc.Graph(
@@ -341,22 +445,49 @@ def register_analysis_callbacks(
                                     "scale": 6,
                                 }
                             },
-                            style={"width": "100%", "height": "70%"},
+                            style={"width": "100%", "height": "100%"},
                         )
                     ],
-                    key=f"profile-{fig.layout.uirevision}",
+                    # A new colorbar orientation needs a fresh plot: Plotly.react
+                    # does not redraw it cleanly in place.
+                    key=f"profile-{fig.layout.uirevision}-{fig.data[0].colorbar.orientation}",
                     style={"width": "100%", "height": "100%"},
-                )
-            return dmc.Alert(status_msg, color="red")
+                ), stored_viewport, *auto_outputs
+            return dmc.Alert(status_msg, color="red"), stored_viewport, *unchanged
 
         except Exception as error:
-            return dmc.Alert(f"❌ Ошибка: {str(error)}", color="red")
+            return dmc.Alert(f"❌ Ошибка: {str(error)}", color="red"), no_update, *unchanged
+
+    # The figure is sized to the free space of its panel at the click.
+    app.clientside_callback(
+        """
+        function(nClicks) {
+            if (!nClicks) {
+                return window.dash_clientside.no_update;
+            }
+            const panel = document.getElementById("pseudo-tab-container-left");
+            if (!panel) {
+                return {n: nClicks, width: null, height: null};
+            }
+            const style = window.getComputedStyle(panel);
+            const padX = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+            const padY = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+            return {
+                n: nClicks,
+                width: Math.floor(panel.clientWidth - padX),
+                height: Math.floor(panel.clientHeight - padY),
+            };
+        }
+        """,
+        Output("pseudo-section-request", "data"),
+        Input("create-pseudo-section-button", "n_clicks"),
+    )
 
     @app.callback(
         Output("pseudo-section-container", "children"),
         [
-            Input("create-pseudo-section-button", "n_clicks"),
-            Input("rms-checkbox", "checked"),
+            Input("pseudo-section-request", "data"),
+            Input("pseudo-misfit-mode", "value"),
             Input("rho-pseudo-min", "value"),
             Input("rho-pseudo-max", "value"),
             Input("phase-pseudo-min", "value"),
@@ -365,15 +496,29 @@ def register_analysis_callbacks(
             Input("rho-diff-pseudo-max", "value"),
             Input("phase-diff-pseudo-min", "value"),
             Input("phase-diff-pseudo-max", "value"),
-            Input("type-rms-checkbox", "checked"),
+            Input("pseudo-rms-averaging", "value"),
             Input("rms-min", "value"),
             Input("rms-max", "value"),
             Input("active-profile-store", "data"),
+            Input("pseudo-direction-show", "checked"),
+            Input("pseudo-direction-left", "value"),
+            Input("pseudo-direction-right", "value"),
+            Input("pseudo-font-family", "value"),
+            Input("pseudo-font-size", "value"),
+            Input("pseudo-title-font-size", "value"),
+            Input("pseudo-figure-width", "value"),
+            Input("pseudo-figure-height", "value"),
+            Input("pseudo-rho-colorscale", "value"),
+            Input("pseudo-rho-invert", "checked"),
+            Input("pseudo-phase-colorscale", "value"),
+            Input("pseudo-phase-invert", "checked"),
+            Input("pseudo-residual-colorscale", "value"),
+            Input("pseudo-residual-invert", "checked"),
         ],
     )
     def create_pseudo_section_callback(
-        n_clicks,
-        is_show_rms,
+        request,
+        misfit_mode,
         rho_min,
         rho_max,
         phase_min,
@@ -382,14 +527,26 @@ def register_analysis_callbacks(
         rho_diff_max,
         phase_diff_min,
         phase_diff_max,
-        is_mean,
+        rms_averaging,
         rms_min,
         rms_max,
         active_profile,
+        show_direction,
+        direction_left,
+        direction_right,
+        font_family,
+        font_size,
+        title_font_size,
+        figure_width,
+        figure_height,
+        rho_scale,
+        rho_invert,
+        phase_scale,
+        phase_invert,
+        residual_scale,
+        residual_invert,
     ):
-        color_ranges = {}
-
-        if n_clicks is None or n_clicks == 0:
+        if not isinstance(request, dict) or not request.get("n"):
             return ""
 
         state = get_runtime_state()
@@ -399,49 +556,19 @@ def register_analysis_callbacks(
         if model_data is None or obs_data is None:
             return dmc.Alert("❌ Загрузите model/obs данные", color="red")
 
-        if rho_min is not None and rho_max is not None and rho_min != "" and rho_max != "":
-            color_ranges["rho"] = [rho_min, rho_max]
-        if (
-            phase_min is not None
-            and phase_max is not None
-            and phase_min != ""
-            and phase_max != ""
+        color_ranges = {}
+        for key, low, high in (
+            ("rho", rho_min, rho_max),
+            ("phase", phase_min, phase_max),
+            ("rho_diff", rho_diff_min, rho_diff_max),
+            ("phase_diff", phase_diff_min, phase_diff_max),
         ):
-            color_ranges["phase"] = [phase_min, phase_max]
-        if (
-            rho_diff_min is not None
-            and rho_diff_max is not None
-            and rho_diff_min != ""
-            and rho_diff_max != ""
-        ):
-            color_ranges["rho_diff"] = [rho_diff_min, rho_diff_max]
-        if (
-            phase_diff_min is not None
-            and phase_diff_max is not None
-            and phase_diff_min != ""
-            and phase_diff_max != ""
-        ):
-            color_ranges["phase_diff"] = [phase_diff_min, phase_diff_max]
+            if low not in (None, "") and high not in (None, ""):
+                color_ranges[key] = [low, high]
 
         try:
-            height = 90
             rms_params_to_plot = None
-            params_to_plot = [
-                "rhoxy_o",
-                "rhoxy_m",
-                "rhoxy_diff",
-                "rhoyx_o",
-                "rhoyx_m",
-                "rhoyx_diff",
-                "phxy_o",
-                "phxy_m",
-                "phxy_diff",
-                "phyx_o",
-                "phyx_m",
-                "phyx_diff",
-            ]
-            if is_show_rms:
-                height = 115
+            if misfit_mode == "rms":
                 params_to_plot = [
                     "rhoxy_o",
                     "rhoxy_m",
@@ -454,10 +581,29 @@ def register_analysis_callbacks(
                     "rms_main",
                     "rms_add",
                 ]
+                rms_low = 0.0 if rms_min in (None, "") else float(rms_min)
+                rms_high = 5.0 if rms_max in (None, "") else float(rms_max)
+                if rms_high <= rms_low:
+                    rms_high = rms_low + 1.0
                 rms_params_to_plot = {
-                    "is_mean": is_mean,
-                    "rms_range": [rms_min, rms_max],
+                    "is_mean": rms_averaging == "mean",
+                    "rms_range": [rms_low, rms_high],
                 }
+            else:
+                params_to_plot = [
+                    "rhoxy_o",
+                    "rhoxy_m",
+                    "rhoxy_diff",
+                    "rhoyx_o",
+                    "rhoyx_m",
+                    "rhoyx_diff",
+                    "phxy_o",
+                    "phxy_m",
+                    "phxy_diff",
+                    "phyx_o",
+                    "phyx_m",
+                    "phyx_diff",
+                ]
             fig_pseudo_section, status_msg = create_multiple_pseudo_sections_plotly(
                 model_data,
                 obs_data,
@@ -465,56 +611,72 @@ def register_analysis_callbacks(
                 color_ranges,
                 rms_params_to_plot,
                 active_profile=active_profile,
+                show_direction=show_direction,
+                direction_left=direction_left,
+                direction_right=direction_right,
+                font_family=font_family,
+                font_size=font_size,
+                title_font_size=title_font_size,
+                figure_width=figure_width,
+                figure_height=figure_height,
+                container_width=request.get("width"),
+                container_height=request.get("height"),
+                rho_colorscale=get_custom_color_map(rho_scale, invert=bool(rho_invert)),
+                phase_colorscale=get_custom_color_map(phase_scale, invert=bool(phase_invert)),
+                residual_colorscale=get_custom_color_map(
+                    residual_scale, invert=bool(residual_invert)
+                ),
             )
 
-            if fig_pseudo_section is not None:
-                status_color = "yellow" if "⚠" in str(status_msg) else "green"
-                return html.Div(
-                    [
-                        dmc.Alert(
-                            status_msg,
-                            color=status_color,
-                            style={"marginBottom": "12px", "whiteSpace": "pre-line"},
-                        ),
-                        dcc.Graph(
-                            figure=fig_pseudo_section,
-                            responsive=True,
-                            style={"width": "100%", "height": f"{height}vh"},
-                            config={
-                                "toImageButtonOptions": {
-                                    "format": "png",
-                                    "filename": "mt_pseudo_sections_combined",
-                                    "width": None,
-                                    "height": None,
-                                    "scale": 6,
-                                },
-                            },
-                        )
-                    ]
-                )
-            return dmc.Alert(status_msg, color="red")
+            if fig_pseudo_section is None:
+                return dmc.Alert(status_msg, color="red", style={"whiteSpace": "pre-line"})
+            graph = dcc.Graph(
+                figure=fig_pseudo_section,
+                responsive=False,
+                style={
+                    "width": f"{fig_pseudo_section.layout.width}px",
+                    "height": f"{fig_pseudo_section.layout.height}px",
+                },
+                config={
+                    "toImageButtonOptions": {
+                        "format": "png",
+                        "filename": "mt_pseudo_sections_combined",
+                        "width": None,
+                        "height": None,
+                        "scale": 6,
+                    },
+                },
+            )
+            # Only warnings are shown; a successful build needs no message.
+            if not status_msg:
+                return graph
+            # Below the figure, so that the figure keeps the panel height.
+            return html.Div(
+                [
+                    graph,
+                    dmc.Alert(
+                        status_msg,
+                        color="yellow",
+                        style={"marginTop": "12px", "whiteSpace": "pre-line"},
+                    ),
+                ]
+            )
 
         except Exception as error:
             return dmc.Alert(f"❌ Ошибка: {str(error)}", color="red")
 
     @app.callback(
         [
-            Output("rho-diff-pseudo-min", "disabled"),
-            Output("rho-diff-pseudo-max", "disabled"),
-            Output("phase-diff-pseudo-min", "disabled"),
-            Output("phase-diff-pseudo-max", "disabled"),
-            Output("type-rms-checkbox", "disabled"),
+            Output("pseudo-residual-ranges", "style"),
+            Output("pseudo-rms-settings", "style"),
         ],
-        Input("rms-checkbox", "checked"),
+        Input("pseudo-misfit-mode", "value"),
     )
-    def pseudo_section_inputs_visibility(is_not_visible):
-        return [
-            is_not_visible,
-            is_not_visible,
-            is_not_visible,
-            is_not_visible,
-            not is_not_visible,
-        ]
+    def pseudo_section_inputs_visibility(misfit_mode):
+        hidden = {"display": "none"}
+        if misfit_mode == "rms":
+            return hidden, {}
+        return {}, hidden
 
     @app.callback(
         [
