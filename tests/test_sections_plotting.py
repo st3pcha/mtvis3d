@@ -673,8 +673,36 @@ def test_rectilinear_profile_markers_follow_local_heatmap_surface(monkeypatch):
     x_axis_range = np.asarray(figure.layout.xaxis.range, dtype=float)
     assert x_axis_range[0] <= np.min(station_x)
     assert x_axis_range[1] >= np.max(station_x)
-    assert figure.layout.margin.t == 45
-    assert not figure.layout.shapes
+    # Default: colorbar and legend right of the plot.
+    assert figure.data[0].colorbar.orientation == "v"
+    assert figure.data[0].colorbar.len == pytest.approx(0.6)
+    assert figure.layout.font.size == sections_plotting.SLICE_FONT_SIZE_DEFAULT
+    # Frame sides end at the ground, no full-height y axis lines.
+    assert figure.layout.yaxis.showline is False
+    sides = [shape for shape in figure.layout.shapes if shape.xref == "x domain"]
+    assert sorted(shape.x0 for shape in sides) == [0.0, 1.0]
+    assert all(shape.y0 == pytest.approx(7.0) for shape in sides)
+    assert all(shape.y1 == pytest.approx(0.0) for shape in sides)
+    assert figure.layout.meta["sliceFit"] == {"plotHeight": None}
+
+    exaggerated, _ = sections_plotting.create_profile_heatmap_plotly(
+        sample_distance=0.5,
+        max_depth_auto=False,
+        max_depth=7.0,
+        colorscale="Jet",
+        equal_axis_scale=True,
+        vertical_exaggeration=5,
+        section_height=400,
+        legend_layout="horizontal",
+        colorbar_length=80,
+    )
+
+    # V:H = 5: one km along the profile spans 1/5 of a km in depth.
+    assert exaggerated.layout.xaxis.scaleanchor == "y"
+    assert exaggerated.layout.xaxis.scaleratio == pytest.approx(0.2)
+    assert exaggerated.data[0].colorbar.orientation == "h"
+    assert exaggerated.data[0].colorbar.len == pytest.approx(0.8)
+    assert exaggerated.layout.meta["sliceFit"] == {"plotHeight": 400}
 
 
 def test_profile_heatmap_rejects_femtic_results_without_observe(monkeypatch):
@@ -1853,3 +1881,93 @@ def test_inversion_rms_component_bubble_maps_do_not_squeeze_right_panels():
     right_panel_width = fig.layout.xaxis4.domain[1] - fig.layout.xaxis4.domain[0]
     assert 0.8 <= map_block_width / right_panel_width <= 1.2
     assert fig.layout.yaxis.domain[0] - fig.layout.yaxis5.domain[1] < 0.08
+
+
+def test_profile_heatmap_empty_color_bounds_come_from_rounded_section_range(monkeypatch):
+    import plotly.graph_objects as go
+
+    def fake_figure(**kwargs):
+        fake_figure.color_range = kwargs["color_range"]
+        z = np.log10([[3.7, 120.0], [np.nan, 2345.0]])
+        return go.Figure(go.Heatmap(z=z, zmin=z[0, 0], zmax=np.log10(2345.0))), "ok"
+
+    monkeypatch.setattr(sections_plotting, "_create_profile_heatmap_figure", fake_figure)
+
+    figure, _ = sections_plotting.create_profile_heatmap_plotly(
+        color_range=[None, 500.0], show_direction=False
+    )
+
+    # Any empty bound: the section is built without a fixed range.
+    assert fake_figure.color_range is None
+    assert figure.layout.meta["autoColorRange"] == [3.0, 3000.0]
+    assert figure.data[0].zmin == pytest.approx(np.log10(3.0))
+    assert figure.data[0].zmax == pytest.approx(np.log10(500.0))
+
+    figure, _ = sections_plotting.create_profile_heatmap_plotly(
+        color_range=[10.0, 1000.0], show_direction=False
+    )
+    assert fake_figure.color_range == [10.0, 1000.0]
+    assert figure.layout.meta["autoColorRange"] is None
+
+
+def test_rounded_section_color_range_rounds_outward_to_one_digit():
+    rounded = sections_plotting._rounded_section_color_range
+    assert rounded(np.log10([0.37, 95.0])) == (0.3, 100.0)
+    assert rounded(np.log10([1.0, 1000.0])) == (1.0, 1000.0)
+    assert rounded(np.log10([5.0, 5.0])) == (5.0, 8.0)
+    assert rounded(np.array([np.nan])) is None
+
+
+@pytest.mark.parametrize("with_rms", [False, True])
+def test_multiple_pseudo_sections_pixel_layout(with_rms):
+    configure_runtime(
+        labels={
+            "points": "points",
+            "distance": "Distance, km",
+            "period": "Period, s",
+            "col_titles": ["Observed", "Model", "Residual"],
+            "rho_app": "rho",
+        },
+        jet_colormap="Viridis",
+        rdbl_colormap="RdBu",
+    )
+    stations = [
+        _make_station_with_impedance_periods(name, float(i), 0.0, [0.1, 1.0, 10.0])
+        for i, name in enumerate("ABC")
+    ]
+    if with_rms:
+        params = ["rhoxy_o", "rhoxy_m", "rhoyx_o", "rhoyx_m", "phxy_o", "phxy_m",
+                  "phyx_o", "phyx_m", "rms_main", "rms_add"]
+        rms = {"is_mean": False, "rms_range": [0, 5]}
+    else:
+        params = [f"{q}_{kind}" for q in ("rhoxy", "rhoyx", "phxy", "phyx")
+                  for kind in ("o", "m", "diff")]
+        rms = None
+
+    fig, status_msg = create_multiple_pseudo_sections_plotly(
+        MTDataset(stations=stations),
+        MTDataset(stations=stations),
+        params,
+        {},
+        rms,
+        container_width=900,
+        figure_height=700,
+    )
+
+    assert fig is not None, status_msg
+    assert status_msg == ""  # success is silent
+    assert (fig.layout.width, fig.layout.height) == (900, 700)
+    rows = 5 if with_rms else 4
+    cols = 2 if with_rms else 3
+    heights = set()
+    for row in range(1, rows + 1):
+        for col in range(1, cols + 1):
+            subplot = fig.get_subplot(row, col)
+            assert subplot.xaxis.showticklabels == (row == rows)
+            assert subplot.yaxis.showticklabels == (col == 1)
+            heights.add(round(subplot.yaxis.domain[1] - subplot.yaxis.domain[0], 9))
+    assert len(heights) == 1  # equal panels
+    assert sum(trace.showscale is True for trace in fig.data if trace.type == "heatmap") == (
+        2 if with_rms else 4
+    )
+

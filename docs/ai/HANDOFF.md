@@ -1,5 +1,122 @@
 # HANDOFF
 
+## Checkpoint 2026-10-05 - Pseudosections tab: pixel layout, new settings
+
+- Branch `vis-upload-buttons` (uncommitted). Tab layout moved to
+  `mtvis/layout/pseudo_section_tab_layout.py` (passed into `build_app_layout`
+  as `pseudo_section_tab_layout`, like «2D срезы»): left figure panel
+  `pseudo-tab-container-left` and right 500 px settings panel scroll separately.
+- `create_multiple_pseudo_sections_plotly` lays the figure out in px from the
+  font size (`f` labels, `h` titles): row labels, period title (annotation,
+  one per row or one shared if the panel is too low), y tick labels only in
+  column 1, x tick labels/title only in the bottom row, gaps 0.75 f, ρ/φ
+  colorbars (rows 1-2 / 3-4) right of the model column, residual colorbars on
+  the right, rotated colorbar titles (centre-anchored: edge anchors of rotated
+  annotations drift ~10 px), legend in one line at the bottom. Explicit
+  `width/height`, `autoexpand=False`. Panel width None = fill
+  `container_width` (clientside callback stores the panel width at the click in
+  `pseudo-section-request`; the server callback listens to that store, not to
+  the button). Auto ρ range rounded outward (`_rounded_section_color_range`),
+  ticks via `_nice_resistivity_colorbar_ticks` / `_nice_linear_ticks`.
+- Success returns an empty status (no alert); station-matching warnings still
+  show as a yellow alert above the figure.
+- UI: «Невязка» SegmentedControl `pseudo-misfit-mode` (`residual`/`rms`)
+  replaces `rms-checkbox`; nRMS settings and the residual colour ranges are
+  hidden per mode; colour ranges in «от/до» grids (`_clip_bounds_grid`);
+  «Оформление»: `pseudo-font-family`, `pseudo-font-size` (16),
+  `pseudo-title-font-size` (20), `pseudo-panel-width` (empty = по окну),
+  `pseudo-panel-height` (150). New labels `rho_diff`/`phase_diff` in STRINGS.
+- Verified: kaleido renders on ModEM SUNG (fit 930 px, RMS mode, 500x220 @20/26,
+  150x80 @12/14 Times); focused + full tests (1 unrelated failure in
+  test_model_building_helpers DHexa relief). Not checked in the live app
+  (clientside width, panel scroll).
+- Not changed: residual colour ranges are min..max of the data (white not
+  necessarily at 0).
+- Follow-up (same day): colorbar titles are now horizontal above the bars
+  (title top = upper panel top, bar end = lower panel bottom; zone width =
+  max(bar + tick labels, title)); text widths per character (digits 0.56 em).
+  Panel sizes replaced by figure sizes `pseudo-figure-width/height` (empty =
+  panel size at the click; the request store carries width and height).
+  «Невязка» is a RadioGroup, default `rms` («Графики nRMS» first, then
+  «Псевдоразрезы невязок»); `type-rms-checkbox` -> SegmentedControl
+  `pseudo-rms-averaging` (`rms`/`mean`, «Усреднение по периодам»). Palettes:
+  `pseudo-{rho,phase,residual}-colorscale` + `-invert` (defaults in
+  `PSEUDO_COLORSCALE_DEFAULTS` reproduce the old look; Δφ uses the residual
+  palette reversed). Settings panel 380 px. Warnings alert is below the figure.
+
+## Checkpoint 2026-10-04 - Page load "Updating..." 12 s -> 7.7 s
+
+- Measured in headless Chrome (choreographer, CDP), no model, until the tab
+  title stops being "Updating...": HEAD 12.1-12.7 s, before 00b2381 (14df745)
+  6.6-6.8 s, now 7.5-7.9 s.
+- Cause (regression, ~5-6.5 s): the native-axes/HiDPI clientside callback
+  (`vtk-native-axes-styled`) polled 50 x 100 ms for `vtk-model-surface`;
+  without a model the scene is `[]`, so it always waited out the 5 s (longer
+  while the page is busy). Fix: it returns no_update at once when the new
+  `children` tree has no component with that id; otherwise unchanged.
+- Not causes: server callbacks (63 requests, 4-25 ms each); Iconify / Carto
+  basemap fetches (blocking them changes nothing); `slice_figure_fit.js`
+  (not in the profile); axes default `native`.
+- Remaining ~5.5 s "Updating..." is the initial callback cascade (~8
+  dependent waves); CPU is mostly dash_renderer (~4.6 s self time) + react /
+  dmc / plotly rendering. It was ~5 s on 2026-09-16 too; +0.5-1 s since then
+  from 5 more initial callbacks and a bigger layout (93 vs 84 callbacks).
+- Found while checking: vtk.js objects are frozen (`Object.isFrozen(cubeAxes)`),
+  so the tick-thinning wrappers and `__mtvisTickThinning` in that callback are
+  never installed; line colour, HiDPI and font scaling do work. Not fixed.
+
+## Checkpoint 2026-10-04 - 2D section figure fits the section
+
+- Branch `vis-upload-buttons` (uncommitted). Cause of the empty space: the
+  figure was panel-sized; equal scale (`scaleanchor`, `constrain="domain"`)
+  only shrank the plot domain, while colorbar/legend stayed in paper fractions.
+- `mtvis/assets/slice_figure_fit.js`: after each draw (`plotly_afterplot`) and
+  on panel resize it reads `_fullLayout` (margins `_size`, axis ranges,
+  `scaleratio`) and sets the `#profile-heatmap-graph` box to section + margins,
+  as large as fits `#slice-tab-container-left` (object-fit: contain), or with
+  the section (plot area) height `layout.meta.sliceFit.plotHeight` from
+  «Высота разреза, px» (`slice-section-height`): same depth + V:H + height =
+  same km scale and fonts for profiles of any length (for merged figures).
+  Stretch mode (no scaleanchor) fills the panel width. Max 4 refits per 1.5 s (automargin). Modebar PNG (width/
+  height null) takes the fitted size, so it is tight.
+- UI: «Вертикальное преувеличение» (`slice-vertical-exaggeration`, default 1,
+  empty = stretch over the panel, help icon) replaces the «Равный масштаб
+  осей» checkbox; `xaxis.scaleratio = 1/V`. «Длина шкалы, %»
+  (`slice-colorbar-length`, default 60) = fraction of the plot height (right)
+  or width (top). Right layout: legend and colorbar at x=1 shifted in px
+  (`_SLICE_SIDE_GAP_PX`, legend `indentation`, colorbar `xpad`) so the bar is
+  centred under the legend symbol (20 px from the legend's left edge).
+- Frame: y axis lines are off; `_add_section_frame` draws the side lines only
+  up to the ground at the section ends (2D section) or the station line
+  (pseudosections). Full-height lines rose through air/marker strip and
+  looked like long ticks at the top corners.
+- Callback: `dcc.Store profile-heatmap-viewport` keeps the last relayoutData
+  with axis ranges; relayoutData without ranges (`{"autosize": true}` from
+  resizes) returns no_update only when it is the sole trigger (checks
+  `ctx.triggered_prop_ids`, not `triggered_id`): Dash can batch it with a
+  profile change, which must still redraw.
+- `AppRuntime.create_profile_heatmap_plotly` lists the arguments explicitly:
+  new section options must be added there too.
+- Verified: focused tests; Flask test client (autosize -> no update); the JS
+  run with plotly.js in headless Chrome on Shillong (V=1/5/20, top/right,
+  width 1000, stretch): domains ~[0,1]. Not checked in the live Dash app.
+- Known limit: a very flat section at V=1 gives a short plot, so a vertical
+  colorbar is short too; use V>1 or «Сверху».
+- Follow-up: legend `bgcolor` transparent (its white box, starting at the
+  plot edge, covered the last station and the frame once fitted). Direction
+  labels (Ю/С etc.) now sit outside the top corners (`xanchor` right/left,
+  `_SLICE_END_LABEL_GAP_PX`); the right margin is widened for the right label
+  since annotations do not drive automargin. Checked with kaleido only.
+- «Минимум, Ом·м» / «Максимум, Ом·м» (`slice-value-min/max`) are empty by
+  default = from the section: `create_profile_heatmap_plotly` builds with no
+  fixed range when a bound is None, rounds the data range outward to one
+  significant digit (`_rounded_section_color_range`: 3.7..2345 -> 3..3000),
+  fills only the empty bound(s), writes `layout.meta["autoColorRange"]`. The
+  callback shows it as the placeholders («авто: 3») and keeps it in
+  `slice-auto-color-range`; a zoomed redraw (rasterized over the visible part
+  only) reuses that stored range, so colours do not shift with the zoom.
+  Not checked end-to-end with a loaded model in the live app.
+
 ## Checkpoint 2026-09-29 - 3D axes display modes
 
 - Branch `vtk-axes-modes`. Visualization tab: radio `vtk-axes-mode`

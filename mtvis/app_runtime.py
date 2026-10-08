@@ -279,6 +279,17 @@ class AppRuntime:
         hide_air_cells=False,
         equal_axis_scale=True,
         viewport=None,
+        raster_size=None,
+        font_size=None,
+        font_family=None,
+        legend_layout=None,
+        station_size=None,
+        show_direction=True,
+        direction_left=None,
+        direction_right=None,
+        colorbar_length=None,
+        vertical_exaggeration=1.0,
+        section_height=None,
     ):
         self._sync_sections_plotting_runtime()
         return self.sections_plotting.create_profile_heatmap_plotly(
@@ -291,6 +302,17 @@ class AppRuntime:
             hide_air_cells=hide_air_cells,
             equal_axis_scale=equal_axis_scale,
             viewport=viewport,
+            raster_size=raster_size,
+            font_size=font_size,
+            font_family=font_family,
+            legend_layout=legend_layout,
+            station_size=station_size,
+            show_direction=show_direction,
+            direction_left=direction_left,
+            direction_right=direction_right,
+            colorbar_length=colorbar_length,
+            vertical_exaggeration=vertical_exaggeration,
+            section_height=section_height,
         )
 
     def estimate_profile_heatmap_max_depth(self):
@@ -305,6 +327,7 @@ class AppRuntime:
         color_ranges,
         rms_data=None,
         active_profile=None,
+        **direction_options,
     ):
         self._sync_sections_plotting_runtime()
         return self.sections_plotting.create_multiple_pseudo_sections_plotly(
@@ -314,6 +337,7 @@ class AppRuntime:
             color_ranges=color_ranges,
             rms_data=rms_data,
             active_profile=active_profile,
+            **direction_options,
         )
 
     def create_obs_curves_sections_plotly(self, obs_data, n_columns: int = 1, **kwargs):
