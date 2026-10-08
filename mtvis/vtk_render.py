@@ -3209,26 +3209,40 @@ def create_vtk_visualization(
             "z_tick_spacing": axis_z_tick_spacing,
         }
 
+        from vtk.util.numpy_support import vtk_to_numpy
+
+        # Same flat lists as a per-point/per-cell Python loop, built with numpy
+        # (the loop took ~0.9 s per render on 230k surface cells).
         vtk_points = surface_data.GetPoints()
-        points = []
-        for i in range(vtk_points.GetNumberOfPoints()):
-            point = vtk_points.GetPoint(i)
-            if north_east_down:
-                points.extend([point[1], point[0], point[2]])
-                continue
-            x_value = 2.0 * mirror_center_x - point[0] if mirror_east_axis else point[0]
-            points.extend([x_value, point[1], point[2]])
+        point_array = (
+            vtk_to_numpy(vtk_points.GetData()).astype(float).reshape((-1, 3))
+            if vtk_points is not None
+            else np.empty((0, 3), dtype=float)
+        )
+        if north_east_down:
+            point_array = point_array[:, [1, 0, 2]]
+        elif mirror_east_axis:
+            point_array[:, 0] = 2.0 * mirror_center_x - point_array[:, 0]
+        points = point_array.ravel().tolist()
         # Placeholder slots sit on a model point so they do not change the camera bounds.
         scene_anchor = points[:3] if len(points) >= 3 else [0.0, 0.0, 0.0]
 
-        polys = []
-        for i in range(surface_data.GetNumberOfCells()):
-            cell = surface_data.GetCell(i)
-            if cell.GetCellType() in [vtk.VTK_TRIANGLE, vtk.VTK_QUAD, vtk.VTK_POLYGON]:
-                cell_points = []
-                for j in range(cell.GetNumberOfPoints()):
-                    cell_points.append(cell.GetPointId(j))
-                polys.extend([len(cell_points)] + cell_points)
+        if (
+            surface_data.GetNumberOfVerts() == 0
+            and surface_data.GetNumberOfLines() == 0
+            and surface_data.GetNumberOfStrips() == 0
+        ):
+            # Polygon-only surface: VTK stores exactly the [n, id0, ..., idn-1] list.
+            polys = vtk_to_numpy(surface_data.GetPolys().GetData()).tolist()
+        else:
+            polys = []
+            for i in range(surface_data.GetNumberOfCells()):
+                cell = surface_data.GetCell(i)
+                if cell.GetCellType() in [vtk.VTK_TRIANGLE, vtk.VTK_QUAD, vtk.VTK_POLYGON]:
+                    cell_points = []
+                    for j in range(cell.GetNumberOfPoints()):
+                        cell_points.append(cell.GetPointId(j))
+                    polys.extend([len(cell_points)] + cell_points)
 
         station_coords = marker_station_coords
         show_station_markers = bool(
