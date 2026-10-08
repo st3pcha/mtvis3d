@@ -2428,7 +2428,7 @@ def build_app_layout(
                             value="2d-slices",
                             children=[
                                 dmc.Button(
-                                    "Создать Heatmap профиля",
+                                    "Построить разрез",
                                     id="create-profile-heatmap-button",
                                     variant="filled",
                                     size="sm",
