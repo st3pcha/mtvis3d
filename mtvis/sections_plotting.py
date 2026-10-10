@@ -1402,6 +1402,15 @@ def _ordered_stations_along_polyline(
     return ordered_stations, ordered_coords, ordered_chainages, ordered_offsets
 
 
+def count_stations_in_profile_corridor(dataset: MTDataset, active_profile: Any) -> int:
+    """Stations the 2D slice and pseudosections would take for this drawn profile."""
+    profile_points_2d, corridor_width_km = _normalize_active_profile(active_profile)
+    ordered_stations, *_ = _ordered_stations_along_polyline(
+        dataset, profile_points_2d, corridor_width_km=corridor_width_km
+    )
+    return len(ordered_stations)
+
+
 def _resolve_heatmap_profile_context(
     dataset: MTDataset,
     active_profile: Any = None,

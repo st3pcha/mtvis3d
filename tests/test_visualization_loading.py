@@ -4,11 +4,23 @@ import threading
 
 import dash
 import numpy as np
+import pyvista as pv
 from dash import html
 
 from mtvis import io_parsers, sections_plotting, vtk_render
-from mtvis.app_runtime import AppRuntime
-from mtvis.callbacks.visualization_callbacks import register_visualization_callbacks
+from mtvis.app_runtime import (
+    REMOVE_DATA_ALWAYS,
+    REMOVE_DATA_IF_OTHER_SIZE,
+    REMOVE_DATA_NEVER,
+    AppRuntime,
+)
+from mtvis.callbacks.analysis_callbacks import _values_kept_by_label
+from mtvis.callbacks.visualization_callbacks import (
+    _data_removal_status,
+    _profile_lost_by_new_data,
+    _should_refit_vtk_camera,
+    register_visualization_callbacks,
+)
 from mtvis.mt_data_structures import MTDataset, StationData
 
 RHO_TEXT = "\n".join(
@@ -60,9 +72,10 @@ def test_commit_writes_only_loaded_slot_of_overlapping_loads():
     obs_ticket = runtime.begin_load()
     obs = io_parsers.read_modem_content(OBS_TEXT, source_name="obs.dat", units="km")
 
-    assert runtime.commit_loaded_slots(obs_ticket, {"obs": (obs, "obs.dat")}) == {"obs"}
+    assert runtime.commit_loaded_slots(obs_ticket, {"obs": (obs, "obs.dat")}).committed == {"obs"}
     grid = io_parsers.load_rho_content(RHO_TEXT, source_name="model.rho")
-    assert runtime.commit_loaded_slots(grid_ticket, {"grid": (grid, "model.rho")}) == {"grid"}
+    result = runtime.commit_loaded_slots(grid_ticket, {"grid": (grid, "model.rho")})
+    assert result.committed == {"grid"}
 
     state = runtime.get_runtime_state()
     assert state["cache_dataset"] is grid
@@ -77,7 +90,7 @@ def test_load_started_before_clear_is_discarded():
     runtime.clear_loaded_state()
 
     grid = io_parsers.load_rho_content(RHO_TEXT, source_name="model.rho")
-    assert runtime.commit_loaded_slots(ticket, {"grid": (grid, "model.rho")}) == set()
+    assert runtime.commit_loaded_slots(ticket, {"grid": (grid, "model.rho")}).committed == set()
     assert runtime.get_runtime_state()["cache_dataset"] is None
 
 
@@ -88,8 +101,8 @@ def test_later_started_load_of_same_slot_wins():
     first = io_parsers.read_modem_content(OBS_TEXT, source_name="a.dat", units="km")
     second = io_parsers.read_modem_content(OBS_TEXT, source_name="b.dat", units="km")
 
-    assert runtime.commit_loaded_slots(newer, {"obs": (second, "b.dat")}) == {"obs"}
-    assert runtime.commit_loaded_slots(older, {"obs": (first, "a.dat")}) == set()
+    assert runtime.commit_loaded_slots(newer, {"obs": (second, "b.dat")}).committed == {"obs"}
+    assert runtime.commit_loaded_slots(older, {"obs": (first, "a.dat")}).committed == set()
     assert runtime.get_runtime_state()["obs_data"] is second
 
 
@@ -178,20 +191,32 @@ class _LoadApp:
             load_ws_content=io_parsers.load_ws_content,
             load_rho_content=blocking_load_rho_content,
             read_modem_content=io_parsers.read_modem_content,
-            create_vtk_visualization=self.runtime.create_vtk_visualization,
+            create_vtk_visualization=self._record_vtk_call,
         )
-        self.output_key, self.spec = next(
-            (key, spec)
-            for key, spec in self.app.callback_map.items()
-            if "vis-load-status.children" in key
-        )
+        self.vtk_calls = []
 
-    def upload(self, upload_id, text, filename):
+    def _record_vtk_call(self, dataset, **kwargs):
+        self.vtk_calls.append(kwargs)
+        return self.runtime.create_vtk_visualization(dataset, **kwargs)
+
+    def upload(self, upload_id, text, filename, extra_values=None):
         values = {
             (upload_id, "contents"): _payload(text),
             (upload_id, "filename"): filename,
             ("vis-file-axis-order", "value"): "north_east",
+            **(extra_values or {}),
         }
+        return self.call("loaded-grid-size-version.data", values, f"{upload_id}.contents")
+
+    def call(self, output_marker, values, changed_prop):
+        """POST one callback: output key contains ``output_marker``, input ``changed_prop``."""
+        component_id, prop = changed_prop.split(".", 1)
+        output_key, spec = next(
+            (key, spec)
+            for key, spec in self.app.callback_map.items()
+            if output_marker in key
+            and {"id": component_id, "property": prop} in spec["inputs"]
+        )
 
         def with_values(items):
             return [
@@ -200,15 +225,15 @@ class _LoadApp:
             ]
 
         outputs = []
-        for part in self.output_key.strip(".").split("..."):
+        for part in output_key.strip(".").split("..."):
             component_id, prop = part.split(".", 1)
             outputs.append({"id": component_id, "property": prop})
         body = {
-            "output": self.output_key,
+            "output": output_key,
             "outputs": outputs,
-            "inputs": with_values(self.spec["inputs"]),
-            "state": with_values(self.spec["state"]),
-            "changedPropIds": [f"{upload_id}.contents"],
+            "inputs": with_values(spec["inputs"]),
+            "state": with_values(spec["state"]),
+            "changedPropIds": [changed_prop],
         }
         return self.app.server.test_client().post("/_dash-update-component", json=body)
 
@@ -264,3 +289,313 @@ def test_grid_upload_started_before_clear_is_discarded():
 
     assert responses[0].status_code == 204
     assert load_app.runtime.get_runtime_state()["cache_dataset"] is None
+
+
+# --- Stage 4: «При загрузке модели удалять наблюденные и модельные данные» -------
+
+def _grid(x_edges=(0.0, 1.0, 2.0)):
+    return pv.RectilinearGrid(
+        np.asarray(x_edges, dtype=float), np.array([0.0, 1.0]), np.array([0.0, 1.0])
+    )
+
+
+def _commit(runtime, slot, data, ticket=None, remove_data=REMOVE_DATA_IF_OTHER_SIZE):
+    return runtime.commit_loaded_slots(
+        ticket or runtime.begin_load(), {slot: (data, f"{slot}.file")}, remove_data=remove_data
+    )
+
+
+def _obs(*names_xy):
+    return MTDataset(stations=[_station(name, x, y) for name, x, y in names_xy])
+
+
+def test_remove_data_only_for_model_of_other_size():
+    runtime = _runtime()
+    _commit(runtime, "obs", _obs(("A", 0.5, 0.5)))
+    first = _commit(runtime, "grid", _grid())
+    assert first.removed == [] and first.grid_resized  # first model: nothing to compare
+
+    _commit(runtime, "mod", _obs(("A", 0.5, 0.5)))
+    same = _commit(runtime, "grid", _grid(x_edges=(0.0, 1.0, 2.0)))
+    assert same.removed == [] and not same.grid_resized
+    version_before = runtime.get_runtime_state()["data_version"]
+
+    other = _commit(runtime, "grid", _grid(x_edges=(0.0, 5.0, 9.0)))
+    assert other.removed == ["obs", "mod"] and other.grid_resized
+    state = runtime.get_runtime_state()
+    assert state["obs_data"] is None and state["model_data"] is None
+    assert state["loaded_obs_dat_name"] is None
+    assert state["file_info"]["obs"] is None and state["file_info"]["mod"] is None
+    assert state["data_from_other_grid"] == []
+    # Dependent views see the removal through the version counters.
+    assert state["data_version"]["obs"] != version_before["obs"]
+    assert state["data_version"]["mod"] != version_before["mod"]
+
+
+def test_remove_data_never_and_always():
+    runtime = _runtime()
+    _commit(runtime, "grid", _grid())
+    _commit(runtime, "obs", _obs(("A", 0.5, 0.5)))
+    kept = _commit(runtime, "grid", _grid(x_edges=(0.0, 5.0, 9.0)), remove_data=REMOVE_DATA_NEVER)
+    assert kept.removed == [] and kept.grid_resized
+    assert runtime.get_runtime_state()["data_from_other_grid"] == ["obs"]
+
+    removed = _commit(
+        runtime, "grid", _grid(x_edges=(0.0, 5.0, 9.0)), remove_data=REMOVE_DATA_ALWAYS
+    )
+    assert removed.removed == ["obs"] and not removed.grid_resized
+    assert runtime.get_runtime_state()["obs_data"] is None
+
+
+def test_remove_data_keeps_data_loaded_while_model_parses():
+    runtime = _runtime()
+    _commit(runtime, "grid", _grid())
+    _commit(runtime, "mod", _obs(("A", 0.5, 0.5)))
+
+    grid_ticket = runtime.begin_load()
+    fresh_mod = _obs(("B", 0.5, 0.5))
+    _commit(runtime, "mod", fresh_mod)  # loaded while the model parses
+    result = _commit(runtime, "grid", _grid(x_edges=(0.0, 5.0, 9.0)), ticket=grid_ticket)
+
+    assert result.removed == []
+    assert runtime.get_runtime_state()["model_data"] is fresh_mod
+
+    # Data loaded before the model load are removed, and a load of that slot
+    # started before the model is refused when it finishes later.
+    runtime = _runtime()
+    _commit(runtime, "grid", _grid())
+    _commit(runtime, "obs", _obs(("A", 0.5, 0.5)))
+    stale_obs_ticket = runtime.begin_load()
+    result = _commit(runtime, "grid", _grid(x_edges=(0.0, 5.0, 9.0)))
+    assert result.removed == ["obs"]
+    late = _commit(runtime, "obs", _obs(("A", 0.5, 0.5)), ticket=stale_obs_ticket)
+    assert late.committed == set()
+    assert runtime.get_runtime_state()["obs_data"] is None
+
+
+def test_data_removal_status_texts():
+    assert _data_removal_status(["obs", "mod"], REMOVE_DATA_IF_OTHER_SIZE, False, False) == [
+        "Наблюденные и модельные данные удалены: модель другого размера"
+    ]
+    assert _data_removal_status(["mod"], REMOVE_DATA_ALWAYS, True, True) == [
+        "Модельные данные удалены при загрузке модели",
+        "файлы сходимости удалены",
+        "профиль удален",
+    ]
+    assert _data_removal_status(["obs"], REMOVE_DATA_IF_OTHER_SIZE, False, False) == [
+        "Наблюденные данные удалены: модель другого размера"
+    ]
+
+
+def test_profile_lost_only_when_new_data_leave_its_corridor():
+    profile = {
+        "points": [{"x": 0.0, "y": 0.0}, {"x": 10.0, "y": 0.0}],
+        "corridor_width_km": 2.0,
+    }
+    same_project = _obs(("A", 1.0, 0.5), ("B", 5.0, -0.5), ("C", 9.0, 30.0))
+    other_project = _obs(("X", 1.0, 50.0), ("Y", 5.0, 0.2))
+    assert not _profile_lost_by_new_data(profile, [same_project])
+    assert _profile_lost_by_new_data(profile, [other_project])
+    assert _profile_lost_by_new_data(profile, [same_project, other_project])
+    assert not _profile_lost_by_new_data({"points": [], "corridor_width_km": 2.0}, [other_project])
+
+
+RHO_OTHER_SIZE_TEXT = RHO_TEXT.replace("1000 2000", "1000 5000")
+PROFILE_ON_OBS = {
+    "points": [{"x": 0.0, "y": 0.0}, {"x": 1.0, "y": 1.0}],
+    "corridor_width_km": 5.0,
+}
+
+
+def test_model_of_other_size_removes_data_profile_and_log_in_load_response():
+    load_app = _LoadApp()
+    load_app.release_grid.set()
+    load_app.upload("vis-grid-upload", RHO_TEXT, "model.rho")
+    load_app.upload("vis-obs-dat-upload", OBS_TEXT, "observe.dat")
+
+    extra = {
+        ("vis-load-remove-data", "value"): REMOVE_DATA_IF_OTHER_SIZE,
+        ("active-profile-store", "data"): PROFILE_ON_OBS,
+        ("nlcg-log-upload", "filename"): ["run.log"],
+    }
+    same = load_app.upload("vis-grid-upload", RHO_TEXT, "model_iter2.rho", extra)
+    response = same.get_json()["response"]
+    assert "active-profile-store" not in response and "nlcg-log-upload" not in response
+    assert load_app.runtime.get_runtime_state()["obs_data"] is not None
+
+    other = load_app.upload("vis-grid-upload", RHO_OTHER_SIZE_TEXT, "other.rho", extra)
+    response = other.get_json()["response"]
+    assert load_app.runtime.get_runtime_state()["obs_data"] is None
+    assert response["active-profile-store"]["data"]["points"] == []
+    assert response["nlcg-log-upload"] == {"contents": None, "filename": None}
+    assert response["vis-load-status"]["children"]["props"]["children"] == (
+        "Наблюденные данные удалены: модель другого размера; "
+        "файлы сходимости удалены; профиль удален"
+    )
+
+
+def test_obs_of_other_project_removes_profile():
+    load_app = _LoadApp()
+    extra = {("active-profile-store", "data"): PROFILE_ON_OBS}
+    near = load_app.upload("vis-obs-dat-upload", OBS_TEXT, "observe.dat", extra)
+    assert "active-profile-store" not in near.get_json()["response"]
+
+    far_text = OBS_TEXT.replace(" 100 200 0 ", " 90000 90000 0 ").replace(
+        " 300 400 0 ", " 95000 95000 0 "
+    )
+    far = load_app.upload("vis-obs-dat-upload", far_text, "observe.dat", extra)
+    response = far.get_json()["response"]
+    assert response["active-profile-store"]["data"]["points"] == []
+    assert response["vis-load-status"]["children"]["props"]["children"] == (
+        "Профиль удален: в его коридоре меньше 2 пунктов новых данных"
+    )
+
+
+# --- Stage 4: grid-dependent settings (group A) -----------------------------------
+
+def test_grid_dependent_settings_reset_only_for_model_of_other_size():
+    load_app = _LoadApp()
+    load_app.release_grid.set()
+    first = load_app.upload("vis-grid-upload", RHO_TEXT, "model.rho").get_json()["response"]
+    assert first["loaded-grid-size-version"]["data"] == 1
+    assert first["clip-x-start"]["value"] == 0
+    assert "value" in first["color-range-slider"]
+
+    keep = {("vis-load-remove-data", "value"): REMOVE_DATA_NEVER}
+    obs = load_app.upload("vis-obs-dat-upload", OBS_TEXT, "observe.dat", keep)
+    obs = obs.get_json()["response"]
+    assert "loaded-grid-size-version" not in obs and "clip-x-start" not in obs
+
+    same = load_app.upload("vis-grid-upload", RHO_TEXT, "model2.rho", keep).get_json()["response"]
+    assert "loaded-grid-size-version" not in same
+    assert "clip-x-start" not in same and "color-range-slider" not in same
+    # Display preferences are no longer outputs of the load callback.
+    assert "edges-checkbox" not in same and "use-profile-cut" not in same
+
+    other = load_app.upload("vis-grid-upload", RHO_OTHER_SIZE_TEXT, "other.rho", keep)
+    other = other.get_json()["response"]
+    assert other["loaded-grid-size-version"]["data"] == 2
+    assert other["clip-x-start"]["value"] == 0
+
+
+def test_camera_refits_only_for_grid_size_change():
+    assert not _should_refit_vtk_camera({"loaded-data-version.data"})
+    assert _should_refit_vtk_camera({"loaded-data-version.data", "loaded-grid-size-version.data"})
+
+
+def test_curves_station_selection_kept_by_name():
+    old = [{"value": "0", "label": "A"}, {"value": "1", "label": "B"}]
+    new = [{"value": "0", "label": "B"}, {"value": "1", "label": "C"}]
+    assert _values_kept_by_label(old, ["1"], new) == ["0"]
+    assert _values_kept_by_label(old, ["0"], new) == []
+    assert _values_kept_by_label(None, [None], new) == []
+
+
+def test_model_load_requests_settings_reset_and_obs_load_does_not():
+    load_app = _LoadApp()
+    load_app.release_grid.set()
+    reset_limits = {("vis-load-reset-settings", "value"): "limits"}
+    obs = load_app.upload("vis-obs-dat-upload", OBS_TEXT, "observe.dat", reset_limits)
+    assert "settings-reset-request" not in obs.get_json()["response"]
+
+    grid = load_app.upload("vis-grid-upload", RHO_TEXT, "model.rho", reset_limits)
+    response = grid.get_json()["response"]
+    assert response["settings-reset-request"]["data"]["scope"] == "limits"
+    assert response["vis-load-status"]["children"]["props"]["children"] == "Пределы шкал сброшены"
+
+    same = load_app.upload(
+        "vis-grid-upload", RHO_TEXT, "model2.rho", {("vis-load-reset-settings", "value"): "all"}
+    )
+    response = same.get_json()["response"]
+    assert response["settings-reset-request"]["data"]["scope"] == "all"
+    # The 3D range takes the new model's range on a reset, even for the same size.
+    assert "value" in response["color-range-slider"]
+    assert "clip-x-start" not in response
+
+
+# --- Stage 4: «Очистить данные», «Сбросить данные и настройки», profile cut -----
+
+def test_clear_data_removes_data_profile_and_log_without_reload():
+    load_app = _LoadApp()
+    load_app.release_grid.set()
+    load_app.upload("vis-grid-upload", RHO_TEXT, "model.rho")
+    load_app.upload("vis-obs-dat-upload", OBS_TEXT, "observe.dat")
+
+    response = load_app.call(
+        "vis-file-set-panel.children@",  # only the clear callback outputs it as a duplicate
+        {("active-profile-store", "data"): {**PROFILE_ON_OBS, "corridor_width_km": 3.0}},
+        "vis-clear-loaded-data.n_clicks",
+    ).get_json()["response"]
+    state = load_app.runtime.get_runtime_state()
+    assert state["cache_dataset"] is None and state["obs_data"] is None
+    assert response["loaded-data-version"]["data"] == state["data_version"]
+    assert response["active-profile-store"]["data"] == {"points": [], "corridor_width_km": 3.0}
+    assert response["nlcg-log-upload"] == {"contents": None, "filename": None}
+    assert response["vis-grid-upload"] == {"contents": None}
+    # No page reload: the location is not an output of the clear.
+    assert "vis-reset-location" not in response
+
+
+def test_reset_application_clears_and_reloads():
+    load_app = _LoadApp()
+    load_app.release_grid.set()
+    load_app.upload("vis-grid-upload", RHO_TEXT, "model.rho")
+    response = load_app.call(
+        "vis-reset-location.search", {}, "app-reset-request.data"
+    ).get_json()["response"]
+    assert response["vis-reset-location"]["search"].startswith("?reset=")
+    assert load_app.runtime.get_runtime_state()["cache_dataset"] is None
+
+
+def test_profile_cut_needs_drawn_profile():
+    load_app = _LoadApp()
+    load_app.release_grid.set()
+    load_app.upload("vis-grid-upload", RHO_TEXT, "model.rho")
+    load_app.upload("vis-obs-dat-upload", OBS_TEXT, "observe.dat")
+    values = {
+        ("use-profile-cut", "value"): ["enabled"],
+        ("invert-profile-cut", "value"): [],
+        ("show-stations", "value"): ["show"],
+        ("active-profile-store", "data"): {"points": [], "corridor_width_km": 5.0},
+    }
+    load_app.call("vtk-viewer.children", values, "use-profile-cut.value")
+    assert load_app.vtk_calls[-1]["use_profile"] is False
+
+    values[("active-profile-store", "data")] = PROFILE_ON_OBS
+    load_app.call("vtk-viewer.children", values, "active-profile-store.data")
+    assert load_app.vtk_calls[-1]["use_profile"] is True
+    assert load_app.vtk_calls[-1]["profile_points"] is not None
+
+
+def test_upload_is_emptied_after_load_so_the_same_file_can_be_loaded_again():
+    load_app = _LoadApp()
+    load_app.release_grid.set()
+    grid = load_app.upload("vis-grid-upload", RHO_TEXT, "model.rho").get_json()["response"]
+    assert grid["vis-grid-upload"] == {"contents": None}
+    assert "vis-obs-dat-upload" not in grid
+
+    obs = load_app.upload("vis-obs-dat-upload", OBS_TEXT, "observe.dat").get_json()["response"]
+    assert obs["vis-obs-dat-upload"] == {"contents": None}
+    assert "vis-grid-upload" not in obs
+
+    failed = load_app.upload("vis-obs-dat-upload", "not a data file", "bad.dat").get_json()
+    assert failed["response"]["vis-obs-dat-upload"] == {"contents": None}
+    assert "Ошибка загрузки" in str(failed["response"]["vis-load-status"])
+
+
+def test_each_slot_has_its_own_load_callback():
+    # The renderer drops an older response of the same callback: model, obs and mod
+    # loads must not share one, or an overlapping obs load loses the model response.
+    load_app = _LoadApp()
+    load_specs = [
+        spec for key, spec in load_app.app.callback_map.items()
+        if "loaded-grid-size-version.data" in key
+    ]
+    upload_ids = {"vis-grid-upload", "vis-obs-dat-upload", "vis-model-dat-upload"}
+    slots = []
+    for spec in load_specs:
+        uploads = {item["id"] for item in spec["inputs"] + spec["state"]} & upload_ids
+        contents = {item["id"] for item in spec["inputs"] if item["property"] == "contents"}
+        assert len(contents) == 1 and contents <= uploads
+        slots.append(contents.pop())
+    assert sorted(slots) == sorted(upload_ids)
