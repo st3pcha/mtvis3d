@@ -1,7 +1,7 @@
 # Feature spec: data loading, project switching, auto-build
 
-Date: 2026-10-05. Status: stages 1-2 implemented (2026-10-06), stage 3 (2026-10-11),
-stages 4-6 open. Branch to start
+Date: 2026-10-05. Status: stages 1-2 implemented (2026-10-06), stages 3-4 (2026-10-11),
+stages 5-6 open. Branch to start
 from: `vis-upload-buttons`. Implement stage by stage (see "Stages"); every
 stage must leave the app working and ship with its own tests.
 
@@ -262,6 +262,52 @@ takes data loaded during its parse and data loaded before any grid) and sets
 (skipped for FEMTIC CSV, coordinates come from obs); iteration numbers - `iterN`
 (FEMTIC) and `NLCG_NNN` (ModEM) in model and mod names; periods equal within 1e-3
 in log10.
+
+Stage 4 as implemented (texts agreed with the user 2026-10-11): two controls, first in
+the «Дополнительно» section of the visualization sidebar (moved there by the user from
+«Загрузка данных»), all choices visible (the user found pop-up
+selects hard to use): `vis-load-remove-data` radio group (`never` / `other_size` /
+`always`) and `vis-load-reset-settings` segmented control (`nothing` / `limits` / `all`).
+`commit_loaded_slots(..., remove_data=)` returns `CommitResult(committed, removed,
+grid_resized)`; removal happens under the lock, only after a previous model existed
+(also for «Всегда»), only for slots with `slot_load_seq < ticket.seq` (timing rule),
+and stamps the slot with the grid ticket so a load of that slot started earlier is
+refused. `grid_resized` (first model or other size) increments
+`AppRuntime.grid_size_version` -> store `loaded-grid-size-version`, the trigger of
+group A: cell clip values/max, km clip (`sync_clip_km_block`), legacy axis style /
+tick steps (`populate_axis_style_controls`), 2D max depth, and the camera refit
+(`_VTK_CAMERA_REFIT_TRIGGER_PROPS` lost `loaded-data-version`). The 3D colour range
+(no auto state before stage 5) takes the new model's range on a size change or a
+reset. The load callback no longer writes field, edges, palette inversion, profile cut
+switches, `profile-direction`, station display. Group B/C reset:
+`mtvis/callbacks/settings_reset_callbacks.py` (`LIMIT_SETTING_IDS`,
+`DISPLAY_SETTING_IDS`, defaults walked from `app.layout` through every component prop,
+outputs only values that differ); request store `settings-reset-request`. Status
+parts (joined «; », first letter capitalised): «Наблюденные [и модельные] / Модельные
+данные удалены: модель другого размера» (or «... удалены при загрузке модели» for
+«Всегда»), «файлы сходимости удалены» (`nlcg-log-upload` contents/filename -> None),
+«профиль удален», «Профиль удален: в его коридоре меньше 2 пунктов новых данных»
+(`sections_plotting.count_stations_in_profile_corridor`, the same station selection
+as the 2D slice / pseudosections, checked for each newly committed obs/mod),
+«пределы шкал сброшены» / «все настройки сброшены». Obs/mod uploads no longer reset the
+profile by themselves. Curves station selection is kept by station name
+(`_values_kept_by_label`). «Очистить данные» (`clear_loaded_data`): runtime clear, empty
+panel/status, profile, log and upload contents (same file can be loaded again), no
+reload; 2D slice and pseudosections clear when their data are gone (the «Построить»
+button still reports «Загрузите ...»). «Сбросить данные и настройки» (tab row,
+`app-reset-button`): clientside two clicks, «Подтвердить сброс» for 3 s via
+`dash_clientside.set_props`, then `app-reset-request` -> server clear + reload. 3D
+profile cut only with a drawn profile (automatic cut through all stations dropped;
+`profile-direction` is passed through but has no effect). Upload contents are emptied
+by the load callback after every upload (success or error): the renderer calls back
+only when `contents` changes, so after a removal the same file could not be uploaded
+again (found in the browser); it also stops resending a large model with later loads.
+The load callback is registered once per slot (same body, `load_slot` wrappers, all
+outputs `allow_duplicate`): with one shared callback the renderer dropped the model
+response when obs/mod were uploaded while the model parsed (confirmed in the browser
+with Shillong ver1: grid-size store, colour range and km clip never arrived, the 3D
+view showed only the colour bar). Each slot callback has only its own upload contents
+as input, so obs/mod requests no longer carry the model file.
 
 ## Affected code
 

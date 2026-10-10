@@ -3,6 +3,12 @@ import dash_mantine_components as dmc
 from dash_iconify import DashIconify
 import dash_vtk
 import numpy as np
+from mtvis.app_runtime import (
+    REMOVE_DATA_ALWAYS,
+    REMOVE_DATA_IF_OTHER_SIZE,
+    REMOVE_DATA_NEVER,
+)
+from mtvis.callbacks.settings_reset_callbacks import RESET_ALL, RESET_LIMITS, RESET_NOTHING
 from mtvis.color_scales import DEFAULT_SCALE, SCALE_OPTIONS, default_nodes
 from mtvis.plotly_views import COLORBAR_EDITOR_CONFIG
 from mtvis.error_policy import ERROR_COMPONENTS
@@ -60,6 +66,9 @@ _INFO_BOX_STYLE = {
 # Graphite accent of the visualization sidebar (checked checkboxes); section icons
 # are a quieter grey. Buttons and the focus ring: mtvis/assets/visualization_tab.css.
 _VIS_ACCENT = "#3d4650"
+# Two-click reset in the tab row: the first click asks for confirmation (3 s).
+APP_RESET_LABEL = "Сбросить данные и настройки"
+APP_RESET_CONFIRM_LABEL = "Подтвердить сброс"
 _VIS_ICON = "#6b7280"
 _UPLOAD_WRAPPER_STYLE = {
     "width": "100%",
@@ -738,8 +747,9 @@ def build_app_layout(
                 ),
                 # Load errors and notes; the load callback fills it with a box styled like the one above.
                 html.Div(id="vis-load-status"),
+                dcc.Store(id="settings-reset-request"),
                 dmc.Button(
-                    "Очистить все данные",
+                    "Очистить данные",
                     id="vis-clear-loaded-data",
                     fullWidth=True,
                     variant="default",
@@ -751,6 +761,8 @@ def build_app_layout(
                     id="loaded-data-version",
                     data={"generation": 0, "grid": 0, "obs": 0, "mod": 0},
                 ),
+                # Changes only for a model of another size: grid-dependent settings follow it.
+                dcc.Store(id="loaded-grid-size-version", data=0),
                 dmc.Group(
                     [
                         _checkbox("vis-load-method", "path", "Загрузка по пути к файлу"),
@@ -1244,6 +1256,49 @@ def build_app_layout(
             "Дополнительно",
             "tabler:adjustments-horizontal",
             [
+                # Load options: always start from the defaults, never reset by settings resets.
+                # All choices stay visible (no pop-up lists): one click selects.
+                html.Div(
+                    [
+                        _field_caption("При загрузке модели удалять наблюденные и модельные данные"),
+                        dmc.RadioGroup(
+                            dmc.Stack(
+                                [
+                                    dmc.Radio(
+                                        value=value,
+                                        label=label,
+                                        size="xs",
+                                        color=_VIS_ACCENT,
+                                        styles={"label": {"fontSize": "var(--mantine-font-size-sm)"}},
+                                    )
+                                    for value, label in (
+                                        (REMOVE_DATA_NEVER, "Не удалять"),
+                                        (REMOVE_DATA_IF_OTHER_SIZE, "Если модель другого размера"),
+                                        (REMOVE_DATA_ALWAYS, "Всегда"),
+                                    )
+                                ],
+                                gap=6,
+                            ),
+                            id="vis-load-remove-data",
+                            value=REMOVE_DATA_IF_OTHER_SIZE,
+                        ),
+                    ]
+                ),
+                html.Div(
+                    [
+                        _field_caption("При загрузке модели сбрасывать"),
+                        dmc.SegmentedControl(
+                            id="vis-load-reset-settings",
+                            value=RESET_NOTHING,
+                            data=[
+                                {"label": "Ничего", "value": RESET_NOTHING},
+                                {"label": "Пределы шкал", "value": RESET_LIMITS},
+                                {"label": "Все настройки", "value": RESET_ALL},
+                            ],
+                            fullWidth=True,
+                        ),
+                    ]
+                ),
                 html.Div(
                     [
                         _field_caption("Направление оси X в файлах"),
@@ -1466,6 +1521,7 @@ def build_app_layout(
                     data={"points": [], "corridor_width_km": 5.0},
                 ),
                 dcc.Store(id="vtk-camera-refit-request"),
+                dcc.Store(id="app-reset-request"),
                 dcc.Store(id="vtk-native-axes-styled"),
                 dmc.Tabs(
                     id="main-tabs",
@@ -1479,6 +1535,21 @@ def build_app_layout(
                                 dmc.TabsTab("nRMS", value="nrms"),
                                 dmc.TabsTab("2D срезы", value="2d-slices"),
                                 dmc.TabsTab("Псевдоразрезы", value="pseudo-section"),
+                                html.Div(
+                                    dmc.Button(
+                                        APP_RESET_LABEL,
+                                        id="app-reset-button",
+                                        variant="default",
+                                        size="xs",
+                                        className="vis-secondary-btn",
+                                    ),
+                                    style={
+                                        "marginLeft": "auto",
+                                        "display": "flex",
+                                        "alignItems": "center",
+                                        "paddingRight": "8px",
+                                    },
+                                ),
                             ]
                         ),
                         _visualization_panel(),

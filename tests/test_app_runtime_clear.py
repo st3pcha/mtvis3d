@@ -45,6 +45,8 @@ def test_clear_loaded_state_removes_all_dataset_references():
         "data_version": {"generation": generation_before + 1, "grid": 0, "obs": 0, "mod": 0},
         "file_info": {"grid": None, "obs": None, "mod": None},
         "data_from_other_grid": [],
+        # Monotonic: the first model after a clear counts as another size.
+        "grid_size_version": 0,
     }
     assert runtime.field_options == []
     assert (runtime.max_x, runtime.max_y, runtime.max_z) == (0, 0, 0)

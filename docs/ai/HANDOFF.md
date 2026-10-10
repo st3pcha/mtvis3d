@@ -1,5 +1,38 @@
 # HANDOFF
 
+## Checkpoint 2026-10-11 - Data loading stage 4: load options, settings groups, clear/reset
+
+- Branch `vis-upload-buttons` (uncommitted, on top of e2525d0). Texts agreed with the
+  user; top-right button named «Сбросить данные и настройки» (user's choice). Details
+  in the spec, "Stage 4 as implemented".
+- Runtime: `commit_loaded_slots(..., remove_data=)` -> `CommitResult`;
+  `grid_size_version`. Layout: `vis-load-remove-data`, `vis-load-reset-settings`,
+  stores `loaded-grid-size-version`, `settings-reset-request`, `app-reset-request`,
+  button `app-reset-button`, «Очистить данные». New module
+  `mtvis/callbacks/settings_reset_callbacks.py` (registered in `app.py`).
+- Load callback: 27 outputs (lost the group B outputs; + grid size store, profile,
+  log upload, reset request). Profile removal moved from `update_active_profile_store`
+  to the load / clear callbacks. 3D profile cut needs a drawn profile.
+- Tests: `tests/test_visualization_loading.py` (removal by size / never / always,
+  timing rule, profile kept/removed, log, group A outputs, camera refit, station
+  selection by name, reset request, clear, reset, profile cut),
+  `tests/test_settings_reset.py` (defaults from the built layout, scopes).
+- Browser (user's report + check in the built-in browser): after a removal the same
+  data file could not be uploaded again (Dash calls back only when upload `contents`
+  change). Fix: the load callback empties the used upload (30 outputs now). Checked in
+  the browser on a second server: same files load after removal and after «Очистить
+  данные»; two-click reset reverts after 3 s and reloads on the second click;
+  «Все настройки» resets; no console or server errors. Files were fed by synthetic
+  drag-and-drop on the inner drop zone, models by path.
+- L1 bug (user, Shillong ver1: model upload, obs + 25 CSVs during parse -> only the
+  colour bar): the renderer dropped the model response of the shared load callback.
+  Fix: one load callback per slot (`slot_inputs` loop, all outputs allow_duplicate).
+  Checked in the browser on a second server: model, obs, mod all applied, camera refit,
+  km clip and colour range set; same-file re-upload still works. Load options moved to
+  the top of «Дополнительно» (radio group + segmented control, user's request).
+  Full suite 779 passed, 1 known failure (DHexa relief).
+- Next: user's manual acceptance, then stage 5 (3D colour range auto state).
+
 ## Checkpoint 2026-10-11 - Data loading stage 3: file-set panel and red warnings
 
 - Branch `vis-upload-buttons` (uncommitted). New `mtvis/loaded_file_set.py`: panel

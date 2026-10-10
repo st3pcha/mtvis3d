@@ -25,6 +25,20 @@ class LoadTicket(NamedTuple):
     seq: int
 
 
+# «При загрузке модели удалять наблюденные и модельные данные».
+REMOVE_DATA_NEVER = "never"
+REMOVE_DATA_IF_OTHER_SIZE = "other_size"
+REMOVE_DATA_ALWAYS = "always"
+
+
+class CommitResult(NamedTuple):
+    committed: set[str]
+    # Data slots emptied by the model load (remove_data option).
+    removed: list[str]
+    # A model was committed and has another size than the previous one (or is the first).
+    grid_resized: bool
+
+
 class AppRuntime:
     def __init__(
         self,
@@ -63,6 +77,9 @@ class AppRuntime:
         # Signature of the grid each data slot belongs to (see commit_loaded_slots).
         self._data_grid_signature = {slot: None for slot in DATA_SLOTS}
         self.data_from_other_grid: list[str] = []
+        # Counts models of another size than the previous one: grid-dependent
+        # settings (clipping, camera, axis ticks, 2D max depth) follow it.
+        self.grid_size_version = 0
 
         self.field_options: List[Dict[str, str]] = []
         self.clean_values = np.array([1.0, 10000.0], dtype=float)
@@ -456,6 +473,7 @@ class AppRuntime:
                 "data_version": self._data_version(),
                 "file_info": dict(self.slot_file_info),
                 "data_from_other_grid": list(self.data_from_other_grid),
+                "grid_size_version": self.grid_size_version,
             }
 
     def _data_version(self) -> Dict[str, int]:
@@ -491,19 +509,36 @@ class AppRuntime:
         ticket: LoadTicket,
         loaded: Dict[str, tuple[Any, str]],
         file_info: Dict[str, dict] | None = None,
-    ) -> set[str]:
+        remove_data: str = REMOVE_DATA_NEVER,
+    ) -> CommitResult:
         """Write only the loaded slots (``{slot: (data, file_name)}``) into the current state.
 
         A slot is skipped when a clear happened after ``ticket`` was taken or when a
         later-started load already filled it. ``file_info`` (``{slot: dict}``) describes
-        the files for the file-set panel. Returns the committed slot names.
+        the files for the file-set panel. ``remove_data`` applies to a committed model:
+        obs/mod loaded before this load started are removed (timing rule), data loaded
+        while it was parsing belong to the new model.
         """
         with self._state_lock:
             if ticket.generation != self.generation:
-                return set()
+                return CommitResult(set(), [], False)
             committed = {
                 slot for slot in loaded if ticket.seq > self.slot_load_seq[slot]
             }
+            grid_resized = False
+            removed: list[str] = []
+            if "grid" in committed:
+                previous = self._grid_signature
+                new_signature = grid_size_signature(loaded["grid"][0])
+                grid_resized = previous is None or not same_grid_size(previous, new_signature)
+                if grid_resized:
+                    self.grid_size_version += 1
+                # First model of a session: nothing to compare, nothing removed.
+                if previous is not None and (
+                    remove_data == REMOVE_DATA_ALWAYS
+                    or (remove_data == REMOVE_DATA_IF_OTHER_SIZE and grid_resized)
+                ):
+                    removed = self._remove_data_loaded_before(ticket, committed)
             for slot in committed:
                 data_attr, name_attr = LOAD_SLOT_ATTRS[slot]
                 data, file_name = loaded[slot]
@@ -516,7 +551,7 @@ class AppRuntime:
             # FEMTIC CSV sites have no coordinates of their own: re-derive them from
             # the current obs into a new dataset (readers keep a consistent old one).
             if (
-                committed & {"obs", "mod"}
+                (committed | set(removed)) & {"obs", "mod"}
                 and self.model_data is not None
                 and self.model_data.metadata.get("source_format") == "FEMTIC_result_csv"
             ):
@@ -525,7 +560,27 @@ class AppRuntime:
                 self.file_loaded = self.cache_dataset is not None
                 self.error_message = None
                 self.refresh_visualization_cache_state()
-            return committed
+            return CommitResult(committed, removed, grid_resized)
+
+    def _remove_data_loaded_before(self, ticket: LoadTicket, committed: set[str]) -> list[str]:
+        """Empty obs/mod slots filled before ``ticket``; call under ``_state_lock``."""
+        removed = []
+        for slot in DATA_SLOTS:
+            data_attr, name_attr = LOAD_SLOT_ATTRS[slot]
+            if (
+                slot in committed
+                or getattr(self, data_attr) is None
+                or self.slot_load_seq[slot] > ticket.seq
+            ):
+                continue
+            setattr(self, data_attr, None)
+            setattr(self, name_attr, None)
+            self.slot_file_info[slot] = None
+            self._data_grid_signature[slot] = None
+            # Changes the slot counter and refuses loads of this slot started earlier.
+            self.slot_load_seq[slot] = ticket.seq
+            removed.append(slot)
+        return removed
 
     def _update_data_grid_signatures(self, ticket: LoadTicket, committed: set[str]) -> None:
         """Track which grid obs/mod belong to; call under ``_state_lock``.

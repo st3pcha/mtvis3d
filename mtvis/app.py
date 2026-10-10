@@ -4,6 +4,7 @@ from mtvis.app_runtime import AppRuntime
 from mtvis.callbacks.analysis_callbacks import register_analysis_callbacks
 from mtvis.callbacks.colorbar_callbacks import register_colorbar_callbacks
 from mtvis.callbacks.model_building_callbacks import register_model_building_callbacks
+from mtvis.callbacks.settings_reset_callbacks import register_settings_reset_callbacks
 from mtvis.callbacks.visualization_callbacks import register_visualization_callbacks
 from mtvis.layout.main_layout import build_app_layout
 from mtvis.layout.pseudo_section_tab_layout import build_pseudo_section_tab_layout
@@ -200,6 +201,7 @@ app.layout = build_app_layout(
 )
 
 register_colorbar_callbacks(app=app, logger=logger)
+register_settings_reset_callbacks(app)
 
 register_visualization_callbacks(
     app=app,

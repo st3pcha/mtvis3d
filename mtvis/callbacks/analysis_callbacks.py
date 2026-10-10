@@ -12,6 +12,20 @@ def _triggered_only_by_data_version() -> bool:
     return set(getattr(ctx, "triggered_prop_ids", None) or {}) == {"loaded-data-version.data"}
 
 
+def _values_kept_by_label(previous_options, previous_values, options) -> list[str]:
+    """Option values of ``options`` whose labels were selected among ``previous_options``."""
+    previous_labels = {
+        option["value"]: option["label"] for option in previous_options or []
+    }
+    value_by_label = {option["label"]: option["value"] for option in options}
+    kept = []
+    for value in previous_values or []:
+        new_value = value_by_label.get(previous_labels.get(value))
+        if new_value is not None and new_value not in kept:
+            kept.append(new_value)
+    return kept
+
+
 def register_analysis_callbacks(
     app,
     logger,
@@ -252,11 +266,12 @@ def register_analysis_callbacks(
     @app.callback(
         Output("slice-max-depth", "value"),
         [
-            Input("loaded-data-version", "data"),
+            Input("loaded-grid-size-version", "data"),
         ],
     )
-    def populate_slice_max_depth(_data_version):
-        del _data_version
+    def populate_slice_max_depth(_grid_size_version):
+        # Grid-dependent: kept for a model of the same size.
+        del _grid_size_version
         try:
             max_depth = estimate_profile_heatmap_max_depth()
         except Exception:
@@ -309,6 +324,7 @@ def register_analysis_callbacks(
             Input("slice-direction-left", "value"),
             Input("slice-direction-right", "value"),
             Input("profile-heatmap-graph", "relayoutData", allow_optional=True),
+            Input("loaded-data-version", "data"),
         ],
         State("profile-heatmap-viewport", "data"),
         State("slice-auto-color-range", "data"),
@@ -336,6 +352,7 @@ def register_analysis_callbacks(
         direction_left,
         direction_right,
         relayout_data,
+        _data_version,
         stored_viewport,
         stored_auto_range,
     ):
@@ -356,7 +373,13 @@ def register_analysis_callbacks(
 
         state = get_runtime_state()
         if state["cache_dataset"] is None:
-            return dmc.Alert("❌ Загрузите модель", color="red"), no_update, *unchanged
+            # Model removed («Очистить данные»): the figure goes; the button says why.
+            if ctx.triggered_id == "create-profile-heatmap-button":
+                return dmc.Alert("❌ Загрузите модель", color="red"), no_update, *unchanged
+            return "", None, *unchanged
+        if _triggered_only_by_data_version():
+            # Data changes do not rebuild yet; auto-build comes in a later stage.
+            return no_update, no_update, *unchanged
 
         # Empty field (None or "") = from the section. A non-positive value:
         # keep the current section while typing.
@@ -550,9 +573,6 @@ def register_analysis_callbacks(
         residual_invert,
         _data_version,
     ):
-        if _triggered_only_by_data_version():
-            # Data changes do not rebuild yet; auto-build comes in a later stage.
-            return no_update
         if not isinstance(request, dict) or not request.get("n"):
             return ""
 
@@ -561,7 +581,13 @@ def register_analysis_callbacks(
         obs_data = state["obs_data"]
 
         if model_data is None or obs_data is None:
-            return dmc.Alert("❌ Загрузите model/obs данные", color="red")
+            # Data removed: the figure goes; the «Построить» button says why.
+            if ctx.triggered_id == "pseudo-section-request":
+                return dmc.Alert("❌ Загрузите model/obs данные", color="red")
+            return ""
+        if _triggered_only_by_data_version():
+            # Data changes do not rebuild yet; auto-build comes in a later stage.
+            return no_update
 
         color_ranges = {}
         for key, low, high in (
@@ -973,10 +999,18 @@ def register_analysis_callbacks(
             Input("loaded-data-version", "data"),
             Input("profile-stations-info", "children"),
         ],
+        [
+            State("observed-curves-station-select", "data"),
+            State("observed-curves-station-select", "value"),
+            State("observed-curves-station-multiselect", "value"),
+        ],
     )
     def refresh_observed_station_options(
         data_version,
         profile_stations_info,
+        previous_options,
+        previous_value,
+        previous_values,
     ):
         del data_version, profile_stations_info
 
@@ -998,7 +1032,17 @@ def register_analysis_callbacks(
             options.append({"value": str(index), "label": label})
         default_value = options[0]["value"] if options else None
         default_values = [option["value"] for option in options[: min(3, len(options))]]
-        return options, default_value, options, default_values
+        # Values are station indices: keep the selection by station name.
+        kept_value = next(
+            iter(_values_kept_by_label(previous_options, [previous_value], options)), None
+        )
+        kept_values = _values_kept_by_label(previous_options, previous_values, options)
+        return (
+            options,
+            kept_value if kept_value is not None else default_value,
+            options,
+            kept_values or default_values,
+        )
 
     @app.callback(
         [
@@ -1306,7 +1350,7 @@ def register_analysis_callbacks(
         _data_version,
     ):
         if _triggered_only_by_data_version():
-            # The log is cleared on data removal in a later stage.
+            # Data removal clears the log by emptying the upload contents.
             return no_update
         if not contents:
             return ""

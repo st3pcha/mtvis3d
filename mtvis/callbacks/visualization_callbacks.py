@@ -11,8 +11,12 @@ import pyvista as pv
 from dash import Input, Output, State, ctx, html, no_update
 
 from mtvis import callbacks_utils
+from mtvis.app_runtime import REMOVE_DATA_ALWAYS, REMOVE_DATA_IF_OTHER_SIZE
+from mtvis.callbacks.settings_reset_callbacks import RESET_ALL, RESET_LIMITS, RESET_NOTHING
+from mtvis.layout.main_layout import APP_RESET_CONFIRM_LABEL, APP_RESET_LABEL
 from mtvis.loaded_file_set import build_file_set_panel
 from mtvis.profile_direction import estimate_profile_direction
+from mtvis.sections_plotting import count_stations_in_profile_corridor
 from mtvis.vtk_render import (
     AIR_RESISTIVITY_MIN,
     AXES_MODE_FACING,
@@ -104,6 +108,41 @@ def _pick_profile_dataset(model_data, obs_data):
     return None
 
 
+_STATE_DATA_KEYS = {"obs": "obs_data", "mod": "model_data"}
+_RESET_STATUS = {
+    RESET_LIMITS: "пределы шкал сброшены",
+    RESET_ALL: "все настройки сброшены",
+}
+_REMOVED_DATA_TEXT = {
+    ("obs", "mod"): "Наблюденные и модельные данные удалены",
+    ("obs",): "Наблюденные данные удалены",
+    ("mod",): "Модельные данные удалены",
+}
+
+
+def _data_removal_status(removed, remove_data, log_removed, profile_removed) -> list[str]:
+    """Status parts after the remove-data option emptied obs/mod slots."""
+    reason = (
+        " при загрузке модели" if remove_data == REMOVE_DATA_ALWAYS else ": модель другого размера"
+    )
+    parts = [_REMOVED_DATA_TEXT[tuple(slot for slot in ("obs", "mod") if slot in removed)] + reason]
+    if log_removed:
+        parts.append("файлы сходимости удалены")
+    if profile_removed:
+        parts.append("профиль удален")
+    return parts
+
+
+def _profile_lost_by_new_data(active_profile, datasets) -> bool:
+    """A drawn profile with fewer than 2 stations of any new dataset in its corridor."""
+    if len(_coerce_active_profile(active_profile)["points"]) < 2:
+        return False
+    return any(
+        dataset is None or count_stations_in_profile_corridor(dataset, active_profile) < 2
+        for dataset in datasets
+    )
+
+
 def _upload_size_bytes(content: str) -> int:
     """Decoded size of a base64 data-URL upload, without decoding it."""
     encoded = content.partition(",")[2]
@@ -168,7 +207,7 @@ def _rounded_km_bounds(bounds) -> list[float]:
 
 _VTK_CAMERA_REFIT_TRIGGER_PROPS = {
     *(f"{component_id}.value" for component_id in CLIP_KM_INPUT_IDS),
-    "loaded-data-version.data",
+    "loaded-grid-size-version.data",
     "clip-x-start.value",
     "clip-x-end.value",
     "clip-y-start.value",
@@ -860,12 +899,70 @@ def register_visualization_callbacks(
         return {"display": "block"}, {"display": "none"}
 
     @app.callback(
-        Output("vis-reset-location", "search"),
         Output("loaded-data-version", "data", allow_duplicate=True),
+        Output("vis-file-set-panel", "children", allow_duplicate=True),
+        Output("vis-load-status", "children", allow_duplicate=True),
+        Output("profile-stations-info", "children", allow_duplicate=True),
+        Output("active-profile-store", "data", allow_duplicate=True),
+        Output("nlcg-log-upload", "contents", allow_duplicate=True),
+        Output("nlcg-log-upload", "filename", allow_duplicate=True),
+        *[
+            Output(upload_id, "contents", allow_duplicate=True)
+            for upload_id in ("vis-grid-upload", "vis-obs-dat-upload", "vis-model-dat-upload")
+        ],
         Input("vis-clear-loaded-data", "n_clicks"),
+        State("active-profile-store", "data"),
         prevent_initial_call=True,
     )
-    def clear_visualization_and_reload(_n_clicks):
+    def clear_loaded_data(_n_clicks, active_profile):
+        # «Очистить данные»: data, profile, figures and log go; settings stay; no reload.
+        # Empty upload contents let the same file be loaded again.
+        clear_loaded_state()
+        state = get_runtime_state()
+        corridor_width = _coerce_active_profile(active_profile)["corridor_width_km"]
+        return (
+            state["data_version"],
+            build_file_set_panel(state),
+            html.Div(),
+            get_profile_station_info_text(),
+            _default_active_profile(corridor_width),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+
+    app.clientside_callback(
+        """
+        function(nClicks, label) {
+            if (label === "%(confirm)s") {
+                return [window.dash_clientside.no_update, Date.now()];
+            }
+            window.setTimeout(function() {
+                window.dash_clientside.set_props(
+                    "app-reset-button", {children: "%(idle)s"}
+                );
+            }, 3000);
+            return ["%(confirm)s", window.dash_clientside.no_update];
+        }
+        """
+        % {"confirm": APP_RESET_CONFIRM_LABEL, "idle": APP_RESET_LABEL},
+        Output("app-reset-button", "children"),
+        Output("app-reset-request", "data"),
+        Input("app-reset-button", "n_clicks"),
+        State("app-reset-button", "children"),
+        prevent_initial_call=True,
+    )
+
+    @app.callback(
+        Output("vis-reset-location", "search"),
+        Output("loaded-data-version", "data", allow_duplicate=True),
+        Input("app-reset-request", "data"),
+        prevent_initial_call=True,
+    )
+    def reset_application(_request):
+        # «Сбросить данные и настройки»: server clear + page reload (all defaults).
         clear_loaded_state()
         return f"?reset={time.time_ns()}", get_runtime_state()["data_version"]
 
@@ -931,64 +1028,63 @@ def register_visualization_callbacks(
         except ValueError:
             raise dash.exceptions.PreventUpdate
 
-    @app.callback(
-        [
-            Output("vis-load-status", "children"),
-            Output("field-dropdown", "value"),
-            Output("clip-x-start", "max"),
-            Output("clip-x-end", "max"),
-            Output("clip-y-start", "max"),
-            Output("clip-y-end", "max"),
-            Output("clip-z-start", "max"),
-            Output("clip-z-end", "max"),
-            Output("clip-x-start", "value"),
-            Output("clip-x-end", "value"),
-            Output("clip-y-start", "value"),
-            Output("clip-y-end", "value"),
-            Output("clip-z-start", "value"),
-            Output("clip-z-end", "value"),
-            Output("vis-file-set-panel", "children"),
-            Output("profile-stations-info", "children"),
-            Output("edges-checkbox", "value"),
-            Output("invert-colormap-checkbox", "value"),
-            Output("use-profile-cut", "value"),
-            Output("invert-profile-cut", "value"),
-            Output("profile-direction", "value"),
-            Output("show-stations", "value"),
-            Output("color-range-slider", "min"),
-            Output("color-range-slider", "max"),
-            Output("color-range-slider", "value", allow_duplicate=True),
-            Output("value-min", "min"),
-            Output("value-min", "max"),
-            Output("value-max", "min"),
-            Output("value-max", "max"),
-            Output("loaded-data-version", "data"),
-        ],
-        [
-            Input("vis-grid-upload", "contents"),
-            Input("vis-model-dat-upload", "contents"),
-            Input("vis-obs-dat-upload", "contents"),
-            Input("vis-grid-path", "n_submit"),
-            Input("vis-grid-path-btn", "n_clicks"),
-            Input("vis-model-dat-path", "n_submit"),
-            Input("vis-model-dat-path-btn", "n_clicks"),
-            Input("vis-obs-dat-path", "n_submit"),
-            Input("vis-obs-dat-path-btn", "n_clicks"),
-        ],
-        [
-            State("vis-grid-upload", "filename"),
-            State("vis-model-dat-upload", "filename"),
-            State("vis-obs-dat-upload", "filename"),
-            State("vis-grid-path", "value"),
-            State("vis-model-dat-path", "value"),
-            State("vis-obs-dat-path", "value"),
-            State("vis-file-axis-order", "value"),
-            State("vis-grid-upload", "last_modified"),
-            State("vis-model-dat-upload", "last_modified"),
-            State("vis-obs-dat-upload", "last_modified"),
-        ],
-        prevent_initial_call=True,
-    )
+    # One callback per slot (model / obs / mod) with the same body: the renderer drops
+    # the response of an older request of the same callback, so a single callback lost
+    # the model response when obs/mod were loaded while the model parsed (L1).
+    # Within a slot the newer load wins, as in commit_loaded_slots.
+    load_outputs = [
+        Output(component_id, prop, allow_duplicate=True)
+        for component_id, prop in (
+            ("vis-load-status", "children"),
+            ("clip-x-start", "max"),
+            ("clip-x-end", "max"),
+            ("clip-y-start", "max"),
+            ("clip-y-end", "max"),
+            ("clip-z-start", "max"),
+            ("clip-z-end", "max"),
+            ("clip-x-start", "value"),
+            ("clip-x-end", "value"),
+            ("clip-y-start", "value"),
+            ("clip-y-end", "value"),
+            ("clip-z-start", "value"),
+            ("clip-z-end", "value"),
+            ("vis-file-set-panel", "children"),
+            ("profile-stations-info", "children"),
+            ("color-range-slider", "min"),
+            ("color-range-slider", "max"),
+            ("color-range-slider", "value"),
+            ("value-min", "min"),
+            ("value-min", "max"),
+            ("value-max", "min"),
+            ("value-max", "max"),
+            ("loaded-data-version", "data"),
+            ("loaded-grid-size-version", "data"),
+            ("active-profile-store", "data"),
+            ("nlcg-log-upload", "contents"),
+            ("nlcg-log-upload", "filename"),
+            ("settings-reset-request", "data"),
+            ("vis-grid-upload", "contents"),
+            ("vis-obs-dat-upload", "contents"),
+            ("vis-model-dat-upload", "contents"),
+        )
+    ]
+    load_states = [
+        State("vis-grid-upload", "filename"),
+        State("vis-model-dat-upload", "filename"),
+        State("vis-obs-dat-upload", "filename"),
+        State("vis-grid-path", "value"),
+        State("vis-model-dat-path", "value"),
+        State("vis-obs-dat-path", "value"),
+        State("vis-file-axis-order", "value"),
+        State("vis-grid-upload", "last_modified"),
+        State("vis-model-dat-upload", "last_modified"),
+        State("vis-obs-dat-upload", "last_modified"),
+        State("vis-load-remove-data", "value"),
+        State("active-profile-store", "data"),
+        State("nlcg-log-upload", "filename"),
+        State("vis-load-reset-settings", "value"),
+    ]
+
     def load_visualization_inputs_callback(
         grid_contents,
         model_dat_contents,
@@ -1009,6 +1105,10 @@ def register_visualization_callbacks(
         grid_last_modified,
         model_dat_last_modified,
         obs_dat_last_modified,
+        remove_data,
+        active_profile,
+        nlcg_log_filename,
+        reset_settings,
     ):
         _ = (
             grid_path_submit,
@@ -1063,6 +1163,14 @@ def register_visualization_callbacks(
             ]
         ):
             raise dash.exceptions.PreventUpdate
+
+        # The renderer calls back only when upload contents change: empty the used
+        # upload so the same file can be loaded again (and is not resent with later loads).
+        emptied_uploads = (
+            None if grid_upload_triggered else no_update,
+            None if obs_dat_upload_triggered else no_update,
+            None if model_dat_upload_triggered else no_update,
+        )
 
         # Taken before parsing: decides at commit whether this result is still wanted.
         load_ticket = begin_load()
@@ -1271,7 +1379,11 @@ def register_visualization_callbacks(
                 loaded_slots["obs"] = (new_obs_data, file_name)
                 file_infos["obs"] = {**obs_info, "axis_order": file_axis_order}
 
-            committed_slots = commit_loaded_slots(load_ticket, loaded_slots, file_infos)
+            remove_data = remove_data or REMOVE_DATA_IF_OTHER_SIZE
+            commit_result = commit_loaded_slots(
+                load_ticket, loaded_slots, file_infos, remove_data=remove_data
+            )
+            committed_slots = commit_result.committed
             if loaded_slots and not committed_slots:
                 logger.info(
                     "Discarding outdated visualization load: %s",
@@ -1300,31 +1412,69 @@ def register_visualization_callbacks(
                 color_max,
             )
 
+            # Profile rules: removed with the data it was drawn on, or when new data
+            # have fewer than 2 stations in its corridor (another project).
+            profile_value = no_update
+            log_contents_value = no_update
+            log_filename_value = no_update
+            corridor_width = _coerce_active_profile(active_profile)["corridor_width_km"]
+            if commit_result.removed:
+                profile_removed = bool(_coerce_active_profile(active_profile)["points"])
+                if profile_removed:
+                    profile_value = _default_active_profile(corridor_width)
+                if nlcg_log_filename:
+                    log_contents_value = None
+                    log_filename_value = None
+                status_messages[:0] = _data_removal_status(
+                    commit_result.removed,
+                    remove_data,
+                    log_removed=bool(nlcg_log_filename),
+                    profile_removed=profile_removed,
+                )
+            elif _profile_lost_by_new_data(
+                active_profile,
+                [
+                    state[_STATE_DATA_KEYS[slot]]
+                    for slot in sorted(committed_slots & {"obs", "mod"})
+                ],
+            ):
+                profile_value = _default_active_profile(corridor_width)
+                status_messages.insert(
+                    0, "Профиль удален: в его коридоре меньше 2 пунктов новых данных"
+                )
+
+            # «При загрузке модели сбрасывать»: groups B/C by the reset callback.
+            reset_scope = (
+                reset_settings
+                if "grid" in committed_slots and reset_settings in _RESET_STATUS
+                else RESET_NOTHING
+            )
+            reset_request = no_update
+            if reset_scope != RESET_NOTHING:
+                reset_request = {"scope": reset_scope, "token": time.time_ns()}
+                status_messages.append(_RESET_STATUS[reset_scope])
+
             # The file-set panel shows what was loaded; the status keeps only notes.
             status_text = "; ".join(status_messages)
+            status_text = status_text[:1].upper() + status_text[1:]
             status_block = html.Div(
                 status_text, style=_LOAD_STATUS_BOX_STYLE if status_text else {}
             )
 
-            reset_on_new_grid = "grid" in committed_slots
-            clip_x_max_output = clip_x_max if reset_on_new_grid else no_update
-            clip_y_max_output = clip_y_max if reset_on_new_grid else no_update
-            clip_z_max_output = clip_z_max if reset_on_new_grid else no_update
-            clip_zero_value = 0 if reset_on_new_grid else no_update
-            edges_value = [] if reset_on_new_grid else no_update
-            invert_colormap_value = ["show"] if reset_on_new_grid else no_update
-            use_profile_value = [] if reset_on_new_grid else no_update
-            invert_profile_value = [] if reset_on_new_grid else no_update
-            profile_direction_value = "y" if reset_on_new_grid else no_update
-            show_stations_value = ["show"] if reset_on_new_grid else no_update
-            field_value = ["Cell:resistivity"] if reset_on_new_grid else no_update
-            color_min_output = color_min if reset_on_new_grid else no_update
-            color_max_output = color_max if reset_on_new_grid else no_update
-            color_range_value = [color_min, color_max] if reset_on_new_grid else no_update
+            # Grid-dependent settings (group A) are kept for a model of the same size.
+            # The 3D colour range follows them until it gets an auto state.
+            grid_resized = commit_result.grid_resized
+            new_color_range = grid_resized or reset_scope != RESET_NOTHING
+            clip_x_max_output = clip_x_max if grid_resized else no_update
+            clip_y_max_output = clip_y_max if grid_resized else no_update
+            clip_z_max_output = clip_z_max if grid_resized else no_update
+            clip_zero_value = 0 if grid_resized else no_update
+            color_min_output = color_min if new_color_range else no_update
+            color_max_output = color_max if new_color_range else no_update
+            color_range_value = [color_min, color_max] if new_color_range else no_update
 
             return (
                 status_block,
-                field_value,
                 clip_x_max_output,
                 clip_x_max_output,
                 clip_y_max_output,
@@ -1339,12 +1489,6 @@ def register_visualization_callbacks(
                 clip_zero_value,
                 build_file_set_panel(state),
                 get_profile_station_info_text(),
-                edges_value,
-                invert_colormap_value,
-                use_profile_value,
-                invert_profile_value,
-                profile_direction_value,
-                show_stations_value,
                 color_min_output,
                 color_max_output,
                 color_range_value,
@@ -1353,6 +1497,12 @@ def register_visualization_callbacks(
                 no_update,
                 no_update,
                 state["data_version"],
+                state["grid_size_version"] if grid_resized else no_update,
+                profile_value,
+                log_contents_value,
+                log_filename_value,
+                reset_request,
+                *emptied_uploads,
             )
 
         except dash.exceptions.PreventUpdate:
@@ -1363,8 +1513,33 @@ def register_visualization_callbacks(
                 f"Ошибка загрузки: {error}",
                 style={**_LOAD_STATUS_BOX_STYLE, "color": "#b91c1c"},
             )
-            no_change = [no_update] * 29
-            return tuple([status_block] + no_change)
+            no_change = [no_update] * 27
+            return tuple([status_block] + no_change + list(emptied_uploads))
+
+    # Positions of each slot's inputs in load_visualization_inputs_callback's signature.
+    slot_inputs = (
+        (("vis-grid-upload", "vis-grid-path", "vis-grid-path-btn"), (0, 3, 4)),
+        (("vis-obs-dat-upload", "vis-obs-dat-path", "vis-obs-dat-path-btn"), (2, 7, 8)),
+        (("vis-model-dat-upload", "vis-model-dat-path", "vis-model-dat-path-btn"), (1, 5, 6)),
+    )
+    for (upload_id, path_id, button_id), positions in slot_inputs:
+
+        def load_slot(contents, path_submit, path_clicks, *states, _positions=positions):
+            inputs = [None] * 9
+            for position, value in zip(_positions, (contents, path_submit, path_clicks)):
+                inputs[position] = value
+            return load_visualization_inputs_callback(*inputs, *states)
+
+        app.callback(
+            load_outputs,
+            [
+                Input(upload_id, "contents"),
+                Input(path_id, "n_submit"),
+                Input(button_id, "n_clicks"),
+            ],
+            load_states,
+            prevent_initial_call=True,
+        )(load_slot)
 
     @app.callback(
         Output("active-profile-store", "data"),
@@ -1374,8 +1549,6 @@ def register_visualization_callbacks(
             Input("profile-selection-undo-button", "n_clicks"),
             Input("profile-selection-clear-button", "n_clicks"),
             Input("profile-corridor-width", "value"),
-            Input("vis-model-dat-upload", "contents"),
-            Input("vis-obs-dat-upload", "contents"),
         ],
         State("active-profile-store", "data"),
         prevent_initial_call=True,
@@ -1386,16 +1559,10 @@ def register_visualization_callbacks(
         undo_clicks,
         clear_clicks,
         corridor_width,
-        model_dat_contents,
-        obs_dat_contents,
         active_profile,
     ):
-        del (
-            undo_clicks,
-            clear_clicks,
-            model_dat_contents,
-            obs_dat_contents,
-        )
+        # Removal by data loads lives in the load callback (profile rules).
+        del undo_clicks, clear_clicks
 
         profile_state = _coerce_active_profile(active_profile)
         trigger_prop = ctx.triggered[0]["prop_id"] if ctx.triggered else ""
@@ -1407,12 +1574,6 @@ def register_visualization_callbacks(
             width_value = profile_state["corridor_width_km"]
         if not np.isfinite(width_value) or width_value < 0.0:
             width_value = profile_state["corridor_width_km"]
-
-        if trigger_id in {
-            "vis-model-dat-upload",
-            "vis-obs-dat-upload",
-        }:
-            return _default_active_profile(width_value)
 
         if trigger_id == "profile-selection-clear-button":
             return _default_active_profile(width_value)
@@ -1597,12 +1758,12 @@ def register_visualization_callbacks(
             ],
             Output("clip-km-dataset-id", "data"),
         ],
-        Input("loaded-data-version", "data"),
+        Input("loaded-grid-size-version", "data"),
         State("clip-km-dataset-id", "data"),
         prevent_initial_call=True,
     )
-    def sync_clip_km_block(_data_version, known_dataset_id):
-        del _data_version
+    def sync_clip_km_block(_grid_size_version, known_dataset_id):
+        del _grid_size_version
         state = get_runtime_state()
         cache_dataset = state["cache_dataset"]
         # Identifies the grid by its load, not by id() (reusable once the grid is freed).
@@ -1629,7 +1790,7 @@ def register_visualization_callbacks(
             Output("vtk-axis-z-tick-step", "value"),
         ],
         [
-            Input("loaded-data-version", "data"),
+            Input("loaded-grid-size-version", "data"),
             Input("clip-x-start", "value"),
             Input("clip-x-end", "value"),
             Input("clip-y-start", "value"),
@@ -1642,7 +1803,7 @@ def register_visualization_callbacks(
         ],
     )
     def populate_axis_style_controls(
-        _data_version,
+        _grid_size_version,
         clip_x_start,
         clip_x_end,
         clip_y_start,
@@ -1653,7 +1814,7 @@ def register_visualization_callbacks(
         hide_air_cells,
         *clip_km_values,
     ):
-        del _data_version, _clip_to_core_trigger
+        del _grid_size_version, _clip_to_core_trigger
         cache_dataset = get_runtime_state()["cache_dataset"]
         if cache_dataset is None:
             return (no_update, no_update, no_update, no_update, no_update, no_update, no_update)
@@ -2065,6 +2226,7 @@ def register_visualization_callbacks(
         ],
         [
             Input("loaded-data-version", "data"),
+            Input("loaded-grid-size-version", "data"),
             Input("field-dropdown", "value"),
             Input("edges-checkbox", "value"),
             Input("edge-color", "value"),
@@ -2123,6 +2285,7 @@ def register_visualization_callbacks(
     )
     def update_visualization(
         _data_version,
+        _grid_size_version,
         selected_field,
         show_edges,
         edge_color,
@@ -2178,7 +2341,7 @@ def register_visualization_callbacks(
         _clip_to_core_trigger,
         *clip_km_values,
     ):
-        del _data_version, _profile_stations_info, _clip_to_core_trigger
+        del _data_version, _grid_size_version, _profile_stations_info, _clip_to_core_trigger
         if _is_palette_switch_only(getattr(ctx, "triggered_prop_ids", None)):
             raise dash.exceptions.PreventUpdate
         field_name = None
@@ -2202,8 +2365,9 @@ def register_visualization_callbacks(
         obs_data = state["obs_data"]
         station_dataset = _pick_profile_dataset(model_data, obs_data)
         profile_state = _coerce_active_profile(active_profile)
+        # «Обрезка вдоль профиля» is a preference: the cut needs a drawn profile
+        # (no automatic cut through all stations).
         manual_profile_points = None
-        resolved_profile_direction = profile_direction
         if len(profile_state["points"]) >= 2:
             manual_profile_points = np.asarray(
                 [
@@ -2212,16 +2376,6 @@ def register_visualization_callbacks(
                 ],
                 dtype=float,
             )
-        elif station_dataset is not None and getattr(station_dataset, "coordinates", None) is not None:
-            station_coords_array = np.asarray(station_dataset.coordinates, dtype=float)
-            if station_coords_array.ndim == 2 and station_coords_array.shape[0] >= 2:
-                x_span = float(
-                    np.nanmax(station_coords_array[:, 0]) - np.nanmin(station_coords_array[:, 0])
-                )
-                y_span = float(
-                    np.nanmax(station_coords_array[:, 1]) - np.nanmin(station_coords_array[:, 1])
-                )
-                resolved_profile_direction = "x" if x_span >= y_span else "y"
 
         clip_bounds = (
             _km_clip_bounds(clip_km_values)
@@ -2249,8 +2403,8 @@ def register_visualization_callbacks(
             clip_z_start=clip_z_start or 0,
             clip_z_end=clip_z_end or 0,
             clip_bounds=clip_bounds,
-            use_profile=("enabled" in use_profile),
-            extend_direction=resolved_profile_direction,
+            use_profile=("enabled" in use_profile) and manual_profile_points is not None,
+            extend_direction=profile_direction,
             invert_cut=("invert" in invert_profile),
             cut_stations_by_profile="cut" in (cut_profile_stations or []),
             station_cut_tolerance_km=(
