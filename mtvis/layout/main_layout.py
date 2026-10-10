@@ -6,6 +6,7 @@ import numpy as np
 from mtvis.color_scales import DEFAULT_SCALE, SCALE_OPTIONS, default_nodes
 from mtvis.plotly_views import COLORBAR_EDITOR_CONFIG
 from mtvis.error_policy import ERROR_COMPONENTS
+from mtvis.loaded_file_set import build_file_set_panel
 from mtvis.vtk_render import FACING_AXES_DEFAULT_PERCENTS
 
 
@@ -230,9 +231,6 @@ def build_app_layout(
     clean_values,
     slice_tab_layout,
     profile_station_info_text,
-    loaded_grid_name,
-    cache_dataset,
-    error_message,
     create_empty_edi_map_figure,
     make_padding_block_editor_rows,
     create_empty_mesh_slice_figure,
@@ -732,31 +730,13 @@ def build_app_layout(
                         ],
                     ),
                 ),
+                # Loaded files and red warnings; refilled by the load callback.
                 html.Div(
-                    [
-                        html.Div(
-                            f"Файл модели: {loaded_grid_name}"
-                            if loaded_grid_name
-                            else "Файл модели: не загружен",
-                            id="model-file-info",
-                        ),
-                        html.Div(
-                            f"Ячеек: {cache_dataset.GetNumberOfCells() if cache_dataset else 0}",
-                            id="model-cells-info",
-                        ),
-                        html.Div(
-                            f"Размеры модели: {max_x + 1}×{max_y + 1}×{max_z + 1}",
-                            id="model-dims-info",
-                        ),
-                        html.Div(
-                            error_message or "",
-                            id="model-error-info",
-                            style={"color": "#b91c1c"},
-                        ),
-                    ],
+                    build_file_set_panel(None),
+                    id="vis-file-set-panel",
                     style=_INFO_BOX_STYLE,
                 ),
-                # The load callback fills it with a box styled like the one above.
+                # Load errors and notes; the load callback fills it with a box styled like the one above.
                 html.Div(id="vis-load-status"),
                 dmc.Button(
                     "Очистить все данные",
@@ -766,6 +746,11 @@ def build_app_layout(
                     className="vis-load-btn vis-load-btn--neutral",
                 ),
                 dcc.Location(id="vis-reset-location", refresh=True),
+                # Loaded-data counters; dependent views listen to this, not to status text.
+                dcc.Store(
+                    id="loaded-data-version",
+                    data={"generation": 0, "grid": 0, "obs": 0, "mod": 0},
+                ),
                 dmc.Group(
                     [
                         _checkbox("vis-load-method", "path", "Загрузка по пути к файлу"),

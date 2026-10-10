@@ -1,5 +1,86 @@
 # HANDOFF
 
+## Checkpoint 2026-10-11 - Data loading stage 3: file-set panel and red warnings
+
+- Branch `vis-upload-buttons` (uncommitted). New `mtvis/loaded_file_set.py`: panel
+  rows («Модель» / «Наблюденные данные» / «Модельные данные»: name, folder for path
+  loads, what was read, size, «оси: X — ...», file modification date) and red
+  warnings (data from a model of another size, stations outside the model XY,
+  station pairs by XY, periods, FEMTIC CSV sites without coordinates, X direction,
+  `iterN` / `NLCG_NNN` numbers). Texts and rules agreed with the user; details in the
+  spec, "Stage 3 as implemented".
+- `vis-file-set-panel` replaces the four `model-*-info` outputs of the load
+  callback (29 outputs now); `vis-load-status` shows only errors/notes. New States:
+  upload `last_modified`. `AppRuntime`: `slot_file_info`, grid signatures,
+  `data_from_other_grid` (in `get_runtime_state`). `_format_model_dims_info` and its
+  test removed; `build_app_layout` lost `loaded_grid_name`, `cache_dataset`,
+  `error_message`.
+- Tests: `tests/test_loaded_file_set.py` (same size, grid ownership incl. timing
+  rule, every warning, Russian plurals, panel rows, upload size), load probe checks
+  the panel. Full suite 759 passed, 1 known failure (DHexa relief). Probe on real
+  files: Shillong vtk + observe.dat + CSVs - no warnings; ModEM SUNG model with
+  Shillong data kept - «... остались от модели другого размера» + 26/119 outside.
+- Manual browser check by the user (2026-10-11): all OK, including L1 (Sung tetra
+  model upload, observe.dat uploaded while it parses: panel and 3D show both). The
+  feared drop of the older load response (`eDuplicates`) did not show up. Next:
+  stage 4.
+
+## Checkpoint 2026-10-06 - Data loading stage 2: version store, clip-km id, FEMTIC coordinates
+
+- Branch `vis-upload-buttons` (uncommitted). `dcc.Store("loaded-data-version")`
+  `{generation, grid, obs, mod}` written by the load and clear callbacks
+  (values from `get_runtime_state()["data_version"]`). Every callback that
+  listened to `vis-load-status.children` / `model-file-info.children` now
+  listens to the store (`_VTK_CAMERA_REFIT_TRIGGER_PROPS` too, so obs-only
+  loads still refit the camera - stage 4 changes that). Pseudosections and
+  NLCG log: store Input, `no_update` when it is the only trigger
+  (`_triggered_only_by_data_version`).
+- `clip-km-dataset-id` = `[generation, grid]` instead of `id()`.
+- S6: `with_coordinates_by_name` (new dataset, NaN for unmatched sites)
+  replaces the in-place `merge_coordinates_by_name`; applied at every obs/mod
+  commit in `AppRuntime.commit_loaded_slots`. Probe on Shillong (observe.dat
+  with half the sites + result CSVs): nRMS and curves build, pseudosections
+  give the existing «Не удалось сопоставить по координатам ... (60)» error.
+- Tests: `test_visualization_loading.py` (+ version counters, CSV
+  coordinates after an obs swap, version in the load response),
+  `test_femtic_csv_loader.py`, `test_rho_z_export.py` (one input fewer).
+  Full suite 750 passed, 1 known failure (DHexa relief).
+- Not checked in the live browser. Next: stage 3 (file-set panel, red
+  warnings).
+
+## Checkpoint 2026-10-06 - Data loading stage 1: safe commit (no visible change)
+
+- Branch `vis-upload-buttons` (uncommitted). `AppRuntime`: `_state_lock`,
+  `generation` (incremented by `clear_loaded_state`), `begin_load()` ->
+  `LoadTicket`, `commit_loaded_slots()` writes only the loaded slots and
+  skips results of loads started before a clear or before a newer load of the
+  same slot; FEMTIC CSV coordinate merge and grid meta refresh happen at
+  commit. `get_runtime_state` / `get_visualization_meta` read under the lock.
+  `set_runtime_state` and `inversion_proc` removed (also
+  `inversion_analysis_cls` / `refresh_visualization_cache_state` parameters
+  of `register_visualization_callbacks`).
+- `load_visualization_inputs_callback` parses into `loaded_slots`, commits;
+  a fully discarded load -> PreventUpdate; grid-reset outputs only when the
+  grid slot was committed.
+- Tests: `tests/test_visualization_loading.py` (runtime commit rules + Flask
+  test-client probe: obs uploaded while the grid parses survives; grid load
+  started before a clear is discarded). Full suite: 748 passed, 1 known
+  failure (DHexa relief). Run pytest with `--basetemp` in a writable folder
+  (default `pytest-of-Nemo` temp is access-denied here).
+- Not checked in the live browser. Next: stage 2 (version store, clip-km id,
+  FEMTIC coordinates S6).
+
+## Checkpoint 2026-10-05 - Data loading / project switching: design agreed
+
+- Analysis only, no code changed. Agreed design and stage plan in
+  `docs/ai/FEATURE_SPEC_DATA_LOADING.md` (load options, settings groups,
+  empty = auto colour limits, red warnings, profile rules, auto-build ticks,
+  «Очистить данные» / «Сбросить приложение», safety rules S1-S7).
+- Confirmed in-process: overlapping loads lose a slot (lost update); a new
+  grid keeps the previous project's obs/mod data.
+- Next: stage 1 (safe commit, generation number, slot counters, remove
+  `inversion_proc`), no visible change.
+
 ## Checkpoint 2026-10-05 - Pseudosections tab: pixel layout, new settings
 
 - Branch `vis-upload-buttons` (uncommitted). Tab layout moved to

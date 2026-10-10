@@ -8,6 +8,10 @@ from mtvis.callbacks.visualization_callbacks import _pick_profile_dataset
 from mtvis.sections_plotting import _profile_heatmap_viewport_from_relayout
 
 
+def _triggered_only_by_data_version() -> bool:
+    return set(getattr(ctx, "triggered_prop_ids", None) or {}) == {"loaded-data-version.data"}
+
+
 def register_analysis_callbacks(
     app,
     logger,
@@ -248,12 +252,11 @@ def register_analysis_callbacks(
     @app.callback(
         Output("slice-max-depth", "value"),
         [
-            Input("model-file-info", "children"),
-            Input("vis-load-status", "children"),
+            Input("loaded-data-version", "data"),
         ],
     )
-    def populate_slice_max_depth(_model_file_info, _vis_load_status):
-        del _model_file_info, _vis_load_status
+    def populate_slice_max_depth(_data_version):
+        del _data_version
         try:
             max_depth = estimate_profile_heatmap_max_depth()
         except Exception:
@@ -266,11 +269,10 @@ def register_analysis_callbacks(
     @app.callback(
         Output("slice-raster-settings", "style"),
         [
-            Input("model-file-info", "children"),
-            Input("vis-load-status", "children"),
+            Input("loaded-data-version", "data"),
         ],
     )
-    def toggle_slice_raster_settings(_model_file_info, _vis_load_status):
+    def toggle_slice_raster_settings(_data_version):
         # The raster size applies only to the FEMTIC tetra/DHexa section.
         dataset = get_runtime_state()["cache_dataset"]
         is_unstructured = dataset is not None and dataset.IsA("vtkUnstructuredGrid")
@@ -514,6 +516,7 @@ def register_analysis_callbacks(
             Input("pseudo-phase-invert", "checked"),
             Input("pseudo-residual-colorscale", "value"),
             Input("pseudo-residual-invert", "checked"),
+            Input("loaded-data-version", "data"),
         ],
     )
     def create_pseudo_section_callback(
@@ -545,7 +548,11 @@ def register_analysis_callbacks(
         phase_invert,
         residual_scale,
         residual_invert,
+        _data_version,
     ):
+        if _triggered_only_by_data_version():
+            # Data changes do not rebuild yet; auto-build comes in a later stage.
+            return no_update
         if not isinstance(request, dict) or not request.get("n"):
             return ""
 
@@ -790,8 +797,7 @@ def register_analysis_callbacks(
             Input("observed-curves-view-mode", "value"),
             Input("observed-curves-station-multiselect", "value"),
             Input("observed-curves-stations-per-page", "value"),
-            Input("vis-load-status", "children"),
-            Input("model-file-info", "children"),
+            Input("loaded-data-version", "data"),
             Input("profile-stations-info", "children"),
         ],
         State("observed-curves-page", "value"),
@@ -800,12 +806,11 @@ def register_analysis_callbacks(
         view_mode,
         selected_values,
         stations_per_page,
-        vis_load_status,
-        model_file_info,
+        data_version,
         profile_stations_info,
         page_value,
     ):
-        del vis_load_status, model_file_info, profile_stations_info
+        del data_version, profile_stations_info
         page_count = _page_count_for_observed_curves(view_mode, selected_values, stations_per_page)
         try:
             page_value = int(page_value)
@@ -845,8 +850,7 @@ def register_analysis_callbacks(
             Input("observed-curves-phase-max", "value"),
             Input("observed-curves-reim-min", "value"),
             Input("observed-curves-reim-max", "value"),
-            Input("vis-load-status", "children"),
-            Input("model-file-info", "children"),
+            Input("loaded-data-version", "data"),
             Input("profile-stations-info", "children"),
         ],
     )
@@ -880,11 +884,10 @@ def register_analysis_callbacks(
         phase_max,
         reim_min,
         reim_max,
-        vis_load_status,
-        model_file_info,
+        data_version,
         profile_stations_info,
     ):
-        del vis_load_status, model_file_info, profile_stations_info
+        del data_version, profile_stations_info
 
         state = get_runtime_state()
         obs_data = state["obs_data"]
@@ -967,17 +970,15 @@ def register_analysis_callbacks(
             Output("observed-curves-station-multiselect", "value"),
         ],
         [
-            Input("vis-load-status", "children"),
-            Input("model-file-info", "children"),
+            Input("loaded-data-version", "data"),
             Input("profile-stations-info", "children"),
         ],
     )
     def refresh_observed_station_options(
-        vis_load_status,
-        model_file_info,
+        data_version,
         profile_stations_info,
     ):
-        del vis_load_status, model_file_info, profile_stations_info
+        del data_version, profile_stations_info
 
         state = get_runtime_state()
         obs_data = state["obs_data"]
@@ -1024,7 +1025,7 @@ def register_analysis_callbacks(
         ],
         [
             Input("main-tabs", "value"),
-            Input("vis-load-status", "children"),
+            Input("loaded-data-version", "data"),
             Input("inversion-rms-map-period-mode", "value"),
             Input("inversion-rms-map-period-index", "value"),
         ],
@@ -1035,14 +1036,14 @@ def register_analysis_callbacks(
     )
     def update_rms_map_period_options(
         active_tab,
-        _load_status,
+        _data_version,
         period_mode,
         period_index,
         current_value,
         current_data,
     ):
         if active_tab != "nrms":
-            if ctx.triggered_id == "vis-load-status":
+            if ctx.triggered_id == "loaded-data-version":
                 return [], None, 1
             return no_update, no_update, no_update
         if ctx.triggered_id == "main-tabs" and (period_mode == "all" or current_data):
@@ -1078,7 +1079,7 @@ def register_analysis_callbacks(
         Output("inversion-rms-side-graph", "style"),
         [
             Input("main-tabs", "value"),
-            Input("vis-load-status", "children"),
+            Input("loaded-data-version", "data"),
             Input("inversion-rms-min", "value"),
             Input("inversion-rms-max", "value"),
             Input("inversion-rms-show-station-labels", "checked"),
@@ -1108,7 +1109,7 @@ def register_analysis_callbacks(
     )
     def create_rms_section_callback(
         active_tab,
-        _load_status,
+        _data_version,
         rms_min,
         rms_max,
         show_station_labels,
@@ -1140,7 +1141,7 @@ def register_analysis_callbacks(
             for figure in (current_fig, current_map_fig, current_side_fig)
         )
         if active_tab != "nrms":
-            if ctx.triggered_id == "vis-load-status":
+            if ctx.triggered_id == "loaded-data-version":
                 return "", {}, hidden_graph_style, hidden_split_style, {}, hidden_graph_style, {}, hidden_graph_style
             return no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update
         if ctx.triggered_id == "main-tabs" and has_existing_figure:
@@ -1292,6 +1293,7 @@ def register_analysis_callbacks(
             Input("nlcg-log-figure-height", "value"),
             Input("nlcg-log-show-only-nrms", "checked"),
             Input("nlcg-log-label-by-alpha", "checked"),
+            Input("loaded-data-version", "data"),
         ],
     )
     def create_nlcg_log_section_callback(
@@ -1301,7 +1303,11 @@ def register_analysis_callbacks(
         figure_height,
         show_only_nrms,
         label_by_alpha,
+        _data_version,
     ):
+        if _triggered_only_by_data_version():
+            # The log is cleared on data removal in a later stage.
+            return no_update
         if not contents:
             return ""
 
@@ -1458,11 +1464,10 @@ def register_analysis_callbacks(
     @app.callback(
         Output("export-depth-station", "data"),
         Output("export-depth-station", "value"),
-        Input("model-file-info", "children"),
-        Input("vis-load-status", "children"),
+        Input("loaded-data-version", "data"),
         State("export-depth-station", "value"),
     )
-    def populate_export_depth_stations(_model_file_info, _vis_load_status, current):
+    def populate_export_depth_stations(_data_version, current):
         names = [str(station.name) for station in _export_depth_stations()]
         options = [{"value": name, "label": name} for name in dict.fromkeys(names)]
         if current in names:

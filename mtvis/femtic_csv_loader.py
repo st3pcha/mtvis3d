@@ -25,6 +25,7 @@ merged across the two by station name.
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 from typing import Dict, List, Optional, Tuple
 
@@ -82,7 +83,7 @@ def load_femtic_result_csvs(
 
     ``which`` selects which columns to read: ``"cal"`` (calculated / model
     response) or ``"obs"`` (observed). Coordinates are left at 0 (CSV has none);
-    merge them from an ``observe.dat`` dataset via :func:`merge_coordinates_by_name`.
+    merge them from an ``observe.dat`` dataset via :func:`with_coordinates_by_name`.
     """
     if which not in ("cal", "obs"):
         raise ValueError("which must be 'cal' or 'obs'")
@@ -178,19 +179,22 @@ def load_femtic_result_csvs(
     return dataset
 
 
-def merge_coordinates_by_name(target: MTDataset, source: MTDataset) -> int:
-    """Copy x/y/z onto *target* stations from *source* stations of the same name.
+def with_coordinates_by_name(target: MTDataset, source: Optional[MTDataset]) -> MTDataset:
+    """Return a copy of *target* with x/y/z taken from *source* stations of the same name.
 
-    Returns the number of stations updated. Used to give CSV-derived datasets
-    (which have no coordinates) the coordinates from a loaded ``observe.dat``.
+    Gives CSV-derived datasets (which have no coordinates) the coordinates of the
+    loaded ``observe.dat``. Stations without a match get NaN (no coordinates), so
+    coordinates from a previous source never survive. *target* is not modified;
+    station data other than coordinates is shared.
     """
-    if target is None or source is None:
-        return 0
-    coords_by_name = {s.name: s for s in source.stations}
-    updated = 0
+    coords_by_name = {s.name: s for s in source.stations} if source is not None else {}
+    nan = float("nan")
+    stations = []
     for st in target.stations:
         match = coords_by_name.get(st.name)
-        if match is not None:
-            st.x, st.y, st.z = match.x, match.y, match.z
-            updated += 1
-    return updated
+        x, y, z = (match.x, match.y, match.z) if match is not None else (nan, nan, nan)
+        stations.append(dataclasses.replace(st, x=x, y=y, z=z))
+    result = MTDataset(metadata=dict(target.metadata))
+    # Assigned after construction to keep the station order (no sort by NaN x).
+    result.stations = stations
+    return result

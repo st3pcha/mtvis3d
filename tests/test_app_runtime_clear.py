@@ -24,24 +24,27 @@ def test_clear_loaded_state_removes_all_dataset_references():
     runtime.cache_dataset = object()
     runtime.model_data = object()
     runtime.obs_data = object()
-    runtime.inversion_proc = object()
     runtime.file_loaded = True
     runtime.loaded_grid_name = "model.rho"
     runtime.loaded_model_dat_name = "model.dat"
     runtime.loaded_obs_dat_name = "obs.dat"
 
+    generation_before = runtime.generation
     runtime.clear_loaded_state()
 
+    assert runtime.generation == generation_before + 1
     assert runtime.get_runtime_state() == {
         "cache_dataset": None,
         "model_data": None,
         "obs_data": None,
-        "inversion_proc": None,
         "file_loaded": False,
         "error_message": None,
         "loaded_grid_name": None,
         "loaded_model_dat_name": None,
         "loaded_obs_dat_name": None,
+        "data_version": {"generation": generation_before + 1, "grid": 0, "obs": 0, "mod": 0},
+        "file_info": {"grid": None, "obs": None, "mod": None},
+        "data_from_other_grid": [],
     }
     assert runtime.field_options == []
     assert (runtime.max_x, runtime.max_y, runtime.max_z) == (0, 0, 0)

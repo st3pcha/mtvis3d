@@ -5,7 +5,7 @@ import pytest
 from mtvis.femtic_csv_loader import (
     is_femtic_result_csv,
     load_femtic_result_csvs,
-    merge_coordinates_by_name,
+    with_coordinates_by_name,
 )
 from mtvis.femtic_obs_loader import _SI_TO_INTERNAL_IMPEDANCE
 from mtvis.mt_data_structures import MTDataset, StationData
@@ -107,7 +107,9 @@ def test_load_result_csv_calc_and_merge():
     coord_ds = MTDataset(stations=[
         StationData(name="FEM1", lat=0.0, lon=0.0, x=12.0, y=-34.0, z=0.0),
     ])
-    n = merge_coordinates_by_name(cal, coord_ds)
-    assert n == 1
-    assert cal.stations[0].x == pytest.approx(12.0)
-    assert cal.stations[0].y == pytest.approx(-34.0)
+    merged = with_coordinates_by_name(cal, coord_ds)
+    assert merged.stations[0].x == pytest.approx(12.0)
+    assert merged.stations[0].y == pytest.approx(-34.0)
+    assert merged.stations[0].frequencies is cal.stations[0].frequencies
+    assert cal.stations[0].x == 0.0
+    assert merged.metadata == cal.metadata
