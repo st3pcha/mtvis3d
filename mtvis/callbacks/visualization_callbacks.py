@@ -13,7 +13,6 @@ from dash import Input, Output, State, ctx, html, no_update
 from mtvis import callbacks_utils
 from mtvis.app_runtime import REMOVE_DATA_ALWAYS, REMOVE_DATA_IF_OTHER_SIZE
 from mtvis.callbacks.settings_reset_callbacks import RESET_ALL, RESET_LIMITS, RESET_NOTHING
-from mtvis.layout.main_layout import APP_RESET_CONFIRM_LABEL, APP_RESET_LABEL
 from mtvis.loaded_file_set import build_file_set_panel
 from mtvis.profile_direction import estimate_profile_direction
 from mtvis.sections_plotting import count_stations_in_profile_corridor
@@ -906,6 +905,7 @@ def register_visualization_callbacks(
         Output("active-profile-store", "data", allow_duplicate=True),
         Output("nlcg-log-upload", "contents", allow_duplicate=True),
         Output("nlcg-log-upload", "filename", allow_duplicate=True),
+        Output("color-auto-range", "data", allow_duplicate=True),
         *[
             Output(upload_id, "contents", allow_duplicate=True)
             for upload_id in ("vis-grid-upload", "vis-obs-dat-upload", "vis-model-dat-upload")
@@ -916,7 +916,8 @@ def register_visualization_callbacks(
     )
     def clear_loaded_data(_n_clicks, active_profile):
         # «Очистить данные»: data, profile, figures and log go; settings stay; no reload.
-        # Empty upload contents let the same file be loaded again.
+        # Empty upload contents let the same file be loaded again. Typed 3D colour
+        # limits stay; empty ones lose the auto range of the removed model.
         clear_loaded_state()
         state = get_runtime_state()
         corridor_width = _coerce_active_profile(active_profile)["corridor_width_km"]
@@ -931,37 +932,16 @@ def register_visualization_callbacks(
             None,
             None,
             None,
+            None,
         )
-
-    app.clientside_callback(
-        """
-        function(nClicks, label) {
-            if (label === "%(confirm)s") {
-                return [window.dash_clientside.no_update, Date.now()];
-            }
-            window.setTimeout(function() {
-                window.dash_clientside.set_props(
-                    "app-reset-button", {children: "%(idle)s"}
-                );
-            }, 3000);
-            return ["%(confirm)s", window.dash_clientside.no_update];
-        }
-        """
-        % {"confirm": APP_RESET_CONFIRM_LABEL, "idle": APP_RESET_LABEL},
-        Output("app-reset-button", "children"),
-        Output("app-reset-request", "data"),
-        Input("app-reset-button", "n_clicks"),
-        State("app-reset-button", "children"),
-        prevent_initial_call=True,
-    )
 
     @app.callback(
         Output("vis-reset-location", "search"),
         Output("loaded-data-version", "data", allow_duplicate=True),
-        Input("app-reset-request", "data"),
+        Input("app-reset-button", "n_clicks"),
         prevent_initial_call=True,
     )
-    def reset_application(_request):
+    def reset_application(_n_clicks):
         # «Сбросить данные и настройки»: server clear + page reload (all defaults).
         clear_loaded_state()
         return f"?reset={time.time_ns()}", get_runtime_state()["data_version"]
@@ -1050,13 +1030,7 @@ def register_visualization_callbacks(
             ("clip-z-end", "value"),
             ("vis-file-set-panel", "children"),
             ("profile-stations-info", "children"),
-            ("color-range-slider", "min"),
-            ("color-range-slider", "max"),
-            ("color-range-slider", "value"),
-            ("value-min", "min"),
-            ("value-min", "max"),
-            ("value-max", "min"),
-            ("value-max", "max"),
+            ("color-auto-range", "data"),
             ("loaded-data-version", "data"),
             ("loaded-grid-size-version", "data"),
             ("active-profile-store", "data"),
@@ -1462,16 +1436,15 @@ def register_visualization_callbacks(
             )
 
             # Grid-dependent settings (group A) are kept for a model of the same size.
-            # The 3D colour range follows them until it gets an auto state.
             grid_resized = commit_result.grid_resized
-            new_color_range = grid_resized or reset_scope != RESET_NOTHING
             clip_x_max_output = clip_x_max if grid_resized else no_update
             clip_y_max_output = clip_y_max if grid_resized else no_update
             clip_z_max_output = clip_z_max if grid_resized else no_update
             clip_zero_value = 0 if grid_resized else no_update
-            color_min_output = color_min if new_color_range else no_update
-            color_max_output = color_max if new_color_range else no_update
-            color_range_value = [color_min, color_max] if new_color_range else no_update
+            # Empty 3D colour-range fields take the new model's range (typed ones stay).
+            color_auto_range = (
+                [color_min, color_max] if "grid" in committed_slots else no_update
+            )
 
             return (
                 status_block,
@@ -1489,13 +1462,7 @@ def register_visualization_callbacks(
                 clip_zero_value,
                 build_file_set_panel(state),
                 get_profile_station_info_text(),
-                color_min_output,
-                color_max_output,
-                color_range_value,
-                no_update,
-                no_update,
-                no_update,
-                no_update,
+                color_auto_range,
                 state["data_version"],
                 state["grid_size_version"] if grid_resized else no_update,
                 profile_value,
@@ -1513,7 +1480,7 @@ def register_visualization_callbacks(
                 f"Ошибка загрузки: {error}",
                 style={**_LOAD_STATUS_BOX_STYLE, "color": "#b91c1c"},
             )
-            no_change = [no_update] * 27
+            no_change = [no_update] * 21
             return tuple([status_block] + no_change + list(emptied_uploads))
 
     # Positions of each slot's inputs in load_visualization_inputs_callback's signature.
@@ -1752,10 +1719,9 @@ def register_visualization_callbacks(
         [
             Output("clip-cells-block", "style"),
             Output("clip-km-block", "style"),
-            *[
-                Output(component_id, "value", allow_duplicate=True)
-                for component_id in CLIP_KM_INPUT_IDS
-            ],
+            # Plain outputs (clip_visualization_to_core has the duplicates): with
+            # allow_duplicate the 3D view would not wait for them and render twice.
+            *[Output(component_id, "value") for component_id in CLIP_KM_INPUT_IDS],
             Output("clip-km-dataset-id", "data"),
         ],
         Input("loaded-grid-size-version", "data"),
@@ -2409,7 +2375,7 @@ def register_visualization_callbacks(
             cut_stations_by_profile="cut" in (cut_profile_stations or []),
             station_cut_tolerance_km=(
                 profile_station_cut_tolerance
-                if profile_station_cut_tolerance is not None
+                if profile_station_cut_tolerance not in (None, "")
                 else 0.5 * profile_state["corridor_width_km"]
             ),
             show_stations=("show" in show_stations),

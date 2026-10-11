@@ -192,8 +192,8 @@ on the next opening.
   no page reload.
 - «Сбросить приложение» top right, in the tab row: today's behaviour (server
   clear + page reload, everything to defaults including «Построение модели»).
-  Two clicks: the first turns it into «Подтвердить сброс» for ~3 s. Neutral
-  styling.
+  One click (the two-click confirmation was removed at the user's request,
+  2026-10-11). Neutral styling.
 
 ## Safety rules (stage 1, before any visible change)
 
@@ -287,8 +287,8 @@ profile by themselves. Curves station selection is kept by station name
 panel/status, profile, log and upload contents (same file can be loaded again), no
 reload; 2D slice and pseudosections clear when their data are gone (the «Построить»
 button still reports «Загрузите ...»). «Сбросить данные и настройки» (tab row,
-`app-reset-button`): clientside two clicks, «Подтвердить сброс» for 3 s via
-`dash_clientside.set_props`, then `app-reset-request` -> server clear + reload. 3D
+`app-reset-button`): one click -> `reset_application` (server clear + reload; the
+two-click confirmation and `app-reset-request` were removed later). 3D
 profile cut only with a drawn profile (automatic cut through all stations dropped;
 `profile-direction` is passed through but has no effect). Upload contents are emptied
 by the load callback after every upload (success or error): the renderer calls back
@@ -298,6 +298,33 @@ The load callback is registered once per slot (same body, `load_slot` wrappers, 
 outputs `allow_duplicate`): with one shared callback the renderer dropped the model
 response when obs/mod were uploaded while the model parsed. Each slot callback has only its own upload contents
 as input, so obs/mod requests no longer carry the model file.
+
+Implementation 5: the
+hidden `color-range-slider` is only the holder of the effective 3D range (no visible
+slider, so "moving the slider" does not apply). `value-min` / `value-max` start empty
+(placeholder «авто»). Store `color-auto-range` = rounded range of the current model
+(`pretty_resistivity_range`), written by the load callback for every committed model
+(any size) and set to None by «Очистить данные». `colorbar_callbacks.sync_color_range`
+(inputs: both fields + the store) writes the slider value/min/max =
+`effective_color_range` (typed bound fixed and used as typed, no rounding; empty or
+"" = auto) and the placeholders «авто: 3» / «авто: 1000» (`:g`, as in 2D) or plain
+«авто» without a model. The fields are never written by callbacks except the settings
+reset, so typed values survive model loads and «Очистить данные». Invalid pair
+(min >= max) or no auto range: the slider keeps the last valid range, no error text;
+an unchanged range is not resent (no extra 3D render). `value-min` / `value-max` joined
+`LIMIT_SETTING_IDS` (default None), so «Пределы шкал» / «Все настройки» return both
+bounds to auto. Found in the browser: a dmc NumberInput set to None by a callback keeps
+showing its old number (the app then used auto while the field showed a value; this
+also hit the stage-4 reset of the 2D / pseudosection / curves limits). The reset now
+sends "" to limit fields (`settings_reset_callbacks._reset_value`); erasing a field by
+hand sends "" as well, and every limit consumer treats "" as empty. Follow-up: group B
+fields with an empty default (cut tolerance, axis steps, 2D section height,
+pseudosection figure size, direction labels) also get ""; the reset and
+`sync_clip_km_block` outputs are plain (not `allow_duplicate`), so a load renders the
+3D view once. Stopgap removed: the load callback lost the slider and field min/max
+outputs (24 outputs now). Known limitation (as before): a plain page reload with a model
+still in the server shows the static layout (empty fields, slider 1..10000) until the
+next model load.
 
 ## Affected code
 
@@ -327,4 +354,4 @@ as input, so obs/mod requests no longer carry the model file.
 - Remember the options between sessions (browser store)? Not now.
 - Side-by-side comparison of two slices (P3) is out of scope; PNG export is
   the workaround.
-- Exact 3D auto-range interaction (stage 5).
+- Exact 3D auto-range interaction: settled in stage 5 (see "Stage 5 as implemented").

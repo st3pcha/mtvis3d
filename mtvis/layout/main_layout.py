@@ -66,9 +66,8 @@ _INFO_BOX_STYLE = {
 # Graphite accent of the visualization sidebar (checked checkboxes); section icons
 # are a quieter grey. Buttons and the focus ring: mtvis/assets/visualization_tab.css.
 _VIS_ACCENT = "#3d4650"
-# Two-click reset in the tab row: the first click asks for confirmation (3 s).
+# Reset in the tab row: one click clears the data and reloads the page.
 APP_RESET_LABEL = "Сбросить данные и настройки"
-APP_RESET_CONFIRM_LABEL = "Подтвердить сброс"
 _VIS_ICON = "#6b7280"
 _UPLOAD_WRAPPER_STYLE = {
     "width": "100%",
@@ -857,7 +856,8 @@ def build_app_layout(
                         dmc.NumberInput(
                             id="value-min",
                             label="Минимум, Ом·м",
-                            value=np.min(clean_values),
+                            value=None,
+                            placeholder="авто",
                             decimalScale=2,
                             step=1,
                             debounce=500,
@@ -867,7 +867,8 @@ def build_app_layout(
                         dmc.NumberInput(
                             id="value-max",
                             label="Максимум, Ом·м",
-                            value=np.max(clean_values),
+                            value=None,
+                            placeholder="авто",
                             decimalScale=2,
                             step=1,
                             debounce=500,
@@ -921,7 +922,8 @@ def build_app_layout(
                         ),
                     ]
                 ),
-                # Hidden range holder: callbacks keep the colour range in it.
+                # Hidden range holder: the effective 3D range (typed bounds, empty =
+                # the current model's auto range from color-auto-range).
                 html.Div(
                     dmc.RangeSlider(
                         id="color-range-slider",
@@ -931,6 +933,7 @@ def build_app_layout(
                     ),
                     style={"display": "none"},
                 ),
+                dcc.Store(id="color-auto-range"),
                 dmc.NumberInput(
                     id="high-resistivity-threshold",
                     label=_label("hide_high_resistivity_cells", "Скрывать ячейки с ρ ≥"),
@@ -1521,7 +1524,6 @@ def build_app_layout(
                     data={"points": [], "corridor_width_km": 5.0},
                 ),
                 dcc.Store(id="vtk-camera-refit-request"),
-                dcc.Store(id="app-reset-request"),
                 dcc.Store(id="vtk-native-axes-styled"),
                 dmc.Tabs(
                     id="main-tabs",
