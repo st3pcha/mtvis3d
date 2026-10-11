@@ -459,16 +459,22 @@ def test_grid_dependent_settings_reset_only_for_model_of_other_size():
     first = load_app.upload("vis-grid-upload", RHO_TEXT, "model.rho").get_json()["response"]
     assert first["loaded-grid-size-version"]["data"] == 1
     assert first["clip-x-start"]["value"] == 0
-    assert "value" in first["color-range-slider"]
+    first_auto_range = first["color-auto-range"]["data"]
+    assert first_auto_range[0] < first_auto_range[1]
+    assert "color-range-slider" not in first
 
     keep = {("vis-load-remove-data", "value"): REMOVE_DATA_NEVER}
     obs = load_app.upload("vis-obs-dat-upload", OBS_TEXT, "observe.dat", keep)
     obs = obs.get_json()["response"]
     assert "loaded-grid-size-version" not in obs and "clip-x-start" not in obs
+    assert "color-auto-range" not in obs
 
     same = load_app.upload("vis-grid-upload", RHO_TEXT, "model2.rho", keep).get_json()["response"]
     assert "loaded-grid-size-version" not in same
     assert "clip-x-start" not in same and "color-range-slider" not in same
+    # Every model load sends its auto range; typed 3D limits are not outputs here.
+    assert same["color-auto-range"]["data"] == first_auto_range
+    assert "value-min" not in same
     # Display preferences are no longer outputs of the load callback.
     assert "edges-checkbox" not in same and "use-profile-cut" not in same
 
@@ -508,8 +514,8 @@ def test_model_load_requests_settings_reset_and_obs_load_does_not():
     )
     response = same.get_json()["response"]
     assert response["settings-reset-request"]["data"]["scope"] == "all"
-    # The 3D range takes the new model's range on a reset, even for the same size.
-    assert "value" in response["color-range-slider"]
+    # The 3D limits are emptied by the reset callback, not written here.
+    assert "color-range-slider" not in response and "value-min" not in response
     assert "clip-x-start" not in response
 
 
@@ -532,6 +538,7 @@ def test_clear_data_removes_data_profile_and_log_without_reload():
     assert response["active-profile-store"]["data"] == {"points": [], "corridor_width_km": 3.0}
     assert response["nlcg-log-upload"] == {"contents": None, "filename": None}
     assert response["vis-grid-upload"] == {"contents": None}
+    assert response["color-auto-range"] == {"data": None}
     # No page reload: the location is not an output of the clear.
     assert "vis-reset-location" not in response
 
@@ -541,7 +548,7 @@ def test_reset_application_clears_and_reloads():
     load_app.release_grid.set()
     load_app.upload("vis-grid-upload", RHO_TEXT, "model.rho")
     response = load_app.call(
-        "vis-reset-location.search", {}, "app-reset-request.data"
+        "vis-reset-location.search", {}, "app-reset-button.n_clicks"
     ).get_json()["response"]
     assert response["vis-reset-location"]["search"].startswith("?reset=")
     assert load_app.runtime.get_runtime_state()["cache_dataset"] is None

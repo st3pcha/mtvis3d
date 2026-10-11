@@ -5,7 +5,6 @@ after a successful model load. Defaults are read once from the built layout, so 
 reset cannot drift from it. Never reset here: the load options, «Оси файла», the
 grid-dependent settings (group A: clipping, camera, legacy axis style, 2D max depth),
 the profile (group D), selections (stations, pages, periods) and «Построение модели».
-The 3D colour range is set by the load callback (the new model's range).
 """
 
 from __future__ import annotations
@@ -19,8 +18,10 @@ RESET_NOTHING = "nothing"
 RESET_LIMITS = "limits"
 RESET_ALL = "all"
 
-# Group C: colour-scale and axis limits (besides the 3D range).
+# Group C: colour-scale and axis limits (empty = auto, except nRMS defaults 0 / 5).
 LIMIT_SETTING_IDS = (
+    "value-min",
+    "value-max",
     "slice-value-min",
     "slice-value-max",
     "rho-pseudo-min",
@@ -164,6 +165,19 @@ DISPLAY_SETTING_IDS = (
     "nlcg-log-label-by-alpha",
 )
 
+# Reset ids that other callbacks also write. Only these get allow_duplicate: Dash
+# renames such an output ("value@hash"), so a callback with that input no longer
+# waits for the reset and runs twice (a double 3D render on a load with a reset).
+SHARED_OUTPUT_IDS = frozenset(
+    {
+        "vis-colorscale-stops",
+        "colorscale-stops",
+        "observed-curves-layout-settings-store",
+        "observed-curves-figure-width",
+        "observed-curves-subplot-height",
+    }
+)
+
 # Mantine components whose state is ``checked`` rather than ``value``.
 _CHECKED_COMPONENTS = {"Checkbox", "Chip", "Switch"}
 
@@ -206,6 +220,13 @@ def settings_defaults_from_layout(layout, component_ids) -> dict[str, tuple[str,
     return defaults
 
 
+def _reset_value(prop, default):
+    # A NumberInput or TextInput set to None keeps showing its old text (found in
+    # the browser); "" clears it, like erasing the field by hand. Every field with
+    # an empty default treats "" as empty (auto limit, auto step, default label).
+    return "" if default is None and prop == "value" else default
+
+
 def reset_values(scope, defaults, current_values) -> list:
     """Default for each id the scope resets and that differs from the current value."""
     reset_ids = set(LIMIT_SETTING_IDS)
@@ -213,10 +234,14 @@ def reset_values(scope, defaults, current_values) -> list:
         reset_ids |= set(DISPLAY_SETTING_IDS)
     elif scope != RESET_LIMITS:
         reset_ids = set()
-    return [
-        default if component_id in reset_ids and current != default else no_update
-        for (component_id, (_prop, default)), current in zip(defaults.items(), current_values)
-    ]
+    values = []
+    for (component_id, (prop, default)), current in zip(defaults.items(), current_values):
+        value = _reset_value(prop, default)
+        if component_id in reset_ids and current not in (value, default):
+            values.append(value)
+        else:
+            values.append(no_update)
+    return values
 
 
 def register_settings_reset_callbacks(app) -> None:
@@ -226,7 +251,7 @@ def register_settings_reset_callbacks(app) -> None:
 
     @app.callback(
         [
-            Output(component_id, prop, allow_duplicate=True)
+            Output(component_id, prop, allow_duplicate=component_id in SHARED_OUTPUT_IDS)
             for component_id, (prop, _default) in defaults.items()
         ],
         Input("settings-reset-request", "data"),

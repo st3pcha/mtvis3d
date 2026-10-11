@@ -1,5 +1,73 @@
 # HANDOFF
 
+## Checkpoint 2026-10-11 - One-click app reset; full browser test of stages 4-5
+
+- Branch `vis-upload-buttons`, uncommitted. «Сбросить данные и настройки» resets on one
+  click: `reset_application` listens to `app-reset-button.n_clicks`; the clientside
+  two-click callback, store `app-reset-request` and `APP_RESET_CONFIRM_LABEL` removed.
+  Test `test_reset_application_clears_and_reloads` triggers the button.
+- Validation: full suite 789 passed + 1 known failure (dhexa relief); encoding scan clean.
+- Browser (port 8061, SUNG + Shillong ver2 by path): load options, L1 overlap, file
+  panel + red warnings, resets (nothing / limits / all, group A kept for same size),
+  3D auto limits, invalid pair, typed limits across loads, one render per load, camera
+  refit (desktop width), «Очистить данные», profile rules, 2D / pseudo / curves / nRMS,
+  one-click reset: all passed.
+- Observations (not fixed): a status note from one slot is overwritten by a later
+  slot's response in overlapping loads; interim 3D renders during overlapping loads (or
+  right after page start) can use the previous colour range for a moment, because the
+  server state already holds the new model; one double parse of Shillong seen once,
+  not reproduced; vtk.js `getViewMatrix` console errors in `resetCamera` seen once, not
+  reproduced; a narrow 3D area crops the model sides (vtk.js fits vertically); hidden
+  km clip fields keep showing old text after a ModEM load (store values are None).
+- Next: user decides on commit; stage 6 (auto-build) after that.
+
+## Checkpoint 2026-10-11 - Stage 5 follow-ups: one 3D render per load, group B reset to ""
+
+- Branch `vis-upload-buttons`, still uncommitted (on top of the stage 5 changes).
+- Double 3D render, cause: the Dash 4.0.0 renderer names an `allow_duplicate` output
+  `prop@hash`, so a callback with that prop as an input does not wait for the writer
+  (`getReadyCallbacks`). Load -> `sync_clip_km_block` (km clip fields, on every grid
+  size change) and load -> `reset_settings_to_defaults` -> `sync_color_range` reached
+  `update_visualization` after it had already run.
+- Fix: plain outputs in `sync_clip_km_block` (km fields) and in the reset callback
+  except `SHARED_OUTPUT_IDS` (5 ids that other callbacks also write). Load-slot
+  outputs keep `allow_duplicate` (L1 unchanged). Rule: a prop may have one plain
+  writer; tests `test_each_output_has_at_most_one_plain_writer`,
+  `test_reset_outputs_are_plain_unless_shared`.
+- Group B: `_reset_value(prop, default)` sends "" for every `value` field with a None
+  default (11 group B ids + limits). Consumers already took "" as empty, except the
+  profile station cut tolerance in `update_visualization` (now `not in (None, "")`).
+- Browser (port 8061, render count from the server log). Before: SUNG 2, Shillong 2,
+  SUNG + reset limits 2 (first with the old typed limits). Same-size reload 1.
+  After: 1 in every case (also "all settings" + size change, clip to core).
+  Camera refit works. The 11 fields show empty after «Все настройки». No errors.
+- Validation: full suite 789 passed, 1 known failure (dhexa relief); encoding scan clean.
+- Next: user's manual check, commit when asked, then stage 6.
+
+## Checkpoint 2026-10-11 - Data loading stage 5: 3D colour limits empty = auto
+
+- Branch `vis-upload-buttons` (uncommitted, on top of ee18151). Interaction and texts
+  agreed with the user (placeholders «авто» / «авто: 3»; no other new text). Details in
+  the spec, "Stage 5 as implemented".
+- `value-min` / `value-max`: start empty; new store `color-auto-range` (model's rounded
+  range) from the load callback (every model) and «Очистить данные» (None).
+  `colorbar_callbacks.sync_color_range` = fields + store -> hidden slider (effective
+  range) + placeholders; helpers `effective_color_range`, `auto_placeholders`. Typed
+  values are no longer rounded or rewritten. Invalid pair keeps the last range.
+- `LIMIT_SETTING_IDS` + `value-min`, `value-max`. Stage-4 stopgap removed (load
+  callback 24 outputs).
+- Tests: new `tests/test_color_range_auto.py`; `test_visualization_loading.py` and
+  `test_settings_reset.py` updated.
+- User report «остается, но не срабатывает» -> checked in the built-in browser (server
+  on port 8061, `.claude/launch.json` config `mtvis-stage5`, loads by path, typing via
+  input events): typed limits survive ver2 -> SUNG -> ver1 and the 3D log shows the
+  right range. Real bug: a NumberInput set to None by a callback keeps its old text
+  (reset to auto looked like a kept value). Fix: the reset sends "" to limit fields.
+  Rechecked: «Пределы шкал» empties both fields visibly, 3D uses the auto range.
+- Open (fixed in the checkpoint above): group B fields with empty defaults reset to
+  None; double 3D render per load.
+- Next: user's manual browser check, then stage 6.
+
 ## Checkpoint 2026-10-11 - Data loading stage 4: load options, settings groups, clear/reset
 
 - Branch `vis-upload-buttons` (uncommitted, on top of e2525d0). Texts agreed with the
