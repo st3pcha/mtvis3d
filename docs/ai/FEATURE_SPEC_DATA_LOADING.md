@@ -326,6 +326,42 @@ outputs (24 outputs now). Known limitation (as before): a plain page reload with
 still in the server shows the static layout (empty fields, slider 1..10000) until the
 next model load.
 
+Implementation 6: ticks
+`slice-auto-build` (on) and `pseudo-auto-build` (off) under the corridor row of «Выбор
+профиля» (`_checkbox`, value `["on"]` / `[]`; not in the reset id lists). Hint in the
+empty figure area «Нарисуйте профиль на вкладке «Визуализация»» (`PROFILE_HINT`); grey
+note under the tab's button «Данные или профиль изменились — нажмите «Построить разрез»»
+/ «… «Построить псевдоразрезы»» (`slice-build-note`, `pseudo-build-note`). Builds run at
+once also while the tab is hidden (the 2D figure fits its panel when the
+tab opens through the `slice_figure_fit.js` ResizeObserver). The decision table is one
+pure function `analysis_callbacks.auto_build_action` -> clear / hint / stale / build /
+keep, with the tab's store `slice-build-state` / `pseudo-build-state` = `{"shown": None |
+"drawn" | "auto", "stale"}`: no data -> clear; button -> build (automatic profile through
+all stations when none is drawn); no drawn profile -> hint, except a shown automatic
+figure, which follows settings and data until the profile changes; profile or data
+change -> build with the tick, else stale (figure kept, note; empty area if nothing was
+shown); switching a tick on rebuilds a stale figure (user's choice); display settings
+redraw only a shown figure (also a stale one, which clears the note). Profile trigger:
+store `profile-build-request`, written by a no-output clientside callback on
+`active-profile-store` with `set_props` after a timer: 1 s when the store carries
+`"edit": "click"` (station click or undo in `update_active_profile_store`), else at once
+(drawn line, corridor width, removal); the same point values + width as last time (map
+zoom / pan) send nothing. 2D: Inputs `profile-build-request`, `loaded-data-version`,
+`slice-auto-build`; the profile is a State; the stored viewport resets on profile, data
+and tick builds (the same grid keeps the Plotly zoom through `uirevision`; a zoomed
+FEMTIC raster is redrawn full-size until the next zoom). Pseudosections: the clientside
+`pseudo-section-request` = `{reasons: triggered prop ids, width, height, t}` for the
+button, profile request, data version and tick; panel size measured when visible, else
+the last measured size, else estimated from the window (settings column
+`_SETTINGS_PANEL_WIDTH`, 42 px tab bar, 12 px padding, scrollbar width). The server
+callback lost the `active-profile-store` / `loaded-data-version` Inputs (they come as
+reasons). Curves tab: Input `main-tabs` + store `observed-curves-outdated`; built only
+while visible, changes meanwhile rebuild on the next opening. nRMS unchanged (already
+lazy). Load status (user's request): `visualization_callbacks.LoadStatusBatch` keeps the
+lines of overlapping loads (a batch lasts while any load runs; «Очистить данные» empties
+it), so the last response shows all of them, errors in red; a single line renders as
+before.
+
 ## Affected code
 
 - `mtvis/app_runtime.py`: lock, generation, slot counters, commit helper,

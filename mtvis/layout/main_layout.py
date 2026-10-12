@@ -1428,6 +1428,17 @@ def build_app_layout(
                     gap="xs",
                     align="flex-end",
                 ),
+                # Not touched by the settings reset (see settings_reset_callbacks).
+                dmc.Group(
+                    [
+                        _checkbox(
+                            "slice-auto-build", "on", "Строить 2D срез автоматически", checked=True
+                        ),
+                        _checkbox("pseudo-auto-build", "on", "Строить псевдоразрезы автоматически"),
+                    ],
+                    gap="lg",
+                    mt="xs",
+                ),
                 html.Div(
                     id="profile-selection-status",
                     style={"marginTop": "8px", "fontSize": "13px", "color": "#374151"},
@@ -1523,6 +1534,8 @@ def build_app_layout(
                     id="active-profile-store",
                     data={"points": [], "corridor_width_km": 5.0},
                 ),
+                # active-profile-store after the click pause (written clientside, set_props).
+                dcc.Store(id="profile-build-request"),
                 dcc.Store(id="vtk-camera-refit-request"),
                 dcc.Store(id="vtk-native-axes-styled"),
                 dmc.Tabs(
@@ -2010,6 +2023,8 @@ def build_app_layout(
                                         "border": "1px dashed #ccc" if True else None,
                                     },
                                 ),
+                                # True: the curves changed while the tab was hidden.
+                                dcc.Store(id="observed-curves-outdated", data=True),
                             ],
                         ),
                         dmc.TabsPanel(

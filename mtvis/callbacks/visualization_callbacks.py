@@ -1,6 +1,8 @@
 from pathlib import Path
 import base64
+import logging
 import re
+import threading
 import time
 from typing import List
 
@@ -35,6 +37,8 @@ from mtvis.vtk_render import (
 
 DEFAULT_PROFILE_CORRIDOR_KM = 5.0
 DEFAULT_RESISTIVITY_COLOR_RANGE = (1.0, 10000.0)
+
+logger = logging.getLogger(__name__)
 
 
 def _default_active_profile(corridor_width_km: float | None = None) -> dict:
@@ -237,6 +241,57 @@ _LOAD_STATUS_BOX_STYLE = {
     "lineHeight": "1.5",
     "color": "#374151",
 }
+_LOAD_ERROR_COLOR = "#b91c1c"
+
+
+class LoadStatusBatch:
+    """Status lines of overlapping loads (one batch while any load runs).
+
+    Each slot has its own load callback, so the response of the last load of a
+    batch replaces what earlier ones wrote: it shows the lines of the whole batch.
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._active = 0
+        self._lines: list[tuple[str, bool]] = []
+
+    def start(self) -> None:
+        with self._lock:
+            if self._active == 0:
+                self._lines = []
+            self._active += 1
+
+    def finish(self) -> None:
+        with self._lock:
+            self._active = max(0, self._active - 1)
+
+    def add(self, text: str, is_error: bool = False) -> list[tuple[str, bool]]:
+        """Add a line (empty = none) and return the lines of the batch."""
+        with self._lock:
+            if text:
+                self._lines.append((text, is_error))
+            return list(self._lines)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._lines = []
+
+
+def _load_status_block(lines: list[tuple[str, bool]]):
+    if not lines:
+        return html.Div("", style={})
+    if len(lines) == 1:
+        text, is_error = lines[0]
+        style = {**_LOAD_STATUS_BOX_STYLE, "color": _LOAD_ERROR_COLOR} if is_error else _LOAD_STATUS_BOX_STYLE
+        return html.Div(text, style=style)
+    return html.Div(
+        [
+            html.Div(text, style={"color": _LOAD_ERROR_COLOR} if is_error else None)
+            for text, is_error in lines
+        ],
+        style=_LOAD_STATUS_BOX_STYLE,
+    )
 # Settings block ids in the order of `_axes_settings_block_styles` output.
 _AXES_SETTINGS_BLOCKS = (
     (AXES_MODE_LEGACY, "vtk-legacy-axis-settings"),
@@ -886,6 +941,8 @@ def register_visualization_callbacks(
     read_modem_content,
     create_vtk_visualization,
 ):
+    load_status_batch = LoadStatusBatch()
+
     @app.callback(
         Output("vis-upload-block", "style"),
         Output("vis-path-block", "style"),
@@ -919,6 +976,7 @@ def register_visualization_callbacks(
         # Empty upload contents let the same file be loaded again. Typed 3D colour
         # limits stay; empty ones lose the auto range of the removed model.
         clear_loaded_state()
+        load_status_batch.clear()
         state = get_runtime_state()
         corridor_width = _coerce_active_profile(active_profile)["corridor_width_km"]
         return (
@@ -1148,6 +1206,7 @@ def register_visualization_callbacks(
 
         # Taken before parsing: decides at commit whether this result is still wanted.
         load_ticket = begin_load()
+        load_status_batch.start()
         try:
             status_messages: List[str] = []
             loaded_slots = {}
@@ -1431,9 +1490,7 @@ def register_visualization_callbacks(
             # The file-set panel shows what was loaded; the status keeps only notes.
             status_text = "; ".join(status_messages)
             status_text = status_text[:1].upper() + status_text[1:]
-            status_block = html.Div(
-                status_text, style=_LOAD_STATUS_BOX_STYLE if status_text else {}
-            )
+            status_block = _load_status_block(load_status_batch.add(status_text))
 
             # Grid-dependent settings (group A) are kept for a model of the same size.
             grid_resized = commit_result.grid_resized
@@ -1476,12 +1533,13 @@ def register_visualization_callbacks(
             raise
         except Exception as error:
             logger.exception("Ошибка загрузки файлов визуализации: %s", error)
-            status_block = html.Div(
-                f"Ошибка загрузки: {error}",
-                style={**_LOAD_STATUS_BOX_STYLE, "color": "#b91c1c"},
+            status_block = _load_status_block(
+                load_status_batch.add(f"Ошибка загрузки: {error}", is_error=True)
             )
             no_change = [no_update] * 21
             return tuple([status_block] + no_change + list(emptied_uploads))
+        finally:
+            load_status_batch.finish()
 
     # Positions of each slot's inputs in load_visualization_inputs_callback's signature.
     slot_inputs = (
@@ -1508,10 +1566,49 @@ def register_visualization_callbacks(
             prevent_initial_call=True,
         )(load_slot)
 
+    # Station clicks append vertices in the browser: a server callback reads the
+    # store as State, and the Dash renderer drops its pending request when the
+    # next click comes, so fast clicks lost vertices. The store's width is kept
+    # current by the corridor branch below.
+    app.clientside_callback(
+        """
+        function(clickData, profile) {
+            const noUpdate = window.dash_clientside.no_update;
+            const point = clickData && clickData.points && clickData.points[0];
+            const custom = point && point.customdata;
+            if (!Array.isArray(custom) || custom.length < 3) {
+                return noUpdate;
+            }
+            const x = Number(custom[1]);
+            const y = Number(custom[2]);
+            if (!Number.isFinite(x) || !Number.isFinite(y)) {
+                return noUpdate;
+            }
+            const points = (profile && profile.points) || [];
+            const last = points[points.length - 1];
+            if (last && Math.abs(x - last.x) <= 1e-9 && Math.abs(y - last.y) <= 1e-9) {
+                return noUpdate;
+            }
+            const width = profile && Number.isFinite(profile.corridor_width_km)
+                ? profile.corridor_width_km
+                : __DEFAULT_WIDTH__;
+            // "edit": the 2D slice / pseudosections wait for the click pause.
+            return {
+                points: points.concat([{name: String(custom[0]), x: x, y: y}]),
+                corridor_width_km: width,
+                edit: "click",
+            };
+        }
+        """.replace("__DEFAULT_WIDTH__", repr(DEFAULT_PROFILE_CORRIDOR_KM)),
+        Output("active-profile-store", "data", allow_duplicate=True),
+        Input("profile-selection-graph", "clickData"),
+        State("active-profile-store", "data"),
+        prevent_initial_call=True,
+    )
+
     @app.callback(
         Output("active-profile-store", "data"),
         [
-            Input("profile-selection-graph", "clickData"),
             Input("profile-selection-graph", "relayoutData"),
             Input("profile-selection-undo-button", "n_clicks"),
             Input("profile-selection-clear-button", "n_clicks"),
@@ -1521,7 +1618,6 @@ def register_visualization_callbacks(
         prevent_initial_call=True,
     )
     def update_active_profile_store(
-        click_data,
         relayout_data,
         undo_clicks,
         clear_clicks,
@@ -1547,7 +1643,8 @@ def register_visualization_callbacks(
 
         if trigger_id == "profile-selection-undo-button":
             updated_points = profile_state["points"][:-1]
-            return {"points": updated_points, "corridor_width_km": width_value}
+            # "edit": the 2D slice / pseudosections wait for the click pause.
+            return {"points": updated_points, "corridor_width_km": width_value, "edit": "click"}
 
         if trigger_id == "profile-corridor-width":
             return {"points": profile_state["points"], "corridor_width_km": width_value}
@@ -1557,35 +1654,6 @@ def register_visualization_callbacks(
             if drawn_points is None:
                 return {"points": profile_state["points"], "corridor_width_km": width_value}
             return {"points": drawn_points, "corridor_width_km": width_value}
-
-        if trigger_prop == "profile-selection-graph.clickData":
-            if not click_data or not click_data.get("points"):
-                return {"points": profile_state["points"], "corridor_width_km": width_value}
-            point_payload = click_data["points"][0]
-            custom_data = point_payload.get("customdata")
-            if not isinstance(custom_data, (list, tuple)) or len(custom_data) < 3:
-                return {"points": profile_state["points"], "corridor_width_km": width_value}
-            try:
-                clicked_point = {
-                    "name": str(custom_data[0]),
-                    "x": float(custom_data[1]),
-                    "y": float(custom_data[2]),
-                }
-            except (TypeError, ValueError):
-                return {"points": profile_state["points"], "corridor_width_km": width_value}
-
-            updated_points = list(profile_state["points"])
-            if updated_points:
-                last_point = updated_points[-1]
-                if np.isclose(clicked_point["x"], float(last_point["x"]), rtol=0.0, atol=1e-9) and np.isclose(
-                    clicked_point["y"],
-                    float(last_point["y"]),
-                    rtol=0.0,
-                    atol=1e-9,
-                ):
-                    return {"points": updated_points, "corridor_width_km": width_value}
-            updated_points.append(clicked_point)
-            return {"points": updated_points, "corridor_width_km": width_value}
 
         raise dash.exceptions.PreventUpdate
 
