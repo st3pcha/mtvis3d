@@ -1,5 +1,52 @@
 # HANDOFF
 
+## Checkpoint 2026-10-12 - 2D slice size limits with a warning; pixel colorbar; zoom keeps clicks
+
+- Branch `vis-upload-buttons`, uncommitted, on top of d1762af. Behaviour and texts
+  agreed with the user.
+- Blank graph cause: at «Растяжение по вертикали» 0.1 the plot shrank to 60 px; the
+  colorbar (fraction 0.6 = 36 px) was shorter than its pads + title, Plotly 3.4.0
+  threw "Something went wrong with axis scaling"; it draws the colorbar with the
+  previous plot size, so every later figure threw too.
+- Fix: colorbar `lenmode="pixels"` (`sections_plotting.py`, first draw 60 % of
+  500 px); `assets/slice_figure_fit.js` sets it to «Длина шкалы, %» of the section
+  side, kept in 80-600 px (no warning, help text says so). The earlier workaround
+  (minPlotSize, refit after page errors) is removed.
+- Section >= 80 px on each side: a too flat / narrow section is drawn with another
+  stretch (`xaxis.scaleratio` relayout), orange note `slice-fit-note` under the
+  build button: «Разрез слишком плоский|узкий: нарисован с растяжением по вертикали
+  X вместо Y (высота|ширина разреза — не меньше 80 px).» With an empty height the
+  section always fits the panel; a set «Высота разреза» is always kept (field min
+  50 -> 80). `meta.sliceFit` now has `stretch` and `colorbarLength`.
+- Short bar: labels thinned in the browser (first, last, those one label apart);
+  vertical bar: legend lifted above the section top when the centred bar would
+  reach it. Refits: up to 10, stop on a repeated target (from narrow to flat Plotly
+  squeezes the plot to 64 px and each refit gains ~16 px).
+- Accepted / residual: scale on top + 80 px section -> legend and bar overlap in
+  the header (user: leave); set height + small stretch -> wide figure (user: leave);
+  Plotly ignores 1 px autosize changes -> plot can stay 1 px short (few px gap at
+  very flat stretch); older x-tick oscillation (stretch 1, short deep profile:
+  frame ~50 px taller than the section); font 36 + stretch 30 may stop early.
+- Profile: a map zoom / pan (relayout without shapes) no longer rewrites the store
+  (PreventUpdate): its answer carried the request's points and dropped station clicks
+  made meanwhile (seen: zoom + 3 fast clicks -> 2). Also no 3D re-render on zoom.
+- Browser (port 8061, SUNG, profile 1.2 km, 1280x720): 0.1 + depth 1 -> section
+  507x79, drawn 0.16, note; bar 10 % / 100 % / font 36 -> no errors, labels apart;
+  stretch 30 / 100 -> 80 px wide, drawn 1.3; height 200 + stretch 5 -> 80x200,
+  drawn 0.49; height 1000 + bar 100 % -> 600 px; scale on top, empty stretch,
+  cleared profile (note hidden) ok; 0 page errors. Zoom + 3 fast clicks -> 3
+  vertices (earlier run). Tests `test_map_zoom_keeps_profile_store`, updated
+  `test_sections_plotting.py` (pixel bar, meta).
+- Harness: with the Browser pane hidden, patch `requestAnimationFrame` to a timer
+  in the page and emit `plotly_click` on the map to add stations.
+- Final browser check before merge (all checklist items pass). Known, left by the user:
+  real station clicks < ~0.12 s apart still lose vertices (the clientside callback reads
+  `clickData` when it runs; two clicks before it runs merge into one); vtk.js
+  `getViewMatrix` console errors after «Очистить данные» + a new load (the empty scene
+  unmounts the slots; sending `_scene_slots` placeholders instead was tried and is worse:
+  `mapScalars` errors from the reused surface PolyData); depth ticks overlap on an
+  80 px section (`nticks=10`); font 36 + flat section -> 7 px colour bar.
+
 ## Checkpoint 2026-10-11 - Fast station clicks keep every vertex; module logger
 
 - Branch `vis-upload-buttons`, uncommitted, on top of the stage 6 changes.
