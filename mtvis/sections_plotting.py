@@ -80,12 +80,19 @@ SLICE_STATION_SIZE_RANGE = (4, 30)
 # Colorbar length in % of the plot side it runs along (height or width).
 SLICE_COLORBAR_LENGTH_DEFAULT = 60
 SLICE_COLORBAR_LENGTH_RANGE = (10, 100)
+# The bar length is set in pixels by assets/slice_figure_fit.js (the plot size is
+# known only there), kept within 80-600 px. Pixels, not a fraction: Plotly 3.4.0
+# draws the colorbar at the previous plot size, and a bar shorter than its pads
+# and title throws and leaves the graph blank. This guess is for the first draw.
+_SLICE_COLORBAR_FIRST_DRAW_SIDE_PX = 500
+_SLICE_COLORBAR_LENGTH_PX_RANGE = (80, 600)
 # Vertical exaggeration V:H; empty field = stretch the section over the panel.
 SLICE_VERTICAL_EXAGGERATION_DEFAULT = 1.0
 SLICE_VERTICAL_EXAGGERATION_RANGE = (0.1, 100.0)
 # Fixed height of the section itself (plot area); empty field = fit into the panel.
 # Same depth, V:H and height give the same km scale for profiles of any length.
-SLICE_SECTION_HEIGHT_RANGE = (50, 4000)
+# Minimum = the smallest section side kept by assets/slice_figure_fit.js.
+SLICE_SECTION_HEIGHT_RANGE = (80, 4000)
 _SLICE_TEXT_COLOR = "#1f2937"
 _SLICE_COLORBAR_THICKNESS_PX = 14
 # Gap between the section and the side legend ("vertical" layout).
@@ -170,9 +177,9 @@ def _style_profile_heatmap_figure(
     """Shared look of the 2D section: fonts, colorbar ticks, colorbar/legend place.
 
     "horizontal" puts the colorbar and the legend in a header above the plot
-    (pinned to the figure top in pixels), "vertical" right of the plot. The
-    colorbar length is a fraction of the plot area: assets/slice_figure_fit.js
-    sizes the figure so that the plot area is the section itself.
+    (pinned to the figure top in pixels), "vertical" right of the plot.
+    assets/slice_figure_fit.js sizes the figure so that the plot area is the
+    section itself and sets the colorbar length (``colorbar_length`` % of it).
     """
     tick_size = max(font_size - 2, 8)
     heatmap = fig.data[0]
@@ -189,6 +196,14 @@ def _style_profile_heatmap_figure(
         "thickness": _SLICE_COLORBAR_THICKNESS_PX,
         "outlinewidth": 0.75,
         "outlinecolor": "rgba(50,50,50,1)",
+        "lenmode": "pixels",
+        "len": min(
+            max(
+                round(colorbar_length / 100.0 * _SLICE_COLORBAR_FIRST_DRAW_SIDE_PX),
+                _SLICE_COLORBAR_LENGTH_PX_RANGE[0],
+            ),
+            _SLICE_COLORBAR_LENGTH_PX_RANGE[1],
+        ),
     }
     # Transparent: the legend box starts at the plot edge and, once the figure
     # is fitted to the section, its default white fill covered the last
@@ -197,7 +212,6 @@ def _style_profile_heatmap_figure(
     if legend_layout == "horizontal":
         colorbar.update(
             orientation="h",
-            len=colorbar_length / 100.0,
             x=0.0,
             xanchor="left",
             y=1.0,
@@ -216,7 +230,6 @@ def _style_profile_heatmap_figure(
         # symbol (Plotly draws it 20 px right of the legend's left edge).
         colorbar.update(
             orientation="v",
-            len=colorbar_length / 100.0,
             x=1.0,
             xanchor="left",
             xpad=_SLICE_SIDE_GAP_PX + 20 - _SLICE_COLORBAR_THICKNESS_PX // 2,
@@ -1400,6 +1413,15 @@ def _ordered_stations_along_polyline(
     ordered_chainages = np.asarray([item[0] for item in ordered_items], dtype=float)
     ordered_offsets = np.asarray([item[4] for item in ordered_items], dtype=float)
     return ordered_stations, ordered_coords, ordered_chainages, ordered_offsets
+
+
+def count_stations_in_profile_corridor(dataset: MTDataset, active_profile: Any) -> int:
+    """Stations the 2D slice and pseudosections would take for this drawn profile."""
+    profile_points_2d, corridor_width_km = _normalize_active_profile(active_profile)
+    ordered_stations, *_ = _ordered_stations_along_polyline(
+        dataset, profile_points_2d, corridor_width_km=corridor_width_km
+    )
+    return len(ordered_stations)
 
 
 def _resolve_heatmap_profile_context(
@@ -3090,15 +3112,17 @@ def create_profile_heatmap_plotly(
             # The colorbar ticks (styling below) follow zmin / zmax.
             fig.data[0].update(zmin=float(np.log10(low)), zmax=float(np.log10(high)))
     if fig is not None:
+        style = normalize_slice_style(
+            font_size, font_family, legend_layout, station_size, colorbar_length
+        )
         _style_profile_heatmap_figure(
             fig,
-            **normalize_slice_style(
-                font_size, font_family, legend_layout, station_size, colorbar_length
-            ),
+            **style,
             end_labels=_heatmap_profile_end_labels(
                 active_profile, show_direction, direction_left, direction_right
             ),
         )
+        exaggeration = None
         if equal_axis_scale:
             exaggeration = (
                 _optional_clamped_float(vertical_exaggeration, SLICE_VERTICAL_EXAGGERATION_RANGE)
@@ -3109,7 +3133,13 @@ def create_profile_heatmap_plotly(
         height = _optional_clamped_float(section_height, SLICE_SECTION_HEIGHT_RANGE)
         fig.update_layout(
             meta={
-                "sliceFit": {"plotHeight": None if height is None else int(round(height))},
+                # stretch: requested V:H (None = fill the panel); the browser may
+                # draw another one to keep the section >= 80 px on each side.
+                "sliceFit": {
+                    "plotHeight": None if height is None else int(round(height)),
+                    "stretch": exaggeration,
+                    "colorbarLength": style["colorbar_length"],
+                },
                 "autoColorRange": None if auto_range is None else list(auto_range),
             }
         )
