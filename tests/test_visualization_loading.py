@@ -664,6 +664,8 @@ def _update_profile_store(load_app, profile, changed_prop, value):
         "changedPropIds": [changed_prop],
     }
     response = load_app.app.server.test_client().post("/_dash-update-component", json=body)
+    if response.status_code == 204:  # PreventUpdate
+        return None
     return response.get_json()["response"]["active-profile-store"]["data"]
 
 
@@ -695,3 +697,11 @@ def test_profile_undo_marks_click_pause_and_drawn_line_does_not():
         {"shapes": [{"type": "path", "path": "M0,0L1,1"}]},
     )
     assert "edit" not in drawn
+
+
+def test_map_zoom_keeps_profile_store():
+    # Rewriting the store with the points of the request dropped station clicks
+    # made while the answer was on its way.
+    zoom = {"xaxis.range[0]": -1, "xaxis.range[1]": 8}
+    profile = {"points": [{"name": "A", "x": 0, "y": 0}], "corridor_width_km": 5.0}
+    assert _update_profile_store(_LoadApp(), profile, "profile-selection-graph.relayoutData", zoom) is None

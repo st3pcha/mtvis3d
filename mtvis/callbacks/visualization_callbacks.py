@@ -1652,7 +1652,9 @@ def register_visualization_callbacks(
         if trigger_prop == "profile-selection-graph.relayoutData":
             drawn_points = _extract_profile_points_from_relayout(relayout_data)
             if drawn_points is None:
-                return {"points": profile_state["points"], "corridor_width_km": width_value}
+                # Zoom / pan: the answer would carry the points sent with the request
+                # and drop station clicks made meanwhile (they are added in the browser).
+                raise dash.exceptions.PreventUpdate
             return {"points": drawn_points, "corridor_width_km": width_value}
 
         raise dash.exceptions.PreventUpdate
