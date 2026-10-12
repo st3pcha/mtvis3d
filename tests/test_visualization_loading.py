@@ -16,6 +16,7 @@ from mtvis.app_runtime import (
 )
 from mtvis.callbacks.analysis_callbacks import _values_kept_by_label
 from mtvis.callbacks.visualization_callbacks import (
+    LoadStatusBatch,
     _data_removal_status,
     _profile_lost_by_new_data,
     _should_refit_vtk_camera,
@@ -606,3 +607,91 @@ def test_each_slot_has_its_own_load_callback():
         assert len(contents) == 1 and contents <= uploads
         slots.append(contents.pop())
     assert sorted(slots) == sorted(upload_ids)
+
+
+# --- Stage 6 ----------------------------------------------------------------------
+
+def test_overlapping_load_keeps_status_note_of_earlier_slot():
+    load_app = _LoadApp()
+    thread, responses = _start_grid_upload(load_app)
+
+    mod = load_app.upload("vis-model-dat-upload", "not a data file", "bad.dat").get_json()
+    note = "Файл модельных данных не распознан: bad.dat"
+    assert mod["response"]["vis-load-status"]["children"]["props"]["children"] == note
+    load_app.release_grid.set()
+    thread.join(10)
+
+    # The grid response no longer wipes the note of the mod load that ran meanwhile.
+    grid = responses[0].get_json()["response"]
+    assert grid["vis-load-status"]["children"]["props"]["children"] == note
+
+    # A later load starts a new batch: its own notes only.
+    obs = load_app.upload("vis-obs-dat-upload", OBS_TEXT, "observe.dat").get_json()
+    assert obs["response"]["vis-load-status"]["children"]["props"]["children"] == ""
+
+
+def test_load_status_batch_lists_lines_of_overlapping_loads():
+    batch = LoadStatusBatch()
+    batch.start()
+    batch.start()
+    assert batch.add("a") == [("a", False)]
+    batch.finish()
+    assert batch.add("", is_error=False) == [("a", False)]
+    assert batch.add("b", is_error=True) == [("a", False), ("b", True)]
+    batch.finish()
+    batch.start()
+    assert batch.add("") == []
+
+
+def _update_profile_store(load_app, profile, changed_prop, value):
+    """POST update_active_profile_store (single output: ``outputs`` is a dict)."""
+    spec = load_app.app.callback_map["active-profile-store.data"]
+    component_id, prop = changed_prop.split(".", 1)
+    values = {
+        (component_id, prop): value,
+        ("profile-corridor-width", "value"): 5.0,
+        ("active-profile-store", "data"): profile,
+    }
+
+    def with_values(items):
+        return [{**item, "value": values.get((item["id"], item["property"]))} for item in items]
+
+    body = {
+        "output": "active-profile-store.data",
+        "outputs": {"id": "active-profile-store", "property": "data"},
+        "inputs": with_values(spec["inputs"]),
+        "state": with_values(spec["state"]),
+        "changedPropIds": [changed_prop],
+    }
+    response = load_app.app.server.test_client().post("/_dash-update-component", json=body)
+    return response.get_json()["response"]["active-profile-store"]["data"]
+
+
+def test_station_clicks_append_in_browser():
+    # A server request per click lost vertices on fast clicks (the renderer drops
+    # the pending request of the same callback, each carrying the old store).
+    specs = [
+        spec
+        for spec in _LoadApp().app.callback_map.values()
+        if {"id": "profile-selection-graph", "property": "clickData"} in spec["inputs"]
+    ]
+    assert len(specs) == 1
+    assert "callback" not in specs[0]  # clientside: no server round trip
+
+
+def test_profile_undo_marks_click_pause_and_drawn_line_does_not():
+    load_app = _LoadApp()
+    profile = {"points": [{"name": "A", "x": 0, "y": 0}, {"name": "B", "x": 1, "y": 1}],
+               "corridor_width_km": 5.0}
+    # The browser waits 1 s after a click / undo before the 2D slice / pseudosections rebuild.
+    undone = _update_profile_store(load_app, profile, "profile-selection-undo-button.n_clicks", 1)
+    assert undone["edit"] == "click"
+    assert [point["name"] for point in undone["points"]] == ["A"]
+
+    drawn = _update_profile_store(
+        load_app,
+        profile,
+        "profile-selection-graph.relayoutData",
+        {"shapes": [{"type": "path", "path": "M0,0L1,1"}]},
+    )
+    assert "edit" not in drawn

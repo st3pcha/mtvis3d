@@ -70,6 +70,10 @@ def build_slice_tab_layout(clean_values, labels=None):
                 size="sm",
                 fullWidth=True,
             ),
+            # Grey note: the figure is older than the profile or the data.
+            dmc.Text(id="slice-build-note", size="sm", c="dimmed", mt=-8),
+            # {"shown": None | "drawn" | "auto", "stale": bool} (create_heatmap_callback).
+            dcc.Store(id="slice-build-state"),
             # Colour scale first, as in the «Цветовая шкала» section of «Визуализация».
             _section_title("Цветовая шкала"),
             dmc.Group(

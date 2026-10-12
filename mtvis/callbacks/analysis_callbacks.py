@@ -4,12 +4,62 @@ import re
 import dash_mantine_components as dmc
 from dash import Input, Output, State, ctx, dcc, html, no_update
 
-from mtvis.callbacks.visualization_callbacks import _pick_profile_dataset
+from mtvis.callbacks.visualization_callbacks import _coerce_active_profile, _pick_profile_dataset
+from mtvis.layout.pseudo_section_tab_layout import _SETTINGS_PANEL_WIDTH
 from mtvis.sections_plotting import _profile_heatmap_viewport_from_relayout
+
+PROFILE_HINT = "Нарисуйте профиль на вкладке «Визуализация»"
+_CLEARED_BUILD_STATE = {"shown": None, "stale": False}
 
 
 def _triggered_only_by_data_version() -> bool:
     return set(getattr(ctx, "triggered_prop_ids", None) or {}) == {"loaded-data-version.data"}
+
+
+def _stale_note(button_label: str) -> str:
+    return f"Данные или профиль изменились — нажмите «{button_label}»"
+
+
+def _profile_hint():
+    return dmc.Text(PROFILE_HINT, size="sm", c="dimmed")
+
+
+def _has_drawn_profile(active_profile) -> bool:
+    return len(_coerce_active_profile(active_profile)["points"]) >= 2
+
+
+def auto_build_action(
+    *,
+    button: bool,
+    profile_changed: bool,
+    data_changed: bool,
+    tick_changed: bool,
+    has_data: bool,
+    has_drawn_profile: bool,
+    auto_build: bool,
+    build_state: dict | None,
+) -> str:
+    """What a profile figure (2D slice, pseudosections) does on a trigger.
+
+    Returns "clear", "hint", "stale", "build" or "keep". ``build_state`` is the
+    tab's store ``{"shown": None | "drawn" | "auto", "stale": bool}``; other
+    triggers are display settings.
+    """
+    shown = (build_state or {}).get("shown")
+    if not has_data:
+        return "clear"
+    if button:
+        return "build"
+    # The automatic profile (button without a drawn one) lives until the profile changes.
+    if not has_drawn_profile and (shown != "auto" or profile_changed):
+        return "hint"
+    if profile_changed or data_changed:
+        return "build" if auto_build else "stale"
+    if tick_changed:
+        stale = bool((build_state or {}).get("stale"))
+        return "build" if auto_build and stale else "keep"
+    # Display settings redraw the figure that is shown.
+    return "build" if shown else "keep"
 
 
 def _values_kept_by_label(previous_options, previous_values, options) -> list[str]:
@@ -300,6 +350,8 @@ def register_analysis_callbacks(
             Output("slice-auto-color-range", "data"),
             Output("slice-value-min", "placeholder"),
             Output("slice-value-max", "placeholder"),
+            Output("slice-build-note", "children"),
+            Output("slice-build-state", "data"),
         ],
         [
             Input("create-profile-heatmap-button", "n_clicks"),
@@ -313,7 +365,7 @@ def register_analysis_callbacks(
             Input("colorscale-stops", "data"),
             Input("colorscale-name", "value"),
             Input("invert-colors", "checked"),
-            Input("active-profile-store", "data"),
+            Input("profile-build-request", "data"),
             Input("slice-raster-width", "value"),
             Input("slice-raster-height", "value"),
             Input("slice-font-size", "value"),
@@ -325,7 +377,10 @@ def register_analysis_callbacks(
             Input("slice-direction-right", "value"),
             Input("profile-heatmap-graph", "relayoutData", allow_optional=True),
             Input("loaded-data-version", "data"),
+            Input("slice-auto-build", "value"),
         ],
+        State("active-profile-store", "data"),
+        State("slice-build-state", "data"),
         State("profile-heatmap-viewport", "data"),
         State("slice-auto-color-range", "data"),
     )
@@ -341,7 +396,7 @@ def register_analysis_callbacks(
         stops,
         cmap_name,
         invert,
-        active_profile,
+        _profile_request,
         raster_width,
         raster_height,
         font_size,
@@ -353,12 +408,14 @@ def register_analysis_callbacks(
         direction_right,
         relayout_data,
         _data_version,
+        auto_build,
+        active_profile,
+        build_state,
         stored_viewport,
         stored_auto_range,
     ):
         unchanged = (no_update, no_update, no_update)
-        if n_clicks is None or n_clicks == 0:
-            return "", None, *unchanged
+        keep = (no_update, no_update, *unchanged, no_update, no_update)
 
         # Resizes (the figure fit, the window) send relayoutData without axis
         # ranges: nothing to redraw, and the last zoom must stay in effect.
@@ -369,17 +426,38 @@ def register_analysis_callbacks(
             if _profile_heatmap_viewport_from_relayout(relayout_data) is not None:
                 stored_viewport = relayout_data
             elif triggers == {"profile-heatmap-graph.relayoutData"}:
-                return no_update, no_update, *unchanged
+                return keep
 
-        state = get_runtime_state()
-        if state["cache_dataset"] is None:
-            # Model removed («Очистить данные»): the figure goes; the button says why.
-            if ctx.triggered_id == "create-profile-heatmap-button":
-                return dmc.Alert("❌ Загрузите модель", color="red"), no_update, *unchanged
-            return "", None, *unchanged
-        if _triggered_only_by_data_version():
-            # Data changes do not rebuild yet; auto-build comes in a later stage.
-            return no_update, no_update, *unchanged
+        button = "create-profile-heatmap-button.n_clicks" in triggers and bool(n_clicks)
+        has_drawn_profile = _has_drawn_profile(active_profile)
+        action = auto_build_action(
+            button=button,
+            profile_changed="profile-build-request.data" in triggers,
+            data_changed="loaded-data-version.data" in triggers,
+            tick_changed="slice-auto-build.value" in triggers,
+            has_data=get_runtime_state()["cache_dataset"] is not None,
+            has_drawn_profile=has_drawn_profile,
+            auto_build=bool(auto_build),
+            build_state=build_state,
+        )
+        if action == "keep":
+            return keep
+        if action == "clear":
+            # No model («Очистить данные»): the figure goes; the button says why.
+            figure = dmc.Alert("❌ Загрузите модель", color="red") if button else ""
+            return figure, None, *unchanged, "", _CLEARED_BUILD_STATE
+        if action == "hint":
+            return _profile_hint(), None, *unchanged, "", _CLEARED_BUILD_STATE
+        if action == "stale":
+            shown = (build_state or {}).get("shown")
+            return (
+                no_update if shown else "",
+                no_update,
+                *unchanged,
+                _stale_note("Построить разрез"),
+                {"shown": shown, "stale": True},
+            )
+        built_state = {"shown": "drawn" if has_drawn_profile else "auto", "stale": False}
 
         # Empty field (None or "") = from the section. A non-positive value:
         # keep the current section while typing.
@@ -389,12 +467,12 @@ def register_analysis_callbacks(
             value is None or (isinstance(value, (int, float)) and value > 0)
             for value in (val_min, val_max)
         ):
-            if ctx.triggered_id == "create-profile-heatmap-button":
+            if button:
                 return dmc.Alert(
                     "❌ Сопротивление на шкале должно быть больше нуля",
                     color="red",
-                ), no_update, *unchanged
-            return no_update, no_update, *unchanged
+                ), no_update, *unchanged, no_update, no_update
+            return keep
 
         try:
             logger.info(f"[Heatmap update] Min={val_min}, Max={val_max}")
@@ -406,10 +484,14 @@ def register_analysis_callbacks(
                 invert=bool(invert),
             )
 
+            # A new profile or new data: the full section (the same grid keeps
+            # the Plotly zoom through uirevision).
             if triggers & {
                 "create-profile-heatmap-button.n_clicks",
                 "slice-max-depth.value",
-                "active-profile-store.data",
+                "profile-build-request.data",
+                "loaded-data-version.data",
+                "slice-auto-build.value",
             }:
                 stored_viewport = None
 
@@ -477,39 +559,99 @@ def register_analysis_callbacks(
                     # does not redraw it cleanly in place.
                     key=f"profile-{fig.layout.uirevision}-{fig.data[0].colorbar.orientation}",
                     style={"width": "100%", "height": "100%"},
-                ), stored_viewport, *auto_outputs
-            return dmc.Alert(status_msg, color="red"), stored_viewport, *unchanged
+                ), stored_viewport, *auto_outputs, "", built_state
+            return dmc.Alert(status_msg, color="red"), stored_viewport, *unchanged, "", built_state
 
         except Exception as error:
-            return dmc.Alert(f"❌ Ошибка: {str(error)}", color="red"), no_update, *unchanged
+            return (
+                dmc.Alert(f"❌ Ошибка: {str(error)}", color="red"),
+                no_update,
+                *unchanged,
+                "",
+                built_state,
+            )
 
-    # The figure is sized to the free space of its panel at the click.
+    # A profile edit reaches the 2D slice and pseudosections at once, a station
+    # click (or undo) 1 s after the last one. Map zoom/pan rewrites the store
+    # with the same profile: no request then.
     app.clientside_callback(
         """
-        function(nClicks) {
-            if (!nClicks) {
-                return window.dash_clientside.no_update;
+        function(profile) {
+            // Values only: clicks and the relayout handler order point keys differently.
+            const key = JSON.stringify(profile ? [
+                (profile.points || []).map(function (p) { return [p.x, p.y, p.name]; }),
+                profile.corridor_width_km,
+            ] : null);
+            if (key === window._mtvisProfileBuildKey) {
+                return;
             }
-            const panel = document.getElementById("pseudo-tab-container-left");
-            if (!panel) {
-                return {n: nClicks, width: null, height: null};
-            }
-            const style = window.getComputedStyle(panel);
-            const padX = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
-            const padY = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
-            return {
-                n: nClicks,
-                width: Math.floor(panel.clientWidth - padX),
-                height: Math.floor(panel.clientHeight - padY),
-            };
+            window._mtvisProfileBuildKey = key;
+            clearTimeout(window._mtvisProfileBuildTimer);
+            const delay = profile && profile.edit === "click" ? 1000 : 0;
+            window._mtvisProfileBuildTimer = setTimeout(function () {
+                window.dash_clientside.set_props(
+                    "profile-build-request", {data: {t: Date.now()}}
+                );
+            }, delay);
         }
         """,
+        Input("active-profile-store", "data"),
+        prevent_initial_call=True,
+    )
+
+    # Pseudosection build triggers, with the size of the figure panel: measured
+    # when the tab is visible, else the last measured size, else estimated from
+    # the window (the layout of pseudo_section_tab_layout).
+    app.clientside_callback(
+        """
+        function(nClicks, profileRequest, dataVersion, autoBuild) {
+            const reasons = window.dash_clientside.callback_context.triggered.map(
+                function (item) { return item.prop_id; }
+            );
+            let size = null;
+            const panel = document.getElementById("pseudo-tab-container-left");
+            if (panel) {
+                const style = window.getComputedStyle(panel);
+                const width = Math.floor(
+                    panel.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+                );
+                const height = Math.floor(
+                    panel.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
+                );
+                if (width > 50 && height > 50) {
+                    size = {width: width, height: height};
+                    window._mtvisPseudoPanelSize = size;
+                }
+            }
+            if (!size) {
+                size = window._mtvisPseudoPanelSize;
+            }
+            if (!size) {
+                const probe = document.createElement("div");
+                probe.style.cssText = "position:absolute;visibility:hidden;overflow:scroll;width:100px;height:100px";
+                document.body.appendChild(probe);
+                const scrollbar = probe.offsetWidth - probe.clientWidth;
+                probe.remove();
+                size = {
+                    width: Math.floor(window.innerWidth - __SETTINGS_WIDTH__ - 24 - scrollbar),
+                    height: Math.floor(window.innerHeight - 42 - 24),
+                };
+            }
+            return {reasons: reasons, width: size.width, height: size.height, t: Date.now()};
+        }
+        """.replace("__SETTINGS_WIDTH__", _SETTINGS_PANEL_WIDTH.removesuffix("px")),
         Output("pseudo-section-request", "data"),
         Input("create-pseudo-section-button", "n_clicks"),
+        Input("profile-build-request", "data"),
+        Input("loaded-data-version", "data"),
+        Input("pseudo-auto-build", "value"),
+        prevent_initial_call=True,
     )
 
     @app.callback(
         Output("pseudo-section-container", "children"),
+        Output("pseudo-build-note", "children"),
+        Output("pseudo-build-state", "data"),
         [
             Input("pseudo-section-request", "data"),
             Input("pseudo-misfit-mode", "value"),
@@ -524,7 +666,6 @@ def register_analysis_callbacks(
             Input("pseudo-rms-averaging", "value"),
             Input("rms-min", "value"),
             Input("rms-max", "value"),
-            Input("active-profile-store", "data"),
             Input("pseudo-direction-show", "checked"),
             Input("pseudo-direction-left", "value"),
             Input("pseudo-direction-right", "value"),
@@ -539,8 +680,10 @@ def register_analysis_callbacks(
             Input("pseudo-phase-invert", "checked"),
             Input("pseudo-residual-colorscale", "value"),
             Input("pseudo-residual-invert", "checked"),
-            Input("loaded-data-version", "data"),
         ],
+        State("active-profile-store", "data"),
+        State("pseudo-auto-build", "value"),
+        State("pseudo-build-state", "data"),
     )
     def create_pseudo_section_callback(
         request,
@@ -556,7 +699,6 @@ def register_analysis_callbacks(
         rms_averaging,
         rms_min,
         rms_max,
-        active_profile,
         show_direction,
         direction_left,
         direction_right,
@@ -571,23 +713,48 @@ def register_analysis_callbacks(
         phase_invert,
         residual_scale,
         residual_invert,
-        _data_version,
+        active_profile,
+        auto_build,
+        build_state,
     ):
-        if not isinstance(request, dict) or not request.get("n"):
-            return ""
-
+        request = request if isinstance(request, dict) else {}
+        # Profile, data and tick changes come through the request (with the panel size).
+        reasons = (
+            set(request.get("reasons") or [])
+            if "pseudo-section-request.data" in set(ctx.triggered_prop_ids)
+            else set()
+        )
+        button = "create-pseudo-section-button.n_clicks" in reasons
         state = get_runtime_state()
         model_data = state["model_data"]
         obs_data = state["obs_data"]
-
-        if model_data is None or obs_data is None:
+        has_drawn_profile = _has_drawn_profile(active_profile)
+        action = auto_build_action(
+            button=button,
+            profile_changed="profile-build-request.data" in reasons,
+            data_changed="loaded-data-version.data" in reasons,
+            tick_changed="pseudo-auto-build.value" in reasons,
+            has_data=model_data is not None and obs_data is not None,
+            has_drawn_profile=has_drawn_profile,
+            auto_build=bool(auto_build),
+            build_state=build_state,
+        )
+        if action == "keep":
+            return no_update, no_update, no_update
+        if action == "clear":
             # Data removed: the figure goes; the «Построить» button says why.
-            if ctx.triggered_id == "pseudo-section-request":
-                return dmc.Alert("❌ Загрузите model/obs данные", color="red")
-            return ""
-        if _triggered_only_by_data_version():
-            # Data changes do not rebuild yet; auto-build comes in a later stage.
-            return no_update
+            figure = dmc.Alert("❌ Загрузите model/obs данные", color="red") if button else ""
+            return figure, "", _CLEARED_BUILD_STATE
+        if action == "hint":
+            return _profile_hint(), "", _CLEARED_BUILD_STATE
+        if action == "stale":
+            shown = (build_state or {}).get("shown")
+            return (
+                no_update if shown else "",
+                _stale_note("Построить псевдоразрезы"),
+                {"shown": shown, "stale": True},
+            )
+        built_state = {"shown": "drawn" if has_drawn_profile else "auto", "stale": False}
 
         color_ranges = {}
         for key, low, high in (
@@ -662,7 +829,11 @@ def register_analysis_callbacks(
             )
 
             if fig_pseudo_section is None:
-                return dmc.Alert(status_msg, color="red", style={"whiteSpace": "pre-line"})
+                return (
+                    dmc.Alert(status_msg, color="red", style={"whiteSpace": "pre-line"}),
+                    "",
+                    built_state,
+                )
             graph = dcc.Graph(
                 figure=fig_pseudo_section,
                 responsive=False,
@@ -682,7 +853,7 @@ def register_analysis_callbacks(
             )
             # Only warnings are shown; a successful build needs no message.
             if not status_msg:
-                return graph
+                return graph, "", built_state
             # Below the figure, so that the figure keeps the panel height.
             return html.Div(
                 [
@@ -693,10 +864,10 @@ def register_analysis_callbacks(
                         style={"marginTop": "12px", "whiteSpace": "pre-line"},
                     ),
                 ]
-            )
+            ), "", built_state
 
         except Exception as error:
-            return dmc.Alert(f"❌ Ошибка: {str(error)}", color="red")
+            return dmc.Alert(f"❌ Ошибка: {str(error)}", color="red"), "", built_state
 
     @app.callback(
         [
@@ -846,7 +1017,9 @@ def register_analysis_callbacks(
 
     @app.callback(
         Output("observed-curves-section", "children"),
+        Output("observed-curves-outdated", "data"),
         [
+            Input("main-tabs", "value"),
             Input("observed-curves-view-mode", "value"),
             Input("observed-curves-component-preset", "value"),
             Input("observed-curves-show-observed", "checked"),
@@ -879,8 +1052,10 @@ def register_analysis_callbacks(
             Input("loaded-data-version", "data"),
             Input("profile-stations-info", "children"),
         ],
+        State("observed-curves-outdated", "data"),
     )
     def create_obs_curves_section_callback(
+        active_tab,
         view_mode,
         component_preset,
         show_observed,
@@ -912,8 +1087,16 @@ def register_analysis_callbacks(
         reim_max,
         data_version,
         profile_stations_info,
+        outdated,
     ):
         del data_version, profile_stations_info
+
+        # Built only while the tab is visible; changes meanwhile wait for its opening.
+        tab_switch_only = set(ctx.triggered_prop_ids) == {"main-tabs.value"}
+        if active_tab != "observed-curves":
+            return no_update, (no_update if tab_switch_only else True)
+        if tab_switch_only and not outdated:
+            return no_update, no_update
 
         state = get_runtime_state()
         obs_data = state["obs_data"]
@@ -921,7 +1104,7 @@ def register_analysis_callbacks(
         has_obs = obs_data is not None and bool(getattr(obs_data, "stations", None))
         has_model = model_data is not None and bool(getattr(model_data, "stations", None))
         if not has_obs and not has_model:
-            return ""
+            return "", False
 
         try:
             fig_pseudo_section = create_obs_curves_sections_plotly(
@@ -980,13 +1163,13 @@ def register_analysis_callbacks(
                             },
                         )
                     ]
-                )
+                ), False
             return dmc.Alert(
                 "❌ Не удалось построить графики данных", color="red"
-            )
+            ), False
 
         except Exception as error:
-            return dmc.Alert(f"❌ Ошибка: {str(error)}", color="red")
+            return dmc.Alert(f"❌ Ошибка: {str(error)}", color="red"), False
 
     @app.callback(
         [

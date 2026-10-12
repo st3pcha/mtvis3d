@@ -1,5 +1,60 @@
 # HANDOFF
 
+## Checkpoint 2026-10-11 - Fast station clicks keep every vertex; module logger
+
+- Branch `vis-upload-buttons`, uncommitted, on top of the stage 6 changes.
+- Cause: each click POSTed `update_active_profile_store` with the store as State; the
+  Dash 4.0.0 renderer drops a pending request of the same callback when it is
+  triggered again (`eDuplicates` in `dash_renderer`), so with clicks faster than the
+  server answered only the first and last vertex were kept.
+- Fix (`visualization_callbacks.py`): a clientside callback appends the clicked station
+  to `active-profile-store` (allow_duplicate output; the server callback stays the
+  one plain writer for undo / clear / corridor / drawn line). It keeps the store's
+  corridor width, `"edit": "click"`, and ignores a repeated click on the last vertex
+  (no store write). Residual, older: a server answer (undo / width / zoom) still in
+  flight carries the old points and can drop a click made meanwhile.
+- `logger = logging.getLogger(__name__)` at module level (pyflakes: undefined name in
+  `_bounds_for_cell_clip`).
+- Tests: `test_station_clicks_append_in_browser`,
+  `test_profile_undo_marks_click_pause_and_drawn_line_does_not`.
+- Browser (port 8061, SUNG by path): 4 clicks at 300 ms -> 4 vertices; 6 more at
+  100 ms + a repeat -> 10; undo -> 9; width 3 -> click keeps 3; clear -> empty; 2D
+  rebuilt after the pause; no console or server errors.
+
+## Checkpoint 2026-10-11 - Data loading stage 6: auto-build of 2D slice and pseudosections
+
+- Branch `vis-upload-buttons`, uncommitted, on top of 7fddcf9. Texts and interaction
+  agreed with the user; details in the spec, "Stage 6 as implemented".
+- Choices: builds run at once even when the tab is hidden; short hint «Нарисуйте профиль
+  на вкладке «Визуализация»»; note under the «Построить …» button; switching a tick on
+  rebuilds a stale figure; overlapping-load status notes are kept (`LoadStatusBatch`).
+- Files: `analysis_callbacks.py` (`auto_build_action`, 2D / pseudo callbacks, profile
+  request + pseudo request clientside, lazy curves), `visualization_callbacks.py`
+  (`"edit": "click"` in the profile store, `LoadStatusBatch`), `main_layout.py` (ticks,
+  `profile-build-request`, `observed-curves-outdated`), `slice_tab_layout.py` /
+  `pseudo_section_tab_layout.py` (notes, build-state stores).
+- Tests: new `tests/test_auto_build.py` (decision table); `test_visualization_loading.py`
+  (status note of an overlapping load, batch, click marker).
+- Browser check (user's request; port 8061, ModEM SUNG by path from
+  `mtvis3d_12.06.26/temp/SUNG_test_data`, viewport emulated 1280x720): hint in both tabs
+  without a profile; drawn line -> one background 2D build; station clicks -> build after
+  the pause; map zoom -> nothing (bug found and fixed: the dedupe key compared point
+  dicts whose key order differs between click and relayout writes; now values only);
+  tick off -> figure kept + note, tick on -> rebuild; pseudo button size = panel
+  (861x654) and a background build on a fresh page (estimate) gave the same size; mod
+  reload -> 2D + pseudo rebuilt, hidden curves only marked outdated, one 3D render;
+  curves build on opening, reopen = empty response; clear profile -> hint; button without
+  profile -> automatic profile, kept on a setting change; «Очистить данные» -> both
+  cleared, button -> «Загрузите model/obs данные». No app console or server errors.
+- Test-harness pitfall: while the Browser pane is hidden the page does not paint, so
+  requestAnimationFrame / ResizeObserver / Plotly sizing stall (a background 2D figure
+  looked stuck at 700x450). Emulate a viewport (resize_window) and take a screenshot to
+  let frames run; then the existing `slice_figure_fit.js` fits it (no JS change needed).
+- Seen, not fixed (older behaviour): station clicks faster than ~0.3 s lose vertices
+  (the renderer drops the pending request of the same callback); with a busy server
+  (3D re-render per click) clicks ~0.9 s apart can give one extra 2D build.
+- Next: commit when the user asks.
+
 ## Checkpoint 2026-10-11 - One-click app reset; full browser test of stages 4-5
 
 - Branch `vis-upload-buttons`, uncommitted. «Сбросить данные и настройки» resets on one
