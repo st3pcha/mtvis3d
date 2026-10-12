@@ -4,11 +4,12 @@ from mtvis.app_runtime import AppRuntime
 from mtvis.callbacks.analysis_callbacks import register_analysis_callbacks
 from mtvis.callbacks.colorbar_callbacks import register_colorbar_callbacks
 from mtvis.callbacks.model_building_callbacks import register_model_building_callbacks
+from mtvis.callbacks.settings_reset_callbacks import register_settings_reset_callbacks
 from mtvis.callbacks.visualization_callbacks import register_visualization_callbacks
 from mtvis.layout.main_layout import build_app_layout
 from mtvis.layout.pseudo_section_tab_layout import build_pseudo_section_tab_layout
 from mtvis.layout.slice_tab_layout import build_slice_tab_layout
-from mtvis.mt_data_analysis import InversionAnalysis, parse_femtic_cnv, parse_modular_nlcg_log
+from mtvis.mt_data_analysis import parse_femtic_cnv, parse_modular_nlcg_log
 from mtvis.mt_data_structures import MTDataset
 from mtvis import (
     femtic_export,
@@ -192,9 +193,6 @@ app.layout = build_app_layout(
     clean_values=runtime.clean_values,
     slice_tab_layout=slice_tab_layout,
     profile_station_info_text=runtime.get_profile_station_info_text(),
-    loaded_grid_name=runtime.loaded_grid_name,
-    cache_dataset=runtime.cache_dataset,
-    error_message=runtime.error_message,
     create_empty_edi_map_figure=plotly_views.create_empty_edi_map_figure,
     make_padding_block_editor_rows=model_building_helpers._make_padding_block_editor_rows,
     create_empty_mesh_slice_figure=plotly_views.create_empty_mesh_slice_figure,
@@ -203,6 +201,7 @@ app.layout = build_app_layout(
 )
 
 register_colorbar_callbacks(app=app, logger=logger)
+register_settings_reset_callbacks(app)
 
 register_visualization_callbacks(
     app=app,
@@ -210,15 +209,14 @@ register_visualization_callbacks(
     coord_units=COORD_UNITS,
     get_runtime_state=runtime.get_runtime_state,
     clear_loaded_state=runtime.clear_loaded_state,
-    set_runtime_state=runtime.set_runtime_state,
-    refresh_visualization_cache_state=runtime.refresh_visualization_cache_state,
+    begin_load=runtime.begin_load,
+    commit_loaded_slots=runtime.commit_loaded_slots,
     get_visualization_meta=runtime.get_visualization_meta,
     get_profile_station_info_text=runtime.get_profile_station_info_text,
     decode_uploaded_text=runtime.decode_uploaded_text,
     load_ws_content=load_ws_content,
     load_rho_content=load_rho_content,
     read_modem_content=read_modem_content,
-    inversion_analysis_cls=InversionAnalysis,
     create_vtk_visualization=runtime.create_vtk_visualization,
 )
 

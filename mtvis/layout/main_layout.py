@@ -3,9 +3,16 @@ import dash_mantine_components as dmc
 from dash_iconify import DashIconify
 import dash_vtk
 import numpy as np
+from mtvis.app_runtime import (
+    REMOVE_DATA_ALWAYS,
+    REMOVE_DATA_IF_OTHER_SIZE,
+    REMOVE_DATA_NEVER,
+)
+from mtvis.callbacks.settings_reset_callbacks import RESET_ALL, RESET_LIMITS, RESET_NOTHING
 from mtvis.color_scales import DEFAULT_SCALE, SCALE_OPTIONS, default_nodes
 from mtvis.plotly_views import COLORBAR_EDITOR_CONFIG
 from mtvis.error_policy import ERROR_COMPONENTS
+from mtvis.loaded_file_set import build_file_set_panel
 from mtvis.vtk_render import FACING_AXES_DEFAULT_PERCENTS
 
 
@@ -59,6 +66,8 @@ _INFO_BOX_STYLE = {
 # Graphite accent of the visualization sidebar (checked checkboxes); section icons
 # are a quieter grey. Buttons and the focus ring: mtvis/assets/visualization_tab.css.
 _VIS_ACCENT = "#3d4650"
+# Reset in the tab row: one click clears the data and reloads the page.
+APP_RESET_LABEL = "Сбросить данные и настройки"
 _VIS_ICON = "#6b7280"
 _UPLOAD_WRAPPER_STYLE = {
     "width": "100%",
@@ -230,9 +239,6 @@ def build_app_layout(
     clean_values,
     slice_tab_layout,
     profile_station_info_text,
-    loaded_grid_name,
-    cache_dataset,
-    error_message,
     create_empty_edi_map_figure,
     make_padding_block_editor_rows,
     create_empty_mesh_slice_figure,
@@ -732,40 +738,30 @@ def build_app_layout(
                         ],
                     ),
                 ),
+                # Loaded files and red warnings; refilled by the load callback.
                 html.Div(
-                    [
-                        html.Div(
-                            f"Файл модели: {loaded_grid_name}"
-                            if loaded_grid_name
-                            else "Файл модели: не загружен",
-                            id="model-file-info",
-                        ),
-                        html.Div(
-                            f"Ячеек: {cache_dataset.GetNumberOfCells() if cache_dataset else 0}",
-                            id="model-cells-info",
-                        ),
-                        html.Div(
-                            f"Размеры модели: {max_x + 1}×{max_y + 1}×{max_z + 1}",
-                            id="model-dims-info",
-                        ),
-                        html.Div(
-                            error_message or "",
-                            id="model-error-info",
-                            style={"color": "#b91c1c"},
-                        ),
-                    ],
+                    build_file_set_panel(None),
+                    id="vis-file-set-panel",
                     style=_INFO_BOX_STYLE,
                 ),
-                # The load callback fills it with a box styled like the one above.
+                # Load errors and notes; the load callback fills it with a box styled like the one above.
                 html.Div(id="vis-load-status"),
+                dcc.Store(id="settings-reset-request"),
                 dmc.Button(
-                    "Очистить все данные",
+                    "Очистить данные",
                     id="vis-clear-loaded-data",
                     fullWidth=True,
                     variant="default",
                     className="vis-load-btn vis-load-btn--neutral",
                 ),
                 dcc.Location(id="vis-reset-location", refresh=True),
+                # Loaded-data counters; dependent views listen to this, not to status text.
+                dcc.Store(
+                    id="loaded-data-version",
+                    data={"generation": 0, "grid": 0, "obs": 0, "mod": 0},
+                ),
+                # Changes only for a model of another size: grid-dependent settings follow it.
+                dcc.Store(id="loaded-grid-size-version", data=0),
                 dmc.Group(
                     [
                         _checkbox("vis-load-method", "path", "Загрузка по пути к файлу"),
@@ -860,7 +856,8 @@ def build_app_layout(
                         dmc.NumberInput(
                             id="value-min",
                             label="Минимум, Ом·м",
-                            value=np.min(clean_values),
+                            value=None,
+                            placeholder="авто",
                             decimalScale=2,
                             step=1,
                             debounce=500,
@@ -870,7 +867,8 @@ def build_app_layout(
                         dmc.NumberInput(
                             id="value-max",
                             label="Максимум, Ом·м",
-                            value=np.max(clean_values),
+                            value=None,
+                            placeholder="авто",
                             decimalScale=2,
                             step=1,
                             debounce=500,
@@ -924,7 +922,8 @@ def build_app_layout(
                         ),
                     ]
                 ),
-                # Hidden range holder: callbacks keep the colour range in it.
+                # Hidden range holder: the effective 3D range (typed bounds, empty =
+                # the current model's auto range from color-auto-range).
                 html.Div(
                     dmc.RangeSlider(
                         id="color-range-slider",
@@ -934,6 +933,7 @@ def build_app_layout(
                     ),
                     style={"display": "none"},
                 ),
+                dcc.Store(id="color-auto-range"),
                 dmc.NumberInput(
                     id="high-resistivity-threshold",
                     label=_label("hide_high_resistivity_cells", "Скрывать ячейки с ρ ≥"),
@@ -1259,6 +1259,49 @@ def build_app_layout(
             "Дополнительно",
             "tabler:adjustments-horizontal",
             [
+                # Load options: always start from the defaults, never reset by settings resets.
+                # All choices stay visible (no pop-up lists): one click selects.
+                html.Div(
+                    [
+                        _field_caption("При загрузке модели удалять наблюденные и модельные данные"),
+                        dmc.RadioGroup(
+                            dmc.Stack(
+                                [
+                                    dmc.Radio(
+                                        value=value,
+                                        label=label,
+                                        size="xs",
+                                        color=_VIS_ACCENT,
+                                        styles={"label": {"fontSize": "var(--mantine-font-size-sm)"}},
+                                    )
+                                    for value, label in (
+                                        (REMOVE_DATA_NEVER, "Не удалять"),
+                                        (REMOVE_DATA_IF_OTHER_SIZE, "Если модель другого размера"),
+                                        (REMOVE_DATA_ALWAYS, "Всегда"),
+                                    )
+                                ],
+                                gap=6,
+                            ),
+                            id="vis-load-remove-data",
+                            value=REMOVE_DATA_IF_OTHER_SIZE,
+                        ),
+                    ]
+                ),
+                html.Div(
+                    [
+                        _field_caption("При загрузке модели сбрасывать"),
+                        dmc.SegmentedControl(
+                            id="vis-load-reset-settings",
+                            value=RESET_NOTHING,
+                            data=[
+                                {"label": "Ничего", "value": RESET_NOTHING},
+                                {"label": "Пределы шкал", "value": RESET_LIMITS},
+                                {"label": "Все настройки", "value": RESET_ALL},
+                            ],
+                            fullWidth=True,
+                        ),
+                    ]
+                ),
                 html.Div(
                     [
                         _field_caption("Направление оси X в файлах"),
@@ -1385,6 +1428,17 @@ def build_app_layout(
                     gap="xs",
                     align="flex-end",
                 ),
+                # Not touched by the settings reset (see settings_reset_callbacks).
+                dmc.Group(
+                    [
+                        _checkbox(
+                            "slice-auto-build", "on", "Строить 2D срез автоматически", checked=True
+                        ),
+                        _checkbox("pseudo-auto-build", "on", "Строить псевдоразрезы автоматически"),
+                    ],
+                    gap="lg",
+                    mt="xs",
+                ),
                 html.Div(
                     id="profile-selection-status",
                     style={"marginTop": "8px", "fontSize": "13px", "color": "#374151"},
@@ -1480,6 +1534,8 @@ def build_app_layout(
                     id="active-profile-store",
                     data={"points": [], "corridor_width_km": 5.0},
                 ),
+                # active-profile-store after the click pause (written clientside, set_props).
+                dcc.Store(id="profile-build-request"),
                 dcc.Store(id="vtk-camera-refit-request"),
                 dcc.Store(id="vtk-native-axes-styled"),
                 dmc.Tabs(
@@ -1494,6 +1550,21 @@ def build_app_layout(
                                 dmc.TabsTab("nRMS", value="nrms"),
                                 dmc.TabsTab("2D срезы", value="2d-slices"),
                                 dmc.TabsTab("Псевдоразрезы", value="pseudo-section"),
+                                html.Div(
+                                    dmc.Button(
+                                        APP_RESET_LABEL,
+                                        id="app-reset-button",
+                                        variant="default",
+                                        size="xs",
+                                        className="vis-secondary-btn",
+                                    ),
+                                    style={
+                                        "marginLeft": "auto",
+                                        "display": "flex",
+                                        "alignItems": "center",
+                                        "paddingRight": "8px",
+                                    },
+                                ),
                             ]
                         ),
                         _visualization_panel(),
@@ -1952,6 +2023,8 @@ def build_app_layout(
                                         "border": "1px dashed #ccc" if True else None,
                                     },
                                 ),
+                                # True: the curves changed while the tab was hidden.
+                                dcc.Store(id="observed-curves-outdated", data=True),
                             ],
                         ),
                         dmc.TabsPanel(

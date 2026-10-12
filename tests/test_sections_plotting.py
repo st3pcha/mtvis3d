@@ -675,7 +675,9 @@ def test_rectilinear_profile_markers_follow_local_heatmap_surface(monkeypatch):
     assert x_axis_range[1] >= np.max(station_x)
     # Default: colorbar and legend right of the plot.
     assert figure.data[0].colorbar.orientation == "v"
-    assert figure.data[0].colorbar.len == pytest.approx(0.6)
+    # Pixels (the browser sets the real length); first draw: 60 % of 500 px.
+    assert figure.data[0].colorbar.lenmode == "pixels"
+    assert figure.data[0].colorbar.len == 300
     assert figure.layout.font.size == sections_plotting.SLICE_FONT_SIZE_DEFAULT
     # Frame sides end at the ground, no full-height y axis lines.
     assert figure.layout.yaxis.showline is False
@@ -683,7 +685,11 @@ def test_rectilinear_profile_markers_follow_local_heatmap_surface(monkeypatch):
     assert sorted(shape.x0 for shape in sides) == [0.0, 1.0]
     assert all(shape.y0 == pytest.approx(7.0) for shape in sides)
     assert all(shape.y1 == pytest.approx(0.0) for shape in sides)
-    assert figure.layout.meta["sliceFit"] == {"plotHeight": None}
+    assert figure.layout.meta["sliceFit"] == {
+        "plotHeight": None,
+        "stretch": None,
+        "colorbarLength": 60,
+    }
 
     exaggerated, _ = sections_plotting.create_profile_heatmap_plotly(
         sample_distance=0.5,
@@ -701,8 +707,12 @@ def test_rectilinear_profile_markers_follow_local_heatmap_surface(monkeypatch):
     assert exaggerated.layout.xaxis.scaleanchor == "y"
     assert exaggerated.layout.xaxis.scaleratio == pytest.approx(0.2)
     assert exaggerated.data[0].colorbar.orientation == "h"
-    assert exaggerated.data[0].colorbar.len == pytest.approx(0.8)
-    assert exaggerated.layout.meta["sliceFit"] == {"plotHeight": 400}
+    assert exaggerated.data[0].colorbar.len == 400
+    assert exaggerated.layout.meta["sliceFit"] == {
+        "plotHeight": 400,
+        "stretch": 5.0,
+        "colorbarLength": 80,
+    }
 
 
 def test_profile_heatmap_rejects_femtic_results_without_observe(monkeypatch):

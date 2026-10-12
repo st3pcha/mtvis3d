@@ -70,6 +70,13 @@ def build_slice_tab_layout(clean_values, labels=None):
                 size="sm",
                 fullWidth=True,
             ),
+            # Grey note: the figure is older than the profile or the data.
+            dmc.Text(id="slice-build-note", size="sm", c="dimmed", mt=-8),
+            # Orange note: the drawn stretch differs from the requested one
+            # (filled by assets/slice_figure_fit.js, no callback writes it).
+            dmc.Text(id="slice-fit-note", size="sm", c="orange", mt=-8, style={"display": "none"}),
+            # {"shown": None | "drawn" | "auto", "stale": bool} (create_heatmap_callback).
+            dcc.Store(id="slice-build-state"),
             # Colour scale first, as in the «Цветовая шкала» section of «Визуализация».
             _section_title("Цветовая шкала"),
             dmc.Group(
@@ -279,7 +286,8 @@ def build_slice_tab_layout(clean_values, labels=None):
                                     html.Span("Длина шкалы, %"),
                                     _help_icon(
                                         "Доля высоты разреза, если шкала справа, "
-                                        "или его ширины, если шкала сверху."
+                                        "или его ширины, если шкала сверху. "
+                                        "Не короче 80 и не длиннее 600 px."
                                     ),
                                 ],
                                 gap=4,
