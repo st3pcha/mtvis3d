@@ -9,6 +9,7 @@ from mtvis.layout.pseudo_section_tab_layout import _SETTINGS_PANEL_WIDTH
 from mtvis.sections_plotting import _profile_heatmap_viewport_from_relayout
 
 PROFILE_HINT = "Нарисуйте профиль на вкладке «Визуализация»"
+OBSERVED_CURVES_HINT = "Загрузите наблюденные или модельные данные на вкладке «Визуализация»"
 _CLEARED_BUILD_STATE = {"shown": None, "stale": False}
 
 
@@ -95,24 +96,10 @@ def register_analysis_callbacks(
     def _visible_style(is_visible):
         return {} if is_visible else {"display": "none"}
 
-    def _scale_section_style(is_visible):
-        return {"marginBottom": "10px"} if is_visible else {"display": "none"}
+    def _bounds_row_style(is_visible):
+        # Row cells sit directly in the «от / до» grid.
+        return {"display": "contents"} if is_visible else {"display": "none"}
 
-    def _scale_block_style(is_visible):
-        if not is_visible:
-            return {"display": "none"}
-        return {
-            "display": "flex",
-            "flexDirection": "column",
-            "gap": "8px",
-            "minWidth": "220px",
-        }
-
-    def _scale_input_style(is_visible):
-        return {"display": "block", "width": "305px"} if is_visible else {"display": "none"}
-
-    def _scale_checkbox_style(is_visible):
-        return {"display": "block"} if is_visible else {"display": "none"}
 
     def _percent_width(value, default=100):
         try:
@@ -890,19 +877,13 @@ def register_analysis_callbacks(
             Output("observed-curves-columns-col", "style"),
             Output("observed-curves-stations-per-page-col", "style"),
             Output("observed-curves-page-col", "style"),
-            Output("observed-curves-common-period-range-col", "style"),
-            Output("observed-curves-period-min-col", "style"),
-            Output("observed-curves-period-max-col", "style"),
-            Output("observed-curves-common-y-range-col", "style"),
+            Output("observed-curves-period-range-fields", "style"),
             Output("observed-curves-y-range-include-ci-col", "style"),
-            Output("observed-curves-rho-min-col", "style"),
-            Output("observed-curves-rho-max-col", "style"),
-            Output("observed-curves-zmag-min-col", "style"),
-            Output("observed-curves-zmag-max-col", "style"),
-            Output("observed-curves-phase-min-col", "style"),
-            Output("observed-curves-phase-max-col", "style"),
-            Output("observed-curves-reim-min-col", "style"),
-            Output("observed-curves-reim-max-col", "style"),
+            Output("observed-curves-y-range-fields", "style"),
+            Output("observed-curves-rho-row", "style"),
+            Output("observed-curves-zmag-row", "style"),
+            Output("observed-curves-phase-row", "style"),
+            Output("observed-curves-reim-row", "style"),
         ],
         [
             Input("observed-curves-view-mode", "value"),
@@ -930,25 +911,19 @@ def register_analysis_callbacks(
         show_reim = component_preset in {"tx_ty_real_imag", "tx_real_imag", "ty_real_imag"}
 
         return [
-            _scale_section_style(is_grid_like),
+            _visible_style(is_grid_like),
             _visible_style(is_single),
             _visible_style(is_selected),
             _visible_style(is_grid_like),
             _visible_style(is_grid_like),
             _visible_style(is_grid_like),
-            _scale_block_style(is_grid_like),
-            _scale_input_style(show_common_period_fields),
-            _scale_input_style(show_common_period_fields),
-            _scale_block_style(is_grid_like),
-            _scale_checkbox_style(show_common_y_fields),
-            _scale_input_style(show_common_y_fields and show_rho),
-            _scale_input_style(show_common_y_fields and show_rho),
-            _scale_input_style(show_common_y_fields and show_zmag),
-            _scale_input_style(show_common_y_fields and show_zmag),
-            _scale_input_style(show_common_y_fields and show_phase),
-            _scale_input_style(show_common_y_fields and show_phase),
-            _scale_input_style(show_common_y_fields and show_reim),
-            _scale_input_style(show_common_y_fields and show_reim),
+            _visible_style(show_common_period_fields),
+            _visible_style(show_common_y_fields),
+            _visible_style(show_common_y_fields),
+            _bounds_row_style(show_rho),
+            _bounds_row_style(show_zmag),
+            _bounds_row_style(show_phase),
+            _bounds_row_style(show_reim),
         ]
 
     @app.callback(
@@ -1104,7 +1079,7 @@ def register_analysis_callbacks(
         has_obs = obs_data is not None and bool(getattr(obs_data, "stations", None))
         has_model = model_data is not None and bool(getattr(model_data, "stations", None))
         if not has_obs and not has_model:
-            return "", False
+            return dmc.Text(OBSERVED_CURVES_HINT, size="sm", c="dimmed"), False
 
         try:
             fig_pseudo_section = create_obs_curves_sections_plotly(

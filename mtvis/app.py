@@ -8,6 +8,7 @@ from mtvis.callbacks.settings_reset_callbacks import register_settings_reset_cal
 from mtvis.callbacks.visualization_callbacks import register_visualization_callbacks
 from mtvis.layout.main_layout import build_app_layout
 from mtvis.layout.nrms_tab_layout import build_nrms_tab_layout
+from mtvis.layout.observed_curves_tab_layout import build_observed_curves_tab_layout
 from mtvis.layout.pseudo_section_tab_layout import build_pseudo_section_tab_layout
 from mtvis.layout.slice_tab_layout import build_slice_tab_layout
 from mtvis.mt_data_analysis import parse_femtic_cnv, parse_modular_nlcg_log
@@ -198,6 +199,7 @@ app.layout = build_app_layout(
     labels=LABELS,
     pseudo_section_tab_layout=build_pseudo_section_tab_layout(),
     nrms_tab_layout=build_nrms_tab_layout(),
+    observed_curves_tab_layout=build_observed_curves_tab_layout(),
 )
 
 register_colorbar_callbacks(app=app, logger=logger)
