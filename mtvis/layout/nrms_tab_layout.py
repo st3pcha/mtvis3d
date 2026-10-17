@@ -1,0 +1,425 @@
+from dash import dcc, html
+import dash_mantine_components as dmc
+
+from mtvis.layout.main_layout import _clip_bounds_grid
+from mtvis.layout.pseudo_section_tab_layout import _SETTINGS_PANEL_WIDTH, _section_title
+
+_RMS_COLORSCALES = [
+    "Jet",
+    "Turbo",
+    "Rainbow",
+    "RdBu_r",
+    "Reds",
+    "RdYlGn_r",
+    "Spectral_r",
+    "balance",
+    "curl",
+    "Portland",
+]
+
+_HIDDEN = {"display": "none"}
+
+
+def _png_config(filename):
+    return {
+        "toImageButtonOptions": {
+            "format": "png",
+            "filename": filename,
+            "width": None,
+            "height": None,
+            "scale": 4,
+        },
+    }
+
+
+def _segmented(component_id, value, options):
+    return dmc.SegmentedControl(
+        id=component_id,
+        value=value,
+        data=[{"value": option_value, "label": label} for option_value, label in options],
+        fullWidth=True,
+        size="sm",
+    )
+
+
+def _captioned(caption, control):
+    return html.Div([dmc.Text(caption, size="sm", fw=500, mb=4), control])
+
+
+def _number(component_id, label, value, min_value, max_value, step, decimals=False):
+    decimal_kwargs = {"allowDecimal": True, "decimalScale": 2} if decimals else {"allowDecimal": False}
+    return dmc.NumberInput(
+        id=component_id,
+        label=label,
+        value=value,
+        min=min_value,
+        max=max_value,
+        step=step,
+        w="100%",
+        **decimal_kwargs,
+    )
+
+
+def _figure_size_grid(prefix, height, height_range):
+    return dmc.Grid(
+        [
+            dmc.GridCol(_number(f"{prefix}-figure-width", "Ширина рисунка, %", 100, 20, 100, 5), span=6),
+            dmc.GridCol(
+                _number(f"{prefix}-figure-height", "Высота рисунка, px", height, *height_range, 20),
+                span=6,
+            ),
+        ],
+        gutter="md",
+    )
+
+
+def _rms_settings():
+    map_section = html.Div(
+        id="inversion-rms-map-settings",
+        children=dmc.Stack(
+            gap=10,
+            children=[
+                dmc.Divider(),
+                _section_title("Карта"),
+                dmc.Select(
+                    id="inversion-rms-map-render-mode",
+                    label="Вид",
+                    value="offset_symbols",
+                    data=[
+                        {"value": "offset_symbols", "label": "Компоненты рядом"},
+                        {"value": "component_bubbles", "label": "Одна компонента"},
+                        {"value": "component_bubble_maps", "label": "Карты по компонентам"},
+                    ],
+                    clearable=False,
+                    allowDeselect=False,
+                ),
+                html.Div(
+                    dmc.Select(
+                        id="inversion-rms-map-component",
+                        label="Компонента",
+                        value="Zxy",
+                        data=["Zxx", "Zxy", "Zyx", "Zyy", "Tx", "Ty"],
+                        clearable=False,
+                        allowDeselect=False,
+                    ),
+                    id="inversion-rms-map-component-col",
+                    style=_HIDDEN,
+                ),
+                _captioned(
+                    "Периоды",
+                    _segmented(
+                        "inversion-rms-map-period-mode",
+                        "all",
+                        [("all", "Все"), ("decade", "Декада"), ("period", "Один период")],
+                    ),
+                ),
+                dmc.Grid(
+                    [
+                        dmc.GridCol(
+                            dmc.Select(
+                                id="inversion-rms-map-period",
+                                label="Период, с",
+                                data=[],
+                                value=None,
+                                clearable=False,
+                                allowDeselect=False,
+                            ),
+                            id="inversion-rms-map-period-col",
+                            style=_HIDDEN,
+                            span=8,
+                        ),
+                        dmc.GridCol(
+                            _number("inversion-rms-map-period-index", "Номер", 1, 1, 1, 1),
+                            id="inversion-rms-map-period-index-col",
+                            style=_HIDDEN,
+                            span=4,
+                        ),
+                    ],
+                    gutter="md",
+                ),
+                dmc.Grid(
+                    [
+                        dmc.GridCol(
+                            _number("inversion-rms-map-symbol-size", "Размер символа, px", 8, 2, 60, 1),
+                            span=12,
+                        ),
+                        dmc.GridCol(
+                            _number(
+                                "inversion-rms-map-symbol-spacing",
+                                "Расстояние между символами",
+                                1.0,
+                                0,
+                                10,
+                                0.1,
+                                decimals=True,
+                            ),
+                            span=12,
+                        ),
+                    ],
+                    id="inversion-rms-map-symbol-settings",
+                    gutter="md",
+                ),
+                dmc.Grid(
+                    [
+                        dmc.GridCol(
+                            _number("inversion-rms-map-bubble-radius", "Радиус круга, px", 12, 2, 120, 1),
+                            span=6,
+                        ),
+                        dmc.GridCol(
+                            _number(
+                                "inversion-rms-map-bubble-opacity",
+                                "Непрозрачность",
+                                1,
+                                0.05,
+                                1,
+                                0.05,
+                                decimals=True,
+                            ),
+                            span=6,
+                        ),
+                        dmc.GridCol(
+                            _number(
+                                "inversion-rms-map-bubble-line-width",
+                                "Контур, px",
+                                0.7,
+                                0,
+                                10,
+                                0.1,
+                                decimals=True,
+                            ),
+                            span=6,
+                        ),
+                    ],
+                    id="inversion-rms-map-bubble-settings",
+                    style=_HIDDEN,
+                    gutter="md",
+                ),
+                dmc.Checkbox(
+                    id="inversion-rms-show-station-labels",
+                    label="Подписи станций",
+                    checked=False,
+                ),
+            ],
+        ),
+    )
+
+    return html.Div(
+        id="nrms-rms-settings",
+        children=dmc.Stack(
+            gap=14,
+            children=[
+                _section_title("Панели"),
+                dmc.CheckboxGroup(
+                    id="inversion-rms-panels",
+                    value=["map", "period", "station"],
+                    children=dmc.Group(
+                        [
+                            dmc.Checkbox(label="Карта", value="map"),
+                            dmc.Checkbox(label="По периодам", value="period"),
+                            dmc.Checkbox(label="По станциям", value="station"),
+                        ],
+                        gap="md",
+                    ),
+                ),
+                dmc.Divider(),
+                _section_title("Шкала nRMS"),
+                _clip_bounds_grid(
+                    "inversion-rms-range",
+                    "Пределы",
+                    [
+                        (
+                            "nRMS",
+                            [
+                                dmc.NumberInput(
+                                    id=f"inversion-rms-{bound}",
+                                    value=value,
+                                    min=min_value,
+                                    max=1000,
+                                    step=0.5,
+                                    allowDecimal=True,
+                                    decimalScale=2,
+                                    w="100%",
+                                )
+                                for bound, value, min_value in (("min", 0, 0), ("max", 5, 0.1))
+                            ],
+                        )
+                    ],
+                ),
+                html.Div(
+                    dmc.Select(
+                        id="inversion-rms-colorscale",
+                        label="Палитра",
+                        value="RdYlGn_r",
+                        data=_RMS_COLORSCALES,
+                        clearable=False,
+                        allowDeselect=False,
+                    ),
+                    id="inversion-rms-colorscale-col",
+                ),
+                map_section,
+                html.Div(
+                    id="inversion-rms-period-settings",
+                    children=dmc.Stack(
+                        gap=10,
+                        children=[
+                            dmc.Divider(),
+                            _section_title("По периодам"),
+                            _captioned(
+                                "Группировка",
+                                _segmented(
+                                    "inversion-rms-period-aggregation",
+                                    "decade",
+                                    [("decade", "Среднее по декадам"), ("period", "Каждый период")],
+                                ),
+                            ),
+                        ],
+                    ),
+                ),
+                html.Div(
+                    id="inversion-rms-station-settings",
+                    children=dmc.Stack(
+                        gap=10,
+                        children=[
+                            dmc.Divider(),
+                            _section_title("По станциям"),
+                            _captioned(
+                                "Показать",
+                                _segmented(
+                                    "inversion-rms-summary-mode",
+                                    "summary",
+                                    [("summary", "Z и типпер"), ("components", "Компоненты")],
+                                ),
+                            ),
+                        ],
+                    ),
+                ),
+                dmc.Divider(),
+                _section_title("Оформление"),
+                _figure_size_grid("inversion-rms", 860, (320, 4000)),
+                _captioned(
+                    "Запись степеней",
+                    _segmented(
+                        "inversion-rms-exponent-format",
+                        "power",
+                        [("none", "нет"), ("E", "E"), ("power", "10ⁿ"), ("SI", "SI"), ("B", "B")],
+                    ),
+                ),
+            ],
+        ),
+    )
+
+
+def _convergence_settings():
+    return html.Div(
+        id="nrms-convergence-settings",
+        style=_HIDDEN,
+        children=dmc.Stack(
+            gap=14,
+            children=[
+                _section_title("Сходимость инверсии"),
+                dcc.Upload(
+                    id="nlcg-log-upload",
+                    multiple=True,
+                    accept=".log,.LOG,.txt,.TXT,.cnv,.CNV",
+                    children=dmc.Button(
+                        "Импортировать .log / .cnv",
+                        variant="outline",
+                        size="sm",
+                        fullWidth=True,
+                    ),
+                ),
+                _figure_size_grid("nlcg-log", 780, (280, 3000)),
+                dmc.Checkbox(id="nlcg-log-show-only-nrms", label="Только nRMS", checked=False),
+                html.Div(
+                    dmc.Checkbox(id="nlcg-log-label-by-alpha", label="Подписи по α", checked=False),
+                    id="nlcg-log-label-by-alpha-col",
+                    style=_HIDDEN,
+                ),
+            ],
+        ),
+    )
+
+
+def build_nrms_tab_layout():
+    rms_figures = html.Div(
+        id="nrms-rms-figures",
+        children=[
+            html.Div(id="rms-analysis-message", style={"width": "100%"}),
+            dcc.Graph(
+                id="inversion-rms-graph",
+                figure={},
+                responsive=True,
+                style=_HIDDEN,
+                config=_png_config("mt_inversion_rms"),
+            ),
+            html.Div(
+                [
+                    dcc.Graph(
+                        id="inversion-rms-map-graph",
+                        figure={},
+                        responsive=True,
+                        style=_HIDDEN,
+                        config=_png_config("mt_inversion_rms_map"),
+                    ),
+                    dcc.Graph(
+                        id="inversion-rms-side-graph",
+                        figure={},
+                        responsive=True,
+                        style=_HIDDEN,
+                        config=_png_config("mt_inversion_rms_panels"),
+                    ),
+                ],
+                id="inversion-rms-split-graphs",
+                style=_HIDDEN,
+            ),
+        ],
+    )
+    convergence_figure = html.Div(
+        id="nrms-convergence-figure",
+        style=_HIDDEN,
+        children=html.Div(id="nlcg-log-section", style={"width": "100%"}),
+    )
+    left_container = html.Div(
+        [rms_figures, convergence_figure],
+        id="nrms-tab-container-left",
+        style={
+            "flex": "1",
+            "minWidth": "0",
+            "height": "100%",
+            "overflow": "auto",
+            "padding": "12px",
+            "boxSizing": "border-box",
+        },
+    )
+    controls = dmc.Stack(
+        gap=14,
+        children=[
+            _segmented("nrms-view", "rms", [("rms", "nRMS"), ("convergence", "Сходимость")]),
+            _rms_settings(),
+            _convergence_settings(),
+        ],
+    )
+    right_container = html.Div(
+        controls,
+        id="nrms-tab-controls-right",
+        style={
+            "width": _SETTINGS_PANEL_WIDTH,
+            "minWidth": _SETTINGS_PANEL_WIDTH,
+            "height": "100%",
+            "overflowY": "auto",
+            "padding": "12px",
+            "boxSizing": "border-box",
+            "backgroundColor": "#f8f9fa",
+            "borderLeft": "1px solid #e5e7eb",
+        },
+    )
+    return html.Div(
+        id="nrms-tab-row",
+        style={
+            "display": "flex",
+            # Full window height minus the main tab bar.
+            "height": "calc(100vh - 42px)",
+            "overflow": "hidden",
+        },
+        children=[left_container, right_container],
+    )

@@ -7,6 +7,7 @@ from mtvis.callbacks.model_building_callbacks import register_model_building_cal
 from mtvis.callbacks.settings_reset_callbacks import register_settings_reset_callbacks
 from mtvis.callbacks.visualization_callbacks import register_visualization_callbacks
 from mtvis.layout.main_layout import build_app_layout
+from mtvis.layout.nrms_tab_layout import build_nrms_tab_layout
 from mtvis.layout.pseudo_section_tab_layout import build_pseudo_section_tab_layout
 from mtvis.layout.slice_tab_layout import build_slice_tab_layout
 from mtvis.mt_data_analysis import parse_femtic_cnv, parse_modular_nlcg_log
@@ -84,7 +85,6 @@ STRINGS = {
         "view_corner_north_east": "СВ",
         "view_corner_north_west": "СЗ",
         "auto_value": "авто",
-        "nlcg_label_by_alpha": "Переименовать усл. обозн. по α",
         "slice_max_depth": "Глубина разреза, км",
         "slice_hide_air_cells": "Скрыть ячейки воздуха",
         "slice_vertical_exaggeration": "Растяжение по вертикали",
@@ -139,7 +139,6 @@ STRINGS = {
         "view_corner_north_east": "NE",
         "view_corner_north_west": "NW",
         "auto_value": "auto",
-        "nlcg_label_by_alpha": "Legend by α for FEMTIC .cnv",
         "slice_max_depth": "Max depth, km",
         "slice_hide_air_cells": "Hide air cells",
         "slice_vertical_exaggeration": "Vertical exaggeration",
@@ -198,6 +197,7 @@ app.layout = build_app_layout(
     create_empty_mesh_slice_figure=plotly_views.create_empty_mesh_slice_figure,
     labels=LABELS,
     pseudo_section_tab_layout=build_pseudo_section_tab_layout(),
+    nrms_tab_layout=build_nrms_tab_layout(),
 )
 
 register_colorbar_callbacks(app=app, logger=logger)

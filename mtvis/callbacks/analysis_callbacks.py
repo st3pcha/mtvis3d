@@ -1241,8 +1241,63 @@ def register_analysis_callbacks(
         is_decade = period_mode == "decade"
         show_selector = is_period or is_decade
         if is_decade:
-            return _visible_style(True), _visible_style(True), "Декада, с", "Номер декады"
-        return _visible_style(show_selector), _visible_style(show_selector), "Период, с", "Номер периода"
+            return _visible_style(True), _visible_style(True), "Декада, с", "Номер"
+        return _visible_style(show_selector), _visible_style(show_selector), "Период, с", "Номер"
+
+    @app.callback(
+        [
+            Output("nrms-rms-figures", "style"),
+            Output("nrms-rms-settings", "style"),
+            Output("nrms-convergence-figure", "style"),
+            Output("nrms-convergence-settings", "style"),
+        ],
+        Input("nrms-view", "value"),
+    )
+    def switch_nrms_view(view):
+        show_convergence = view == "convergence"
+        return (
+            _visible_style(not show_convergence),
+            _visible_style(not show_convergence),
+            _visible_style(show_convergence),
+            _visible_style(show_convergence),
+        )
+
+    @app.callback(
+        [
+            Output("inversion-rms-colorscale-col", "style"),
+            Output("inversion-rms-map-settings", "style"),
+            Output("inversion-rms-period-settings", "style"),
+            Output("inversion-rms-station-settings", "style"),
+            Output("inversion-rms-map-component-col", "style"),
+            Output("inversion-rms-map-symbol-settings", "style"),
+            Output("inversion-rms-map-bubble-settings", "style"),
+        ],
+        [
+            Input("inversion-rms-panels", "value"),
+            Input("inversion-rms-map-render-mode", "value"),
+        ],
+    )
+    def update_rms_settings_visibility(panels, render_mode):
+        # No panel ticked draws all three (create_inversion_rms_plotly).
+        panels = panels or ["map", "period", "station"]
+        has_map = "map" in panels
+        return (
+            _visible_style(has_map),
+            _visible_style(has_map),
+            _visible_style("period" in panels),
+            _visible_style("station" in panels),
+            _visible_style(render_mode == "component_bubbles"),
+            _visible_style(render_mode == "offset_symbols"),
+            _visible_style(render_mode != "offset_symbols"),
+        )
+
+    @app.callback(
+        Output("nlcg-log-label-by-alpha-col", "style"),
+        Input("nlcg-log-upload", "filename"),
+    )
+    def update_nlcg_alpha_visibility(filenames):
+        names = filenames if isinstance(filenames, list) else [filenames]
+        return _visible_style(any((name or "").lower().endswith(".cnv") for name in names))
 
     @app.callback(
         [
@@ -1550,7 +1605,7 @@ def register_analysis_callbacks(
                 file_types.append("cnv" if lower_name.endswith(".cnv") else "log")
             if len(set(file_types)) > 1:
                 return dmc.Alert(
-                    "Upload either only ModEM .log files or only FEMTIC .cnv files.",
+                    "Загрузите либо только файлы ModEM .log, либо только FEMTIC .cnv",
                     color="red",
                 )
 
@@ -1565,7 +1620,7 @@ def register_analysis_callbacks(
                 )
                 if not iterations_item:
                     return dmc.Alert(
-                        f"No convergence iterations found in {item_name or 'uploaded file'}",
+                        f"В файле {item_name} не найдены итерации",
                         color="red",
                     )
                 alpha_values = [
@@ -1602,14 +1657,14 @@ def register_analysis_callbacks(
                 show_only_nrms=show_only_nrms,
             )
             if fig is None:
-                return dmc.Alert("Failed to build convergence plots.", color="red")
+                return dmc.Alert("Не удалось построить графики сходимости", color="red")
 
             total_iterations = sum(len(item["iterations"]) for item in convergence_files)
             last = convergence_files[-1]["iterations"][-1]
             last_rms = last.get("rms")
             last_rms_text = f"{float(last_rms):.4g}" if last_rms is not None else "n/a"
             summary = dmc.Alert(
-                f"{len(convergence_files)} file(s), iterations {total_iterations}, last nRMS {last_rms_text}",
+                f"Файлов: {len(convergence_files)}, итераций: {total_iterations}, последняя nRMS: {last_rms_text}",
                 color="blue",
                 style={"marginBottom": "10px"},
             )

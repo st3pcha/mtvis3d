@@ -4598,7 +4598,7 @@ def _subplot_colorbar_x(fig: go.Figure, row: int, col: int) -> float:
     subplot = fig.get_subplot(row, col)
     x_domain = subplot.xaxis.domain
     if x_domain[1] < 0.9:
-        return min(float(x_domain[1]) + 0.035, 0.98)
+        return min(float(x_domain[1]) + 0.015, 0.98)
     return 1.02
 
 
@@ -5319,8 +5319,8 @@ _RMS_COMPONENTS = [
     (Component.TY, "Ty", "#10b981"),
 ]
 _RMS_TF_SUMMARY_COLORS = {
-    "Z summary": "#0f766e",
-    "Tipper summary": "#e11d48",
+    "Z": "#0f766e",
+    "Типпер": "#e11d48",
 }
 _RMS_MAP_RENDER_MODES = {"offset_symbols", "component_bubbles", "component_bubble_maps"}
 
@@ -5390,7 +5390,7 @@ def _rms_subplot_layout(
         other_panels = [panel for panel in panels if panel != "map"]
         if len(other_panels) == 1:
             other = other_panels[0]
-            other_title = "nRMS по периодам" if other == "period" else "nRMS summary по станциям"
+            other_title = "nRMS по периодам" if other == "period" else "nRMS по станциям"
             return (
                 2,
                 4,
@@ -5412,7 +5412,7 @@ def _rms_subplot_layout(
                     [{"type": "xy"}, {"type": "xy"}, {"type": "xy"}, {"type": "xy"}],
                 ],
                 {**map_positions, "period": (1, 4), "station": (2, 4)},
-                [*map_titles[:3], "nRMS по периодам", *map_titles[3:], "nRMS summary по станциям"],
+                [*map_titles[:3], "nRMS по периодам", *map_titles[3:], "nRMS по станциям"],
                 0.008,
                 0.045,
             )
@@ -5423,20 +5423,20 @@ def _rms_subplot_layout(
             2,
             [[{"rowspan": 2}, {"type": "xy"}], [None, {"type": "xy"}]],
             {"map": (1, 1), "period": (1, 2), "station": (2, 2)},
-            ["nRMS по станциям", "nRMS по периодам", "nRMS summary по станциям"],
+            ["Карта nRMS", "nRMS по периодам", "nRMS по станциям"],
             horizontal_spacing,
             vertical_spacing,
         )
     if len(panels) == 1:
         titles = {
-            "map": "nRMS по станциям",
+            "map": "Карта nRMS",
             "period": "nRMS по периодам",
-            "station": "nRMS summary по станциям",
+            "station": "nRMS по станциям",
         }
         return 1, 1, [[{"type": "xy"}]], {panels[0]: (1, 1)}, [titles[panels[0]]], 0.05, 0.05
     if "map" in panels:
         other = next(panel for panel in panels if panel != "map")
-        titles = ["nRMS по станциям", "nRMS по периодам" if other == "period" else "nRMS summary по станциям"]
+        titles = ["Карта nRMS", "nRMS по периодам" if other == "period" else "nRMS по станциям"]
         return (
             1,
             2,
@@ -5451,7 +5451,7 @@ def _rms_subplot_layout(
         1,
         [[{"type": "xy"}], [{"type": "xy"}]],
         {panels[0]: (1, 1), panels[1]: (2, 1)},
-        ["nRMS по периодам", "nRMS summary по станциям"],
+        ["nRMS по периодам", "nRMS по станциям"],
         0.05,
         vertical_spacing,
     )
@@ -5566,7 +5566,8 @@ def create_inversion_rms_plotly(
     map_bubble_radius: int | float = 22,
     map_bubble_opacity: int | float = 0.75,
     map_bubble_line_width: int | float = 0.7,
-    horizontal_spacing: int | float = 0.12,
+    # Room for the map colour bar next to the bar charts.
+    horizontal_spacing: int | float = 0.18,
     vertical_spacing: int | float = 0.22,
 ):
     """Build a Plotly RMS summary similar in purpose to mtpy Residual.plot_rms."""
@@ -5581,7 +5582,7 @@ def create_inversion_rms_plotly(
     figure_height = _coerce_int(figure_height, 860, 320, 4000)
     map_symbol_size = _coerce_float(map_symbol_size, 12.0, 2.0, 80.0)
     map_symbol_spacing = _coerce_float(map_symbol_spacing, 1.0, 0.0, 20.0)
-    horizontal_spacing = _coerce_float(horizontal_spacing, 0.12, 0.01, 0.5)
+    horizontal_spacing = _coerce_float(horizontal_spacing, 0.18, 0.01, 0.5)
     vertical_spacing = _coerce_float(vertical_spacing, 0.22, 0.01, 0.5)
     exponent_format = exponent_format if exponent_format in {"none", "E", "power", "SI", "B"} else "power"
     map_render_mode = map_render_mode if map_render_mode in _RMS_MAP_RENDER_MODES else "offset_symbols"
@@ -5768,6 +5769,8 @@ def create_inversion_rms_plotly(
                 continue
             map_row, map_col = panel_positions["map"]
             map_colorbar_x = _subplot_colorbar_x(fig, map_row, map_col)
+            # The map box keeps to the top of its slot (constrain="domain").
+            map_top = float(fig.get_subplot(map_row, map_col).yaxis.domain[1])
             values = map_values_for(label)
             if not _has_finite_values(values):
                 continue
@@ -5795,9 +5798,11 @@ def create_inversion_rms_plotly(
                         line=dict(color="black", width=0.7),
                         colorbar=dict(
                             title="nRMS",
-                            thickness=18,
+                            thickness=14,
+                            xpad=4,
                             len=0.62 if "map" in panel_positions and len(panel_positions) == 1 else 0.45,
-                            y=0.50,
+                            y=map_top,
+                            yanchor="top",
                             x=map_colorbar_x,
                         )
                         if show_scale
@@ -5814,6 +5819,7 @@ def create_inversion_rms_plotly(
         if map_render_mode == "component_bubbles":
             map_row, map_col = panel_positions["map"]
             map_colorbar_x = _subplot_colorbar_x(fig, map_row, map_col)
+            map_top = float(fig.get_subplot(map_row, map_col).yaxis.domain[1])
             values = map_values_for(map_component)
             if _has_finite_values(values):
                 finite_mask = _finite_map_mask(values)
@@ -5835,7 +5841,15 @@ def create_inversion_rms_plotly(
                             cmin=rms_min,
                             cmax=rms_max,
                             line=dict(color="black", width=map_bubble_line_width),
-                            colorbar=dict(title="nRMS", thickness=18, len=0.62, y=0.50, x=map_colorbar_x),
+                            colorbar=dict(
+                                title="nRMS",
+                                thickness=14,
+                                xpad=4,
+                                len=0.62 if len(panel_positions) == 1 else 0.45,
+                                y=map_top,
+                                yanchor="top",
+                                x=map_colorbar_x,
+                            ),
                             showscale=True,
                         ),
                         hovertemplate=f"{map_component}<br>%{{text}}<br>nRMS=%{{marker.color:.3g}}<extra></extra>",
@@ -5907,6 +5921,10 @@ def create_inversion_rms_plotly(
                     row=label_row,
                     col=label_col,
                 )
+        # One map: equal scale shrinks the box instead of widening the ranges,
+        # which Plotly would keep after the window grows back. The component
+        # grid keeps filling its slots, else its rows drift apart.
+        constrain = "range" if map_render_mode == "component_bubble_maps" else "domain"
         for map_row, map_col in map_axes:
             is_bottom_map = map_row == max(row for row, _col in map_axes)
             is_left_map = map_col == min(col for _row, col in map_axes)
@@ -5914,6 +5932,7 @@ def create_inversion_rms_plotly(
                 title=x_title if map_render_mode != "component_bubble_maps" or is_bottom_map else "",
                 showticklabels=map_render_mode != "component_bubble_maps" or is_bottom_map,
                 range=x_range,
+                constrain=constrain,
                 row=map_row,
                 col=map_col,
             )
@@ -5923,6 +5942,9 @@ def create_inversion_rms_plotly(
                 range=y_range,
                 scaleanchor=f"x{'' if map_row == 1 and map_col == 1 else fig.get_subplot(map_row, map_col).xaxis.plotly_name[5:]}",
                 scaleratio=1,
+                constrain=constrain,
+                # A shrunk box stays under the subplot title.
+                constraintoward="top" if constrain == "domain" else "middle",
                 row=map_row,
                 col=map_col,
             )
@@ -5963,7 +5985,7 @@ def create_inversion_rms_plotly(
                 row=period_row,
                 col=period_col,
             )
-            period_legend_items.append((f"nRMS {label}", color))
+            period_legend_items.append((label, color))
         fig.update_xaxes(
             title=LABELS.get("period", "Period, s"),
             type="category",
@@ -5998,11 +6020,11 @@ def create_inversion_rms_plotly(
                     row=station_row,
                     col=station_col,
                 )
-                station_legend_items.append((f"nRMS {label}", color))
+                station_legend_items.append((label, color))
         else:
             for name, values in [
-                ("Z summary", station_z_values),
-                ("Tipper summary", station_t_values),
+                ("Z", station_z_values),
+                ("Типпер", station_t_values),
             ]:
                 color = _RMS_TF_SUMMARY_COLORS[name]
                 fig.add_trace(
