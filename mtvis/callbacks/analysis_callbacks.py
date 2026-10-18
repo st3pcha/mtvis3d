@@ -5,11 +5,12 @@ import dash_mantine_components as dmc
 from dash import Input, Output, State, ctx, dcc, html, no_update
 
 from mtvis.callbacks.visualization_callbacks import _coerce_active_profile, _pick_profile_dataset
+from mtvis.layout.nrms_tab_layout import CONVERGENCE_HINT
 from mtvis.layout.pseudo_section_tab_layout import _SETTINGS_PANEL_WIDTH
 from mtvis.sections_plotting import _profile_heatmap_viewport_from_relayout, observed_panel_groups
 
-PROFILE_HINT = "Нарисуйте профиль на вкладке «Визуализация»"
-OBSERVED_CURVES_HINT = "Загрузите наблюденные или модельные данные на вкладке «Визуализация»"
+PROFILE_HINT = "Нарисуйте профиль на вкладке «3D-визуализация»"
+OBSERVED_CURVES_HINT = "Загрузите наблюденные или модельные данные на вкладке «3D-визуализация»"
 _CLEARED_BUILD_STATE = {"shown": None, "stale": False}
 
 
@@ -1321,25 +1322,6 @@ def register_analysis_callbacks(
 
     @app.callback(
         [
-            Output("nrms-rms-figures", "style"),
-            Output("nrms-rms-settings", "style"),
-            Output("nrms-convergence-figure", "style"),
-            Output("nrms-convergence-settings", "style"),
-        ],
-        Input("nrms-view", "value"),
-    )
-    def switch_nrms_view(view):
-        show_convergence = view == "convergence"
-        return (
-            # The nRMS map height is computed from this block's width (cqw units).
-            {**_visible_style(not show_convergence), "containerType": "inline-size"},
-            _visible_style(not show_convergence),
-            _visible_style(show_convergence),
-            _visible_style(show_convergence),
-        )
-
-    @app.callback(
-        [
             Output("inversion-rms-colorscale-col", "style"),
             Output("inversion-rms-map-settings", "style"),
             Output("inversion-rms-period-settings", "style"),
@@ -1585,7 +1567,11 @@ def register_analysis_callbacks(
             return (dmc.Alert(f"❌ Ошибка RMS: {str(error)}", color="red"), *cleared[1:])
 
     # «Сохранить PNG» under the nRMS figures: the figure as shown, times the scale.
-    for prefix, filename in (("inversion-rms-map", "mt_inversion_rms_map"), ("inversion-rms-side", "mt_inversion_rms_panels")):
+    for prefix, filename in (
+        ("inversion-rms-map", "mt_inversion_rms_map"),
+        ("inversion-rms-side", "mt_inversion_rms_panels"),
+        ("nlcg-log", "convergence_history"),
+    ):
         app.clientside_callback(
             """
             function(nClicks, scale) {
@@ -1609,7 +1595,12 @@ def register_analysis_callbacks(
         )
 
     @app.callback(
-        Output("nlcg-log-section", "children"),
+        [
+            Output("nlcg-log-section", "children"),
+            Output("nlcg-log-graph", "figure"),
+            Output("nlcg-log-graph", "style"),
+            Output("nlcg-log-png-row", "style"),
+        ],
         [
             Input("nlcg-log-upload", "contents"),
             Input("nlcg-log-upload", "filename"),
@@ -1617,6 +1608,11 @@ def register_analysis_callbacks(
             Input("nlcg-log-figure-height", "value"),
             Input("nlcg-log-show-only-nrms", "checked"),
             Input("nlcg-log-label-by-alpha", "checked"),
+            Input("nlcg-log-font-family", "value"),
+            Input("nlcg-log-font-size", "value"),
+            Input("nlcg-log-line-width", "value"),
+            Input("nlcg-log-marker-size", "value"),
+            Input("nlcg-log-exponent-format", "value"),
             Input("loaded-data-version", "data"),
         ],
     )
@@ -1627,13 +1623,22 @@ def register_analysis_callbacks(
         figure_height,
         show_only_nrms,
         label_by_alpha,
+        font_family,
+        font_size,
+        line_width,
+        marker_size,
+        exponent_format,
         _data_version,
     ):
         if _triggered_only_by_data_version():
             # Data removal clears the log by emptying the upload contents.
-            return no_update
+            return no_update, no_update, no_update, no_update
+        hidden = {"display": "none"}
         if not contents:
-            return ""
+            return dmc.Text(CONVERGENCE_HINT, size="sm", c="dimmed"), {}, hidden, hidden
+
+        def failed(message):
+            return dmc.Alert(message, color="red"), {}, hidden, hidden
 
         try:
             content_items = contents if isinstance(contents, list) else [contents]
@@ -1646,10 +1651,7 @@ def register_analysis_callbacks(
                 lower_name = (item_name or "").lower()
                 file_types.append("cnv" if lower_name.endswith(".cnv") else "log")
             if len(set(file_types)) > 1:
-                return dmc.Alert(
-                    "Загрузите либо только файлы ModEM .log, либо только FEMTIC .cnv",
-                    color="red",
-                )
+                return failed("Загрузите либо только файлы ModEM .log, либо только FEMTIC .cnv")
 
             convergence_files = []
             source_type = file_types[0] if file_types else "log"
@@ -1661,10 +1663,7 @@ def register_analysis_callbacks(
                     else parse_modular_nlcg_log(text_item)
                 )
                 if not iterations_item:
-                    return dmc.Alert(
-                        f"В файле {item_name} не найдены итерации",
-                        color="red",
-                    )
+                    return failed(f"В файле {item_name} не найдены итерации")
                 alpha_values = [
                     row.get("alpha")
                     for row in iterations_item
@@ -1672,7 +1671,7 @@ def register_analysis_callbacks(
                 ]
                 alpha_label = None
                 if alpha_values:
-                    alpha_label = f"\u03b1 = {float(alpha_values[0]):.6g}"
+                    alpha_label = f"α = {float(alpha_values[0]):.6g}"
                 convergence_files.append(
                     {
                         "filename": item_name or "uploaded file",
@@ -1693,13 +1692,19 @@ def register_analysis_callbacks(
                         f"{base_label} ({count})" if count > 1 else base_label
                     )
 
+            height = _figure_height_px(figure_height, maximum=3000)
             fig = create_nlcg_log_figure(
                 convergence_files,
-                figure_height=figure_height,
+                figure_height=height,
                 show_only_nrms=show_only_nrms,
+                font_family=font_family,
+                font_size=font_size,
+                line_width=line_width,
+                marker_size=marker_size,
+                exponent_format=exponent_format,
             )
             if fig is None:
-                return dmc.Alert("Не удалось построить графики сходимости", color="red")
+                return failed("Не удалось построить графики сходимости")
 
             total_iterations = sum(len(item["iterations"]) for item in convergence_files)
             last = convergence_files[-1]["iterations"][-1]
@@ -1710,75 +1715,15 @@ def register_analysis_callbacks(
                 color="blue",
                 style={"marginBottom": "10px"},
             )
-            return html.Div(
-                [
-                    summary,
-                    dcc.Graph(
-                        figure=fig,
-                        responsive=True,
-                        style={
-                            "width": _percent_width(figure_width),
-                            "height": f"{_figure_height_px(figure_height)}px",
-                            "marginLeft": "auto",
-                            "marginRight": "auto",
-                        },
-                        config={
-                            "toImageButtonOptions": {
-                                "format": "png",
-                                "filename": "convergence_history",
-                                "width": None,
-                                "height": None,
-                                "scale": 4,
-                            },
-                        },
-                    ),
-                ]
-            )
-
-            text = decode_uploaded_text(contents)
-            iterations = parse_modular_nlcg_log(text)
-            if not iterations:
-                return dmc.Alert("❌ Не удалось найти завершённые итерации в Modular_NLCG.log", color="red")
-            fig = create_nlcg_log_figure(
-                iterations,
-                figure_height=figure_height,
-                show_only_nrms=show_only_nrms,
-            )
-            if fig is None:
-                return dmc.Alert("❌ Не удалось построить графики Modular_NLCG.log", color="red")
-
-            last = iterations[-1]
-            summary = dmc.Alert(
-                f"{filename or 'Modular_NLCG.log'}: итераций {len(iterations)}, последняя nRMS {last['rms']:.4g}",
-                color="blue",
-                style={"marginBottom": "10px"},
-            )
-            return html.Div(
-                [
-                    summary,
-                    dcc.Graph(
-                        figure=fig,
-                        responsive=True,
-                        style={
-                            "width": _percent_width(figure_width),
-                            "height": f"{_figure_height_px(figure_height)}px",
-                            "marginLeft": "auto",
-                            "marginRight": "auto",
-                        },
-                        config={
-                            "toImageButtonOptions": {
-                                "format": "png",
-                                "filename": "modular_nlcg_log",
-                                "width": None,
-                                "height": None,
-                                "scale": 4,
-                            },
-                        },
-                    ),
-                ]
-            )
+            graph_style = {
+                "width": _percent_width(figure_width),
+                "height": f"{height}px",
+                "marginLeft": "auto",
+                "marginRight": "auto",
+            }
+            return summary, fig, graph_style, {}
         except Exception as error:
-            return dmc.Alert(f"❌ Ошибка чтения Modular_NLCG.log: {str(error)}", color="red")
+            return failed(f"❌ Ошибка чтения Modular_NLCG.log: {str(error)}")
 
     def _export_depth_stations():
         state = get_runtime_state()

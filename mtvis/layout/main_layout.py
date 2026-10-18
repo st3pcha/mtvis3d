@@ -246,6 +246,7 @@ def build_app_layout(
     pseudo_section_tab_layout=None,
     nrms_tab_layout=None,
     observed_curves_tab_layout=None,
+    convergence_tab_layout=None,
 ):
     labels = labels or {}
 
@@ -1377,7 +1378,7 @@ def build_app_layout(
                     "МТЗ — каждый щелчок добавляет вершину ломаной, — или нарисуйте "
                     "линию вручную инструментом «Draw open path» на панели над картой. "
                     "Пункты МТЗ, попадающие в коридор заданной ширины, проецируются "
-                    "на профиль. Профиль используется во вкладках «2D срезы» и "
+                    "на профиль. Профиль используется во вкладках «2D-срезы» и "
                     "«Псевдоразрезы», а также для обрезки 3D-модели.",
                     size="xs",
                     c="dimmed",
@@ -1434,7 +1435,7 @@ def build_app_layout(
                 dmc.Group(
                     [
                         _checkbox(
-                            "slice-auto-build", "on", "Строить 2D срез автоматически", checked=True
+                            "slice-auto-build", "on", "Строить 2D-срез автоматически", checked=True
                         ),
                         _checkbox("pseudo-auto-build", "on", "Строить псевдоразрезы автоматически"),
                     ],
@@ -1547,11 +1548,12 @@ def build_app_layout(
                         dmc.TabsList(
                             [
                                 dmc.TabsTab("Построение модели", value="model-building"),
-                                dmc.TabsTab("Визуализация", value="visualization"),
-                                dmc.TabsTab("Набл./мод. данные", value="observed-curves"),
-                                dmc.TabsTab("nRMS", value="nrms"),
-                                dmc.TabsTab("2D срезы", value="2d-slices"),
+                                dmc.TabsTab("3D-визуализация", value="visualization"),
+                                dmc.TabsTab("2D-срезы", value="2d-slices"),
+                                dmc.TabsTab("Набл./мод. кривые", value="observed-curves"),
                                 dmc.TabsTab("Псевдоразрезы", value="pseudo-section"),
+                                dmc.TabsTab("Анализ невязок", value="nrms"),
+                                dmc.TabsTab("Сходимость", value="convergence"),
                                 html.Div(
                                     dmc.Button(
                                         APP_RESET_LABEL,
@@ -1577,6 +1579,10 @@ def build_app_layout(
                         dmc.TabsPanel(
                             value="nrms",
                             children=nrms_tab_layout,
+                        ),
+                        dmc.TabsPanel(
+                            value="convergence",
+                            children=convergence_tab_layout,
                         ),
                         dmc.TabsPanel(
                             value="2d-slices",

@@ -7,7 +7,7 @@ from mtvis.callbacks.model_building_callbacks import register_model_building_cal
 from mtvis.callbacks.settings_reset_callbacks import register_settings_reset_callbacks
 from mtvis.callbacks.visualization_callbacks import register_visualization_callbacks
 from mtvis.layout.main_layout import build_app_layout
-from mtvis.layout.nrms_tab_layout import build_nrms_tab_layout
+from mtvis.layout.nrms_tab_layout import build_convergence_tab_layout, build_nrms_tab_layout
 from mtvis.layout.observed_curves_tab_layout import build_observed_curves_tab_layout
 from mtvis.layout.pseudo_section_tab_layout import build_pseudo_section_tab_layout
 from mtvis.layout.slice_tab_layout import build_slice_tab_layout
@@ -210,6 +210,7 @@ app.layout = build_app_layout(
     labels=LABELS,
     pseudo_section_tab_layout=build_pseudo_section_tab_layout(),
     nrms_tab_layout=build_nrms_tab_layout(),
+    convergence_tab_layout=build_convergence_tab_layout(),
     observed_curves_tab_layout=build_observed_curves_tab_layout(),
 )
 
