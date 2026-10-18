@@ -6543,7 +6543,7 @@ def create_nlcg_log_figure(
     font_family: str | None = None,
     font_size: int | float = 14,
     line_width: int | float = 2,
-    marker_size: int | float = 6,
+    marker_size: int | float = 5,
     exponent_format: str = "power",
 ):
     if not iterations:
@@ -6604,7 +6604,7 @@ def create_nlcg_log_figure(
                 value = row.get("iteration")
                 if value is not None:
                     max_iteration = max(max_iteration, int(value))
-        x_tickvals = sorted({0, max_iteration, *range(5, max_iteration + 1, 5)})
+        x_tickvals = _iteration_tickvals(0, max_iteration)
         fig = make_subplots(
             rows=rows,
             cols=cols,
@@ -6711,7 +6711,7 @@ def create_nlcg_log_figure(
     rows = max(1, int(np.ceil(len(series) / 2)))
     cols = 1 if len(series) == 1 else 2
     max_iteration = max(max(x), 1)
-    x_tickvals = sorted({1, max_iteration, *range(5, max_iteration + 1, 5)})
+    x_tickvals = _iteration_tickvals(1, max_iteration)
     fig = make_subplots(
         rows=rows,
         cols=cols,
@@ -6791,20 +6791,36 @@ def _style_convergence_figure(fig, *, font_family, font_size, line_width, marker
     font_family = font_family if isinstance(font_family, str) and font_family.strip() else SLICE_FONT_FAMILY_DEFAULT
     fig.update_traces(
         line_width=_coerce_float(line_width, 2.0, 0.5, 8.0),
-        marker_size=_coerce_float(marker_size, 6.0, 1.0, 18.0),
+        marker_size=_coerce_float(marker_size, 5.0, 1.0, 18.0),
     )
     fig.update_layout(
         font=dict(family=font_family, size=font_size, color=_SLICE_TEXT_COLOR),
         hoverlabel=dict(font_family=font_family),
     )
 
-    def format_log_axis(axis):
-        if axis.type == "log":
-            axis.update(tickformat=None, **_axis_format_kwargs(exponent_format, is_log=True))
+    # As on «Набл./мод. кривые»: 10^n labels are drawn ~1.2x larger than plain text.
+    is_power_format = exponent_format not in {"none", "E", "SI", "B"}
+    log_tick_font_size = max(6.0, round(0.82 * font_size, 1)) if is_power_format else font_size
 
-    fig.for_each_xaxis(format_log_axis)
-    fig.for_each_yaxis(format_log_axis)
+    def format_axis(axis):
+        # Iteration numbers stay horizontal.
+        axis.update(tickangle=0)
+        if axis.type == "log":
+            axis.update({"tickformat": None, **_axis_format_kwargs(exponent_format, is_log=True)})
+            axis.update(tickfont_size=log_tick_font_size)
+
+    fig.for_each_xaxis(format_axis)
+    fig.for_each_yaxis(format_axis)
     return fig
+
+
+def _iteration_tickvals(first: int, max_iteration: int) -> list[int]:
+    """Iteration ticks: a round step giving at most ~8 labels, plus the last iteration."""
+    step = next((step for step in (1, 2, 5, 10, 20, 50, 100, 200, 500) if max_iteration / step <= 8), 1000)
+    values = sorted({first, *(value for value in range(0, max_iteration + 1, step) if value > first)})
+    if max_iteration - values[-1] >= step / 2:
+        values.append(max_iteration)
+    return values
 
 
 def export_profile_map_perpendicular(

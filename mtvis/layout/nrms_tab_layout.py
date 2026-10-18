@@ -61,6 +61,7 @@ def _png_export_row(prefix):
         style=_HIDDEN,
         gap="sm",
         align="center",
+        justify="center",
         mt=4,
     )
 
@@ -394,7 +395,7 @@ def _convergence_settings():
                         _number("nlcg-log-line-width", "Толщина линии", 2, 0.5, 8, 0.5, decimals=True),
                         span=6,
                     ),
-                    dmc.GridCol(_number("nlcg-log-marker-size", "Размер маркера", 6, 1, 18, 1), span=6),
+                    dmc.GridCol(_number("nlcg-log-marker-size", "Размер маркера", 5, 1, 18, 1), span=6),
                 ],
                 gutter="md",
             ),

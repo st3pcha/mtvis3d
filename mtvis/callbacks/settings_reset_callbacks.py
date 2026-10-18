@@ -185,6 +185,7 @@ DISPLAY_SETTING_IDS = (
     "inversion-rms-font-size",
     "inversion-rms-map-png-scale",
     "inversion-rms-side-png-scale",
+    "observed-curves-png-scale",
     "nlcg-log-figure-width",
     "nlcg-log-figure-height",
     "nlcg-log-show-only-nrms",
