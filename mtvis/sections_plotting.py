@@ -4928,6 +4928,10 @@ def _station_curve_arrays(
     )
 
 
+# Short dashes: Plotly's "dash" (9px gaps) breaks thin curves up too much.
+_MODEL_CURVE_DASH = "5px,3px"
+
+
 def _add_observed_curve_trace(
     fig,
     *,
@@ -4965,7 +4969,7 @@ def _add_observed_curve_trace(
         name=trace_name,
         showlegend=showlegend,
         marker=dict(size=marker_size, symbol="x" if is_model else "circle"),
-        line=dict(color=color, width=line_width, dash=line_dash or ("dash" if is_model else "solid")),
+        line=dict(color=color, width=line_width, dash=line_dash or (_MODEL_CURVE_DASH if is_model else "solid")),
     )
     if show_confidence_interval and not is_model and errors.size == values.size:
         finite_errors = np.where(np.isfinite(errors) & (errors > 0.0), errors, 0.0)
