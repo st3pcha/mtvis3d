@@ -5212,9 +5212,11 @@ def create_obs_curves_sections_plotly(
             "convention": "parkinson" if arrow_convention == "parkinson" else "wiese",
             "period_step": _coerce_int(arrow_period_step, 1, 1, 100),
         }
-        # 10^n labels render larger than plain text at the same size.
+        # Plotly draws all labels of a log axis with 10^n format ~1.2x larger
+        # than plain text of the same size (measured: digit height 0.89 vs
+        # 0.74 of the font size); 0.82 makes their digits match the other text.
         is_power_format = exponent_format not in {"none", "E", "SI", "B"}
-        tick_font_size = max(6, font_size - 2) if is_power_format else font_size
+        log_tick_font_size = max(6, int(round(0.82 * font_size))) if is_power_format else font_size
         if view_mode in {"compare", "grid"}:
             range_indices = _selected_station_indices_for_range(
                 primary_data.stations,
@@ -5251,7 +5253,7 @@ def create_obs_curves_sections_plotly(
             # Panels of one station sit close (their gap only holds the upper
             # panel's tick marks); between stations there is room for the period
             # labels and the next station caption. Heights in pixels.
-            within_gap_px, between_gap_px = _observed_station_gaps(font_size, tick_font_size)
+            within_gap_px, between_gap_px = _observed_station_gaps(font_size, log_tick_font_size)
             spacer_px = between_gap_px - 2 * within_gap_px
             specs = []
             row_heights = []
@@ -5506,7 +5508,7 @@ def create_obs_curves_sections_plotly(
                     # Period labels only under a station's bottom panel, so its
                     # panels (Re/Im, rho/phase) read as one block.
                     showticklabels=group_index == group_count - 1,
-                    tickfont_size=tick_font_size,
+                    tickfont_size=log_tick_font_size,
                     title_font_size=font_size,
                     row=row,
                     col=col,
@@ -5542,7 +5544,7 @@ def create_obs_curves_sections_plotly(
                     gridcolor="rgba(120,120,120,0.35)",
                     griddash="dot",
                     ticks="outside",
-                    tickfont_size=tick_font_size,
+                    tickfont_size=log_tick_font_size if log_y else font_size,
                     title_font_size=font_size,
                     row=row,
                     col=col,
