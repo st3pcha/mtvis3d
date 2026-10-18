@@ -4556,7 +4556,7 @@ def _observed_station_gaps(font_size: int, tick_font_size: int) -> tuple[int, in
     the caption of the station below (font + 6 px shift), plus some air.
     """
     within = 14
-    between = 5 + int(round(1.6 * tick_font_size)) + int(round(1.3 * font_size)) + 6 + 14
+    between = 5 + int(round(1.6 * tick_font_size)) + int(round(1.3 * font_size)) + 6 + 30
     return within, max(between, 3 * within)
 
 
@@ -5291,7 +5291,7 @@ def create_obs_curves_sections_plotly(
             specs=specs,
             shared_xaxes=shared_xaxes,
             vertical_spacing=vertical_spacing,
-            horizontal_spacing=0.04,
+            horizontal_spacing=0.05,
             row_heights=row_heights,
             subplot_titles=[group["title"] for group in groups] if view_mode == "single" else None,
         )
