@@ -4374,8 +4374,8 @@ _OBSERVED_COMPONENT_PRESETS = {
             "y_title": "φ, °",
             "y_type": "linear",
             "traces": [
-                (Component.ZXY, "phase", "Phase Zxy", "#1d4ed8"),
-                (Component.ZYX, "phase", "Phase Zyx", "#b91c1c"),
+                (Component.ZXY, "phase", "Phase Zxy", "#2563eb"),
+                (Component.ZYX, "phase", "Phase Zyx", "#dc2626"),
             ],
         },
     ],
@@ -4390,7 +4390,7 @@ _OBSERVED_COMPONENT_PRESETS = {
             "title": "Phase Zxy",
             "y_title": "φ, °",
             "y_type": "linear",
-            "traces": [(Component.ZXY, "phase", "Phase Zxy", "#1d4ed8")],
+            "traces": [(Component.ZXY, "phase", "Phase Zxy", "#2563eb")],
         },
     ],
     "rho_yx_phase_yx": [
@@ -4404,7 +4404,7 @@ _OBSERVED_COMPONENT_PRESETS = {
             "title": "Phase Zyx",
             "y_title": "φ, °",
             "y_type": "linear",
-            "traces": [(Component.ZYX, "phase", "Phase Zyx", "#b91c1c")],
+            "traces": [(Component.ZYX, "phase", "Phase Zyx", "#dc2626")],
         },
     ],
     "tx_ty_real_imag": [
@@ -4422,8 +4422,8 @@ _OBSERVED_COMPONENT_PRESETS = {
             "y_title": "Im T",
             "y_type": "linear",
             "traces": [
-                (Component.TX, "imag", "Tx Im", "#60a5fa"),
-                (Component.TY, "imag", "Ty Im", "#f87171"),
+                (Component.TX, "imag", "Tx Im", "#2563eb"),
+                (Component.TY, "imag", "Ty Im", "#dc2626"),
             ],
         },
     ],
@@ -4441,7 +4441,7 @@ _OBSERVED_COMPONENT_PRESETS = {
             "y_title": "Im T",
             "y_type": "linear",
             "traces": [
-                (Component.TX, "imag", "Tx Im", "#60a5fa"),
+                (Component.TX, "imag", "Tx Im", "#2563eb"),
             ],
         },
     ],
@@ -4459,7 +4459,7 @@ _OBSERVED_COMPONENT_PRESETS = {
             "y_title": "Im T",
             "y_type": "linear",
             "traces": [
-                (Component.TY, "imag", "Ty Im", "#f87171"),
+                (Component.TY, "imag", "Ty Im", "#dc2626"),
             ],
         },
     ],
@@ -4479,7 +4479,7 @@ _OBSERVED_COMPONENT_PRESETS = {
             "title": "Phase Zxx",
             "y_title": "φ, °",
             "y_type": "linear",
-            "traces": [(Component.ZXX, "phase", "Phase Zxx", "#0e7490")],
+            "traces": [(Component.ZXX, "phase", "Phase Zxx", "#0891b2")],
         },
     ],
     "zyy_abs_phase": [
@@ -4493,7 +4493,7 @@ _OBSERVED_COMPONENT_PRESETS = {
             "title": "Phase Zyy",
             "y_title": "φ, °",
             "y_type": "linear",
-            "traces": [(Component.ZYY, "phase", "Phase Zyy", "#6d28d9")],
+            "traces": [(Component.ZYY, "phase", "Phase Zyy", "#7c3aed")],
         },
     ],
 }
@@ -4930,6 +4930,13 @@ def _station_curve_arrays(
 
 # Short dashes: Plotly's "dash" (9px gaps) breaks thin curves up too much.
 _MODEL_CURVE_DASH = "5px,3px"
+# A component has one colour in all panels; its model curve is a darker shade.
+_MODEL_CURVE_COLORS = {
+    "#2563eb": "#1e40af",
+    "#dc2626": "#991b1b",
+    "#0891b2": "#155e75",
+    "#7c3aed": "#5b21b6",
+}
 
 
 def _add_observed_curve_trace(
@@ -5479,7 +5486,7 @@ def create_obs_curves_sections_plotly(
                         component=component,
                         value_kind=value_kind,
                         label=label,
-                        color=trace_color,
+                        color=_MODEL_CURVE_COLORS.get(trace_color, trace_color) if obs_station is not None else trace_color,
                         source_label="model",
                         is_model=obs_station is not None,
                         log_y=log_y,
