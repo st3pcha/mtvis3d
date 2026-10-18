@@ -1866,8 +1866,8 @@ def test_inversion_rms_map_component_bubble_maps_create_one_circle_map_per_compo
         "nRMS Zxy",
         "nRMS Zyx",
         "nRMS Zyy",
-        "nRMS Tx",
-        "nRMS Ty",
+        "nRMS Wzx",
+        "nRMS Wzy",
     ]
     assert all(trace.marker.symbol == "circle" for trace in fig.data)
     assert all(trace.marker.size == 20 for trace in fig.data)
@@ -1909,9 +1909,9 @@ def test_inversion_rms_maps_skip_missing_tipper_components():
         map_render_mode="component_bubble_maps",
     )
 
-    assert "nRMS Tx" not in {trace.name for trace in offset_fig.data}
+    assert "nRMS Wzx" not in {trace.name for trace in offset_fig.data}
     assert "nRMS Ty" not in {trace.name for trace in offset_fig.data}
-    assert "nRMS Tx" not in {trace.name for trace in bubble_maps_fig.data}
+    assert "nRMS Wzx" not in {trace.name for trace in bubble_maps_fig.data}
     assert "nRMS Ty" not in {trace.name for trace in bubble_maps_fig.data}
 
 
@@ -2031,3 +2031,24 @@ def test_multiple_pseudo_sections_pixel_layout(with_rms):
         2 if with_rms else 4
     )
 
+
+
+@pytest.mark.parametrize(
+    ("span", "axis_px", "step"),
+    [
+        (90.0, 140.0, 30.0),  # short panel: 4 + 1 ticks at most
+        (90.0, 400.0, 10.0),  # tall panel: 9 + 1
+        (100.0, 140.0, 30.0),
+        (180.0, 140.0, 45.0),
+        (360.0, 140.0, 90.0),
+        (2000.0, 140.0, 540.0),  # beyond 180°: multiples of 180
+        (12.0, 140.0, None),  # a step under 5° is left to Plotly
+    ],
+)
+def test_angle_tick_step(span, axis_px, step):
+    assert sections_plotting._angle_tick_step(span, axis_px) == step
+
+
+def test_curve_label_text_puts_the_source_above_the_index():
+    label = ("Re ", "W", "zx", "")
+    assert sections_plotting._curve_label_text(label, "calc") == "Re W<sup>calc</sup><sub>zx</sub>"

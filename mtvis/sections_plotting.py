@@ -4358,109 +4358,104 @@ def create_multiple_pseudo_sections_plotly(
         return None, error_msg
 
 
+# Curve labels are (before, symbol, lower index, after): the legend stacks the
+# source (obs/calc) as an upper index over the lower one.
+_Z_UNITS = "мВ/(км·нТл)"
 _OBSERVED_COMPONENT_PRESETS = {
     "rho_xy_yx_phase_xy_yx": [
         {
-            "title": "ρxy / ρyx",
+            "title": "ρ<sub>xy</sub> / ρ<sub>yx</sub>",
             "y_title": None,
             "y_type": "log",
             "traces": [
-                (Component.ZXY, "rho", "ρxy", "#2563eb"),
-                (Component.ZYX, "rho", "ρyx", "#dc2626"),
+                (Component.ZXY, "rho", ("", "ρ", "xy", ""), "#2563eb"),
+                (Component.ZYX, "rho", ("", "ρ", "yx", ""), "#dc2626"),
             ],
         },
         {
-            "title": "Phase Zxy / Zyx",
+            "title": "φ<sub>xy</sub> / φ<sub>yx</sub>",
             "y_title": "φ, °",
             "y_type": "linear",
             "traces": [
-                (Component.ZXY, "phase", "Phase Zxy", "#2563eb"),
-                (Component.ZYX, "phase", "Phase Zyx", "#dc2626"),
+                (Component.ZXY, "phase", ("", "φ", "xy", ""), "#2563eb"),
+                (Component.ZYX, "phase", ("", "φ", "yx", ""), "#dc2626"),
             ],
         },
     ],
     "rho_xy_phase_xy": [
         {
-            "title": "ρxy",
+            "title": "ρ<sub>xy</sub>",
             "y_title": None,
             "y_type": "log",
-            "traces": [(Component.ZXY, "rho", "ρxy", "#2563eb")],
+            "traces": [(Component.ZXY, "rho", ("", "ρ", "xy", ""), "#2563eb")],
         },
         {
-            "title": "Phase Zxy",
+            "title": "φ<sub>xy</sub>",
             "y_title": "φ, °",
             "y_type": "linear",
-            "traces": [(Component.ZXY, "phase", "Phase Zxy", "#2563eb")],
+            "traces": [(Component.ZXY, "phase", ("", "φ", "xy", ""), "#2563eb")],
         },
     ],
     "rho_yx_phase_yx": [
         {
-            "title": "ρyx",
+            "title": "ρ<sub>yx</sub>",
             "y_title": None,
             "y_type": "log",
-            "traces": [(Component.ZYX, "rho", "ρyx", "#dc2626")],
+            "traces": [(Component.ZYX, "rho", ("", "ρ", "yx", ""), "#dc2626")],
         },
         {
-            "title": "Phase Zyx",
+            "title": "φ<sub>yx</sub>",
             "y_title": "φ, °",
             "y_type": "linear",
-            "traces": [(Component.ZYX, "phase", "Phase Zyx", "#dc2626")],
+            "traces": [(Component.ZYX, "phase", ("", "φ", "yx", ""), "#dc2626")],
         },
     ],
     "tx_ty_real_imag": [
         {
-            "title": "Re Tx / Ty",
-            "y_title": "Re T",
+            "title": "Re W<sub>zx</sub> / W<sub>zy</sub>",
+            "y_title": "Re W",
             "y_type": "linear",
             "traces": [
-                (Component.TX, "real", "Tx Re", "#2563eb"),
-                (Component.TY, "real", "Ty Re", "#dc2626"),
+                (Component.TX, "real", ("Re ", "W", "zx", ""), "#2563eb"),
+                (Component.TY, "real", ("Re ", "W", "zy", ""), "#dc2626"),
             ],
         },
         {
-            "title": "Im Tx / Ty",
-            "y_title": "Im T",
+            "title": "Im W<sub>zx</sub> / W<sub>zy</sub>",
+            "y_title": "Im W",
             "y_type": "linear",
             "traces": [
-                (Component.TX, "imag", "Tx Im", "#2563eb"),
-                (Component.TY, "imag", "Ty Im", "#dc2626"),
+                (Component.TX, "imag", ("Im ", "W", "zx", ""), "#2563eb"),
+                (Component.TY, "imag", ("Im ", "W", "zy", ""), "#dc2626"),
             ],
         },
     ],
     "tx_real_imag": [
         {
-            "title": "Re Tx",
-            "y_title": "Re T",
+            "title": "Re W<sub>zx</sub>",
+            "y_title": "Re W",
             "y_type": "linear",
-            "traces": [
-                (Component.TX, "real", "Tx Re", "#2563eb"),
-            ],
+            "traces": [(Component.TX, "real", ("Re ", "W", "zx", ""), "#2563eb")],
         },
         {
-            "title": "Im Tx",
-            "y_title": "Im T",
+            "title": "Im W<sub>zx</sub>",
+            "y_title": "Im W",
             "y_type": "linear",
-            "traces": [
-                (Component.TX, "imag", "Tx Im", "#2563eb"),
-            ],
+            "traces": [(Component.TX, "imag", ("Im ", "W", "zx", ""), "#2563eb")],
         },
     ],
     "ty_real_imag": [
         {
-            "title": "Re Ty",
-            "y_title": "Re T",
+            "title": "Re W<sub>zy</sub>",
+            "y_title": "Re W",
             "y_type": "linear",
-            "traces": [
-                (Component.TY, "real", "Ty Re", "#dc2626"),
-            ],
+            "traces": [(Component.TY, "real", ("Re ", "W", "zy", ""), "#dc2626")],
         },
         {
-            "title": "Im Ty",
-            "y_title": "Im T",
+            "title": "Im W<sub>zy</sub>",
+            "y_title": "Im W",
             "y_type": "linear",
-            "traces": [
-                (Component.TY, "imag", "Ty Im", "#dc2626"),
-            ],
+            "traces": [(Component.TY, "imag", ("Im ", "W", "zy", ""), "#dc2626")],
         },
     ],
     # Arrow groups have no curve traces; they are drawn by _add_tipper_arrow_panel.
@@ -4470,30 +4465,30 @@ _OBSERVED_COMPONENT_PRESETS = {
     ],
     "zxx_abs_phase": [
         {
-            "title": "|Zxx|",
-            "y_title": "|Zxx|",
+            "title": "|Z<sub>xx</sub>|",
+            "y_title": f"|Z<sub>xx</sub>|, {_Z_UNITS}",
             "y_type": "log",
-            "traces": [(Component.ZXX, "magnitude", "|Zxx|", "#0891b2")],
+            "traces": [(Component.ZXX, "magnitude", ("|", "Z", "xx", "|"), "#0891b2")],
         },
         {
-            "title": "Phase Zxx",
+            "title": "φ<sub>xx</sub>",
             "y_title": "φ, °",
             "y_type": "linear",
-            "traces": [(Component.ZXX, "phase", "Phase Zxx", "#0891b2")],
+            "traces": [(Component.ZXX, "phase", ("", "φ", "xx", ""), "#0891b2")],
         },
     ],
     "zyy_abs_phase": [
         {
-            "title": "|Zyy|",
-            "y_title": "|Zyy|",
+            "title": "|Z<sub>yy</sub>|",
+            "y_title": f"|Z<sub>yy</sub>|, {_Z_UNITS}",
             "y_type": "log",
-            "traces": [(Component.ZYY, "magnitude", "|Zyy|", "#7c3aed")],
+            "traces": [(Component.ZYY, "magnitude", ("|", "Z", "yy", "|"), "#7c3aed")],
         },
         {
-            "title": "Phase Zyy",
+            "title": "φ<sub>yy</sub>",
             "y_title": "φ, °",
             "y_type": "linear",
-            "traces": [(Component.ZYY, "phase", "Phase Zyy", "#7c3aed")],
+            "traces": [(Component.ZYY, "phase", ("", "φ", "yy", ""), "#7c3aed")],
         },
     ],
 }
@@ -4548,7 +4543,7 @@ def _observed_vertical_spacing(rows: int, figure_height: int) -> float:
     return max(0.008, min(0.16, spacing))
 
 
-def _observed_station_gaps(font_size: int, tick_font_size: int) -> tuple[int, int]:
+def _observed_station_gaps(font_size: float, tick_font_size: float) -> tuple[int, int]:
     """Pixel gaps (between panels of one station, between stations).
 
     Within a station only the upper panel's outside tick marks (5 px) must fit.
@@ -4939,6 +4934,14 @@ _MODEL_CURVE_COLORS = {
 }
 
 
+def _curve_label_text(label: tuple[str, str, str, str], source_label: str) -> str:
+    """Plotly text (hover) of a curve label: Plotly cannot stack indices."""
+    before, symbol, lower, after = label
+    upper = f"<sup>{source_label}</sup>" if source_label else ""
+    lower = f"<sub>{lower}</sub>" if lower else ""
+    return f"{before}{symbol}{upper}{lower}{after}"
+
+
 def _add_observed_curve_trace(
     fig,
     *,
@@ -4947,7 +4950,7 @@ def _add_observed_curve_trace(
     col: int,
     component: Component,
     value_kind: str,
-    label: str,
+    label: tuple[str, str, str, str],
     color: str,
     source_label: str,
     is_model: bool,
@@ -4956,7 +4959,6 @@ def _add_observed_curve_trace(
     marker_size: float,
     showlegend: bool,
     show_confidence_interval: bool = False,
-    legend_name_prefix: str = "",
     line_dash: str | None = None,
 ) -> bool:
     periods, values, errors = _station_curve_arrays(
@@ -4968,12 +4970,12 @@ def _add_observed_curve_trace(
     if periods.size == 0 or values.size == 0:
         return False
 
-    trace_name = f"{legend_name_prefix}{label} {source_label}".strip()
     trace_kwargs = dict(
         x=periods,
         y=values,
         mode="lines" if is_model else "lines+markers",
-        name=trace_name,
+        name=_curve_label_text(label, source_label),
+        meta={"legend_label": [*label, source_label]},
         showlegend=showlegend,
         marker=dict(size=marker_size, symbol="x" if is_model else "circle"),
         line=dict(color=color, width=line_width, dash=line_dash or (_MODEL_CURVE_DASH if is_model else "solid")),
@@ -4996,6 +4998,44 @@ def _add_observed_curve_trace(
             )
     fig.add_trace(go.Scatter(**trace_kwargs), row=row, col=col)
     return True
+
+
+# Phase ticks: «angle-friendly» steps (a copy is in assets/angle_ticks.js).
+_ANGLE_TICK_STEPS = (5.0, 10.0, 15.0, 30.0, 45.0, 60.0, 90.0, 180.0)
+
+
+def _angle_tick_step(span: float, axis_px: float) -> float | None:
+    """The smallest angle step giving no more ticks than Plotly would draw.
+
+    Plotly's budget for a y axis is clamp(px / 40, 4, 9) + 1 ticks. A range
+    needing a step under 5° returns None (Plotly's own ticks).
+    """
+    if not np.isfinite(span) or span <= 0.0 or not np.isfinite(axis_px) or axis_px <= 0.0:
+        return None
+    rough = span / (min(max(axis_px / 40.0, 4.0), 9.0) + 1.0)
+    if rough < _ANGLE_TICK_STEPS[0]:
+        return None
+    for step in _ANGLE_TICK_STEPS:
+        if step >= rough:
+            return step
+    return 180.0 * float(np.ceil(rough / 180.0))
+
+
+def _autorange_estimate(values: list[float]) -> list[float] | None:
+    """Plotly's autorange of a linear axis, roughly: the data extent plus 5% a side."""
+    finite = [value for value in values if np.isfinite(value)]
+    if not finite:
+        return None
+    low, high = min(finite), max(finite)
+    pad = 0.05 * (high - low)
+    return [low - pad, high + pad]
+
+
+def _angle_tick_kwargs(axis_range: Any, axis_px: float) -> dict[str, Any]:
+    if not axis_range:
+        return {}
+    step = _angle_tick_step(abs(float(axis_range[1]) - float(axis_range[0])), axis_px)
+    return {"tickmode": "linear", "tick0": 0, "dtick": step} if step else {}
 
 
 _OBSERVED_MARGIN = dict(l=80, r=30, t=50, b=80)
@@ -5167,8 +5207,8 @@ def create_obs_curves_sections_plotly(
     component_preset: str = "rho_xy_yx_phase_xy_yx",
     selected_station: str | None = None,
     selected_stations: list[str] | None = None,
-    subplot_height: int = 170,
-    font_size: int = 16,
+    subplot_height: int = 140,
+    font_size: float = 14.5,
     line_width: float = 1.5,
     marker_size: float = 4.0,
     frame_width: float = 0.5,
@@ -5200,8 +5240,8 @@ def create_obs_curves_sections_plotly(
             component_preset,
             _OBSERVED_COMPONENT_PRESETS["rho_xy_yx_phase_xy_yx"],
         )
-        subplot_height = _coerce_int(subplot_height, 170, 120, 700)
-        font_size = _coerce_int(font_size, 16, 8, 32)
+        subplot_height = _coerce_int(subplot_height, 140, 120, 700)
+        font_size = _coerce_float(font_size, 14.5, 8, 32)
         line_width = _coerce_float(line_width, 1.5, 0.5, 8.0)
         marker_size = _coerce_float(marker_size, 4.0, 1.0, 18.0)
         frame_width = _coerce_float(frame_width, 0.5, 0.0, 4.0)
@@ -5226,7 +5266,7 @@ def create_obs_curves_sections_plotly(
         # than plain text of the same size (measured: digit height 0.89 vs
         # 0.74 of the font size); 0.82 makes their digits match the other text.
         is_power_format = exponent_format not in {"none", "E", "SI", "B"}
-        log_tick_font_size = max(6, int(round(0.82 * font_size))) if is_power_format else font_size
+        log_tick_font_size = max(6.0, round(0.82 * font_size, 1)) if is_power_format else font_size
         if view_mode in {"compare", "grid"}:
             range_indices = _selected_station_indices_for_range(
                 primary_data.stations,
@@ -5378,7 +5418,9 @@ def create_obs_curves_sections_plotly(
                     (y_manual_ranges.get("arrow") or (None, None))[1],
                 )
 
-        shown_legend_keys: set[tuple[str, str, str]] = set()
+        shown_legend_keys: set[tuple[tuple[str, str, str, str], str]] = set()
+        # Data extent of each phase panel, for its tick step when Plotly picks the range.
+        phase_extents: dict[tuple[int, int], list[float]] = {}
         added_trace = False
         arrow_annotations: list[dict] = []
         arrow_ranges: dict[tuple[int, int], list[float]] = {}
@@ -5414,7 +5456,7 @@ def create_obs_curves_sections_plotly(
             if obs_station is not None and show_observed:
                 arrow_sources.append((obs_station, "obs", False))
             if model_station is not None and show_modelled:
-                arrow_sources.append((model_station, "model", obs_station is not None))
+                arrow_sources.append((model_station, "calc", obs_station is not None))
             for group_index, group in enumerate(groups):
                 row = row_base + group_index
                 # Plotly draws no subplot without traces; then the station caption
@@ -5447,10 +5489,25 @@ def create_obs_curves_sections_plotly(
                     continue
                 log_y = group["y_type"] == "log"
                 for component, value_kind, label, color in group["traces"]:
-                    legend_prefix = ""
+                    if value_kind == "phase":
+                        extent = phase_extents.setdefault((row, col), [])
+                        if obs_station is not None and show_observed:
+                            extent.extend(
+                                _curve_bounds(
+                                    obs_station,
+                                    component,
+                                    value_kind,
+                                    log_y=False,
+                                    include_error=show_confidence_intervals,
+                                )
+                            )
+                        if model_station is not None and show_modelled:
+                            extent.extend(
+                                _curve_bounds(model_station, component, value_kind, log_y=False, include_error=False)
+                            )
                     trace_color = color
                     if obs_station is not None and show_observed:
-                        obs_key = (legend_prefix, label, "obs")
+                        obs_key = (label, "obs")
                         show_obs_legend = obs_key not in shown_legend_keys
                         if _add_observed_curve_trace(
                             fig,
@@ -5468,14 +5525,13 @@ def create_obs_curves_sections_plotly(
                             marker_size=marker_size,
                             showlegend=show_obs_legend,
                             show_confidence_interval=show_confidence_intervals,
-                            legend_name_prefix=legend_prefix,
                         ):
                             shown_legend_keys.add(obs_key)
                             added_trace = True
 
                     if model_station is None or not show_modelled:
                         continue
-                    model_key = (legend_prefix, label, "model")
+                    model_key = (label, "calc")
                     show_model_legend = model_key not in shown_legend_keys
                     if _add_observed_curve_trace(
                         fig,
@@ -5486,13 +5542,12 @@ def create_obs_curves_sections_plotly(
                         value_kind=value_kind,
                         label=label,
                         color=_MODEL_CURVE_COLORS.get(trace_color, trace_color) if obs_station is not None else trace_color,
-                        source_label="model",
+                        source_label="calc",
                         is_model=obs_station is not None,
                         log_y=log_y,
                         line_width=line_width,
                         marker_size=marker_size,
                         showlegend=show_model_legend,
-                        legend_name_prefix=legend_prefix,
                     ):
                         shown_legend_keys.add(model_key)
                         added_trace = True
@@ -5500,6 +5555,8 @@ def create_obs_curves_sections_plotly(
         if not added_trace:
             return None
 
+        plot_height_px = figure_height - _OBSERVED_MARGIN["t"] - _OBSERVED_MARGIN["b"]
+        angle_axes: list[str] = []
         bottom_data_row = data_row_groups[-1][0]
         for row, group_index in data_row_groups:
             for col in range(1, cols + 1):
@@ -5536,6 +5593,16 @@ def create_obs_curves_sections_plotly(
                     scale_key = _scale_key_for_value_kind(group["traces"][0][1])
                     if scale_key in y_axis_ranges:
                         y_axis_kwargs["range"] = y_axis_ranges[scale_key]
+                    if scale_key == "phase":
+                        y_axis = fig.get_subplot(row, col).yaxis
+                        angle_axes.append(y_axis.plotly_name)
+                        domain = y_axis.domain or (0.0, 1.0)
+                        y_axis_kwargs.update(
+                            _angle_tick_kwargs(
+                                y_axis_ranges.get(scale_key) or _autorange_estimate(phase_extents.get((row, col), [])),
+                                plot_height_px * (domain[1] - domain[0]),
+                            )
+                        )
                 fig.update_yaxes(
                     title=(
                         (group["y_title"] or LABELS.get("rho_app", "Apparent resistivity"))
@@ -5568,13 +5635,22 @@ def create_obs_curves_sections_plotly(
 
         if arrow_annotations or arrow_ranges:
             # Entries for the header legend; annotations are not traces.
-            for name, color, shown in (
-                ("W obs", _ARROW_OBS_COLOR, has_obs and show_observed),
-                ("W model", _ARROW_MODEL_COLOR, has_model and show_modelled),
+            for source_label, color, shown in (
+                ("obs", _ARROW_OBS_COLOR, has_obs and show_observed),
+                ("calc", _ARROW_MODEL_COLOR, has_model and show_modelled),
             ):
                 if shown:
+                    label = ("", "W", "", "")
                     fig.add_trace(
-                        go.Scatter(x=[None], y=[None], mode="lines", name=name, line=dict(color=color), showlegend=True)
+                        go.Scatter(
+                            x=[None],
+                            y=[None],
+                            mode="lines",
+                            name=_curve_label_text(label, source_label),
+                            meta={"legend_label": [*label, source_label]},
+                            line=dict(color=color),
+                            showlegend=True,
+                        )
                     )
             fig.update_layout(annotations=[*fig.layout.annotations, *arrow_annotations])
 
@@ -5586,7 +5662,8 @@ def create_obs_curves_sections_plotly(
             font=dict(size=font_size),
             title=dict(text=""),
             showlegend=False,
-            meta={"observed_curves_title": title},
+            # assets/angle_ticks.js refits the phase tick step on zoom.
+            meta={"observed_curves_title": title, "angle_axes": angle_axes},
         )
         return fig
 
@@ -5604,8 +5681,8 @@ _RMS_COMPONENTS = [
     (Component.ZXY, "Zxy", "#055468"),
     (Component.ZYX, "Zyx", "#7c3aed"),
     (Component.ZYY, "Zyy", "#db2777"),
-    (Component.TX, "Tx", "#f59e0b"),
-    (Component.TY, "Ty", "#10b981"),
+    (Component.TX, "Wzx", "#f59e0b"),
+    (Component.TY, "Wzy", "#10b981"),
 ]
 _RMS_TF_SUMMARY_COLORS = {
     "Z": "#0f766e",

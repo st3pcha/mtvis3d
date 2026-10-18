@@ -5,15 +5,15 @@ from mtvis.layout.nrms_tab_layout import _HIDDEN, _captioned, _number, _segmente
 from mtvis.layout.pseudo_section_tab_layout import _SETTINGS_PANEL_WIDTH, _section_title
 
 _COMPONENT_PRESETS = [
-    {"value": "rho_xy_yx_phase_xy_yx", "label": "Rhoxy+Rhoyx+PhaseZxy+PhaseZyx"},
-    {"value": "rho_xy_phase_xy", "label": "Rhoxy+PhaseZxy"},
-    {"value": "rho_yx_phase_yx", "label": "Rhoyx+PhaseZyx"},
-    {"value": "tx_ty_real_imag", "label": "Tx+Ty(Re+Im)"},
-    {"value": "tx_real_imag", "label": "Tx(Re+Im)"},
-    {"value": "ty_real_imag", "label": "Ty(Re+Im)"},
+    {"value": "rho_xy_yx_phase_xy_yx", "label": "ρxy, ρyx, φxy, φyx"},
+    {"value": "rho_xy_phase_xy", "label": "ρxy, φxy"},
+    {"value": "rho_yx_phase_yx", "label": "ρyx, φyx"},
+    {"value": "tx_ty_real_imag", "label": "Wzx, Wzy (Re, Im)"},
+    {"value": "tx_real_imag", "label": "Wzx (Re, Im)"},
+    {"value": "ty_real_imag", "label": "Wzy (Re, Im)"},
     {"value": "induction_arrows", "label": "Индукционные стрелки"},
-    {"value": "zxx_abs_phase", "label": "|Zxx|+PhaseZxx"},
-    {"value": "zyy_abs_phase", "label": "|Zyy|+PhaseZyy"},
+    {"value": "zxx_abs_phase", "label": "|Zxx|, φxx"},
+    {"value": "zyy_abs_phase", "label": "|Zyy|, φyy"},
 ]
 
 
@@ -222,8 +222,8 @@ def _appearance_section():
             dmc.Grid(
                 [
                     dmc.GridCol(_number("observed-curves-figure-width", "Ширина рисунка, %", 100, 30, 100, 5), span=6),
-                    dmc.GridCol(_number("observed-curves-subplot-height", "Высота панели, px", 170, 120, 700, 20), span=6),
-                    dmc.GridCol(_number("observed-curves-font-size", "Размер шрифта", 16, 8, 32, 1), span=6),
+                    dmc.GridCol(_number("observed-curves-subplot-height", "Высота панели, px", 140, 120, 700, 20), span=6),
+                    dmc.GridCol(_number("observed-curves-font-size", "Размер шрифта", 14.5, 8, 32, 0.5, decimals=True), span=6),
                     dmc.GridCol(
                         _number("observed-curves-line-width", "Толщина линии", 1.5, 0.5, 8, 0.5, decimals=True),
                         span=6,
@@ -296,8 +296,8 @@ def build_observed_curves_tab_layout():
                 id="observed-curves-layout-settings-store",
                 data={
                     "single": {"figure_width": 100, "subplot_height": 320},
-                    "compare": {"figure_width": 100, "subplot_height": 170},
-                    "grid": {"figure_width": 100, "subplot_height": 170},
+                    "compare": {"figure_width": 100, "subplot_height": 140},
+                    "grid": {"figure_width": 100, "subplot_height": 140},
                 },
             ),
             # True: the curves changed while the tab was hidden.
