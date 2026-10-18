@@ -1484,16 +1484,17 @@ def test_inversion_rms_map_keeps_observed_station_geometry_when_model_sparse():
     fig = create_inversion_rms_plotly(
         obs_dataset,
         model_dataset,
-        selected_panels=["map", "station"],
+        selected_panels=["map"],
         show_station_labels=False,
     )
+    charts = create_inversion_rms_plotly(obs_dataset, model_dataset, selected_panels=["station"])
 
     assert fig is not None
     assert "Stations" not in {getattr(trace, "name", None) for trace in fig.data}
     zxy_trace = next(trace for trace in fig.data if trace.name == "nRMS Zxy")
     assert list(zxy_trace.text) == ["A", "C"]
     assert len(zxy_trace.x) == 2
-    station_summary_trace = next(trace for trace in fig.data if trace.type == "bar")
+    station_summary_trace = next(trace for trace in charts.data if trace.type == "bar")
     assert list(station_summary_trace.x) == ["A", "B", "C"]
     assert np.isnan(np.asarray(station_summary_trace.y, dtype=float)[1])
 
@@ -1769,14 +1770,21 @@ def test_inversion_rms_plotly_resets_plotly_state_when_rms_limits_change():
         model_dataset,
         rms_min=0,
         rms_max=5,
-        selected_panels=["map", "period", "station"],
+        selected_panels=["period", "station"],
     )
     updated_fig = create_inversion_rms_plotly(
         obs_dataset,
         model_dataset,
         rms_min=1,
         rms_max=3,
-        selected_panels=["map", "period", "station"],
+        selected_panels=["period", "station"],
+    )
+    updated_map = create_inversion_rms_plotly(
+        obs_dataset,
+        model_dataset,
+        rms_min=1,
+        rms_max=3,
+        selected_panels=["map"],
     )
 
     assert initial_fig.layout.uirevision != updated_fig.layout.uirevision
@@ -1791,13 +1799,13 @@ def test_inversion_rms_plotly_resets_plotly_state_when_rms_limits_change():
     assert all(axis["range"] == [1, 3] for axis in nrms_yaxes)
     assert all(axis["autorange"] is False for axis in nrms_yaxes)
 
-    map_marker = next(trace.marker for trace in updated_fig.data if getattr(trace.marker, "showscale", False))
+    map_marker = next(trace.marker for trace in updated_map.data if getattr(trace.marker, "showscale", False))
     assert map_marker.cauto is False
     assert map_marker.cmin == 1
     assert map_marker.cmax == 3
 
 
-def test_inversion_rms_every_period_keeps_gap_above_station_summary():
+def test_inversion_rms_charts_stand_side_by_side_with_wider_station_panel():
     configure_runtime(
         labels={
             "period": "Period, s",
@@ -1826,9 +1834,21 @@ def test_inversion_rms_every_period_keeps_gap_above_station_summary():
         figure_height=520,
     )
 
-    top_domain = fig.layout.yaxis.domain
-    bottom_domain = fig.layout.yaxis2.domain
-    assert top_domain[0] - bottom_domain[1] >= 0.45
+    assert fig.layout.yaxis.domain == fig.layout.yaxis2.domain
+    period_width = fig.layout.xaxis.domain[1] - fig.layout.xaxis.domain[0]
+    station_width = fig.layout.xaxis2.domain[1] - fig.layout.xaxis2.domain[0]
+    assert station_width / period_width == pytest.approx(2.0)
+    assert fig.layout.height == 520
+    legends = [annotation.text for annotation in fig.layout.annotations if "■" in annotation.text]
+    assert legends[-1].endswith("</span> W")
+
+
+def test_inversion_rms_map_and_charts_are_separate_figures():
+    configure_runtime(labels={"period": "Period, s", "site": "Site"})
+    dataset = MTDataset(stations=[_make_station_with_impedance_periods("A", 0.0, 0.0, [1.0])])
+
+    with pytest.raises(ValueError):
+        create_inversion_rms_plotly(dataset, dataset, selected_panels=["map", "period"])
 
 
 def test_inversion_rms_every_period_matches_femtic_rounded_periods():
@@ -1879,13 +1899,15 @@ def test_inversion_rms_map_component_bubbles_use_selected_component_and_circle_s
     assert trace.name == "nRMS Zyx"
     assert trace.marker.symbol == "circle"
     assert trace.marker.size == 28
-    assert trace.marker.opacity == 0.55
+    # The opacity is in the palette, so the colour bar fades the same way.
+    assert trace.marker.opacity is None
+    assert all(color.startswith("rgba(") and color.endswith(",0.55)") for _position, color in trace.marker.colorscale)
     assert trace.marker.line.color == "black"
     assert trace.marker.line.width == 1.3
     assert trace.marker.showscale is True
 
 
-def test_inversion_rms_map_period_mode_keeps_latitude_axis_title():
+def test_inversion_rms_map_period_mode_titles_axes_and_period():
     configure_runtime(labels={"period": "Period, s", "site": "Site"})
     model_dataset = MTDataset(
         stations=[_make_station_with_impedance_periods("A", 0.0, 0.0, [1.0, 10.0])]
@@ -1900,9 +1922,12 @@ def test_inversion_rms_map_period_mode_keeps_latitude_axis_title():
         selected_panels=["map"],
         map_period_mode="period",
         map_period=10.0,
+        map_render_mode="component_bubbles",
     )
 
-    assert fig.layout.yaxis.title.text == "Y"
+    assert fig.layout.xaxis.title.text == "Расстояние, км"
+    assert fig.layout.yaxis.title.text == "Расстояние, км"
+    assert fig.layout.title.text == "Период 10 с"
 
 
 def test_inversion_rms_map_decade_mode_uses_selected_decade_only():
@@ -1976,12 +2001,60 @@ def test_inversion_rms_map_component_bubble_maps_create_one_circle_map_per_compo
     assert all(trace.marker.line.color == "black" for trace in fig.data)
     assert all(trace.marker.line.width == 0.7 for trace in fig.data)
     assert sum(bool(trace.marker.showscale) for trace in fig.data) == 1
-    assert len(fig.layout.annotations) >= 6
-    assert fig.layout.xaxis2.domain[0] - fig.layout.xaxis.domain[1] < 0.02
-    assert fig.layout.xaxis.showticklabels is False
-    assert fig.layout.xaxis4.showticklabels is True
-    assert fig.layout.yaxis.showticklabels is True
-    assert fig.layout.yaxis2.showticklabels is False
+    badges = [annotation.text for annotation in fig.layout.annotations if "<sub>" in annotation.text]
+    assert badges == [
+        "Z<sub>xx</sub>",
+        "Z<sub>xy</sub>",
+        "Z<sub>yx</sub>",
+        "Z<sub>yy</sub>",
+        "W<sub>zx</sub>",
+        "W<sub>zy</sub>",
+    ]
+    assert not fig.layout.title.text
+    # An east-west line of sites: one map per row.
+    assert [trace.xaxis for trace in fig.data] == ["x", "x2", "x3", "x4", "x5", "x6"]
+    assert fig.layout.xaxis.domain == fig.layout.xaxis6.domain
+    assert fig.layout.xaxis5.showticklabels is False
+    assert fig.layout.xaxis6.showticklabels is True
+    assert all(fig.layout[f"yaxis{suffix}"].showticklabels is True for suffix in ("", "2", "6"))
+
+
+def test_inversion_rms_map_height_follows_width_with_equal_scale():
+    configure_runtime(labels={"period": "Period, s", "site": "Site"})
+    stations = [
+        _make_station_with_impedance_periods(name, east, north, [1.0], include_additional=True, include_tipper=True)
+        for name, east, north in (("A", 0.0, 0.0), ("B", 100.0, 0.0), ("C", 50.0, 60.0))
+    ]
+    dataset = MTDataset(stations=stations)
+
+    fig = create_inversion_rms_plotly(dataset, dataset, selected_panels=["map"])
+
+    width = 1200.0
+    size = fig.layout.meta["rmsMapSize"]
+    height = size["a"] * width + size["b"]
+    margin = fig.layout.margin
+    plot_width = (width - margin.l - margin.r) * (fig.layout.xaxis.domain[1] - fig.layout.xaxis.domain[0])
+    plot_height = (height - margin.t - margin.b) * (fig.layout.yaxis.domain[1] - fig.layout.yaxis.domain[0])
+    x_span = fig.layout.xaxis.range[1] - fig.layout.xaxis.range[0]
+    y_span = fig.layout.yaxis.range[1] - fig.layout.yaxis.range[0]
+    assert plot_height / plot_width == pytest.approx(y_span / x_span)
+
+
+def test_rms_map_grid_follows_survey_shape():
+    grid = sections_plotting._rms_map_grid
+    assert grid(6, 0.7) == (2, 3)
+    assert grid(6, 0.25) == (3, 2)
+    assert grid(6, 3.5) == (1, 6)
+
+
+def test_rms_period_labels_and_map_title():
+    label = sections_plotting._format_rms_period_label
+    assert label(1000.0, "power") == "10<sup>3</sup>"
+    assert label(0.002, "power") == "2·10<sup>-3</sup>"
+    title = sections_plotting._rms_map_period_title
+    assert title("decade", None, [0.01, 0.0251, 0.063]) == "Периоды 0.01 – 0.063 с"
+    assert title("decade", None, [1000.0, 6309.57]) == "Периоды 1000 – 6310 с"
+    assert title("all", 1.0, None) == ""
 
 
 def test_inversion_rms_maps_skip_missing_tipper_components():
@@ -2015,34 +2088,6 @@ def test_inversion_rms_maps_skip_missing_tipper_components():
     assert "nRMS Ty" not in {trace.name for trace in offset_fig.data}
     assert "nRMS Wzx" not in {trace.name for trace in bubble_maps_fig.data}
     assert "nRMS Ty" not in {trace.name for trace in bubble_maps_fig.data}
-
-
-def test_inversion_rms_component_bubble_maps_do_not_squeeze_right_panels():
-    configure_runtime(labels={"period": "Period, s", "site": "Site"})
-    model_dataset = MTDataset(
-        stations=[
-            _make_station_with_impedance_periods("A", 0.0, 0.0, [1.0, 10.0]),
-            _make_station_with_impedance_periods("B", 1.0, 0.0, [1.0, 10.0]),
-        ]
-    )
-    obs_dataset = MTDataset(
-        stations=[
-            _make_station_with_impedance_periods("A", 0.0, 0.0, [1.0, 10.0]),
-            _make_station_with_impedance_periods("B", 1.0, 0.0, [1.0, 10.0]),
-        ]
-    )
-
-    fig = create_inversion_rms_plotly(
-        obs_dataset,
-        model_dataset,
-        selected_panels=["map", "period", "station"],
-        map_render_mode="component_bubble_maps",
-    )
-
-    map_block_width = fig.layout.xaxis3.domain[1] - fig.layout.xaxis.domain[0]
-    right_panel_width = fig.layout.xaxis4.domain[1] - fig.layout.xaxis4.domain[0]
-    assert 0.8 <= map_block_width / right_panel_width <= 1.2
-    assert fig.layout.yaxis.domain[0] - fig.layout.yaxis5.domain[1] < 0.08
 
 
 def test_profile_heatmap_empty_color_bounds_come_from_rounded_section_range(monkeypatch):
