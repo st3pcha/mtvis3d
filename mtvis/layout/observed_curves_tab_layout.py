@@ -11,6 +11,7 @@ _COMPONENT_PRESETS = [
     {"value": "tx_ty_real_imag", "label": "Tx+Ty(Re+Im)"},
     {"value": "tx_real_imag", "label": "Tx(Re+Im)"},
     {"value": "ty_real_imag", "label": "Ty(Re+Im)"},
+    {"value": "induction_arrows", "label": "Индукционные стрелки"},
     {"value": "zxx_abs_phase", "label": "|Zxx|+PhaseZxx"},
     {"value": "zyy_abs_phase", "label": "|Zyy|+PhaseZyy"},
 ]
@@ -28,14 +29,17 @@ def _bound_input(component_id, step, min_value=None):
 
 
 def _bounds_grid(block_id, rows):
-    """Rows of «от / до» inputs; the block and each row can be hidden by their ids."""
+    """Rows of «от / до» inputs; the block and each row can be hidden by their ids.
+
+    A row with ``max_only`` set has just the «до» input (a symmetric axis).
+    """
     cells = [html.Div(), dmc.Text("от", size="xs", c="dimmed"), dmc.Text("до", size="xs", c="dimmed")]
-    for row_id, label, prefix, step, min_value in rows:
+    for row_id, label, prefix, step, min_value, *max_only in rows:
         cells.append(
             html.Div(
                 [
                     dmc.Text(label, size="sm"),
-                    _bound_input(f"{prefix}-min", step, min_value),
+                    html.Div() if max_only else _bound_input(f"{prefix}-min", step, min_value),
                     _bound_input(f"{prefix}-max", step, min_value),
                 ],
                 id=row_id,
@@ -143,6 +147,24 @@ def _components_section():
                 clearable=False,
                 allowDeselect=False,
             ),
+            html.Div(
+                dmc.Stack(
+                    gap=10,
+                    children=[
+                        _captioned(
+                            "Направление стрелок",
+                            _segmented(
+                                "observed-curves-arrow-convention",
+                                "wiese",
+                                [("wiese", "Визе"), ("parkinson", "Паркинсон")],
+                            ),
+                        ),
+                        _number("observed-curves-arrow-period-step", "Шаг по периодам", 1, 1, 100, 1),
+                    ],
+                ),
+                id="observed-curves-arrow-settings",
+                style=_HIDDEN,
+            ),
         ],
     )
 
@@ -184,6 +206,7 @@ def _scale_section():
                         ("observed-curves-zmag-row", "|Z|, [mV/km]/[nT]", "observed-curves-zmag", 0.1, 0),
                         ("observed-curves-phase-row", "φ, °", "observed-curves-phase", 1, None),
                         ("observed-curves-reim-row", "Re/Im", "observed-curves-reim", 0.1, None),
+                        ("observed-curves-arrow-row", "|W|", "observed-curves-arrow", 0.05, 0, True),
                     ],
                 ),
             ],

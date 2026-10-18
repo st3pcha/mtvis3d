@@ -884,6 +884,8 @@ def register_analysis_callbacks(
             Output("observed-curves-zmag-row", "style"),
             Output("observed-curves-phase-row", "style"),
             Output("observed-curves-reim-row", "style"),
+            Output("observed-curves-arrow-row", "style"),
+            Output("observed-curves-arrow-settings", "style"),
         ],
         [
             Input("observed-curves-view-mode", "value"),
@@ -909,6 +911,7 @@ def register_analysis_callbacks(
         show_zmag = component_preset in {"zxx_abs_phase", "zyy_abs_phase"}
         show_phase = show_rho or show_zmag
         show_reim = component_preset in {"tx_ty_real_imag", "tx_real_imag", "ty_real_imag"}
+        show_arrows = component_preset == "induction_arrows"
 
         return [
             _visible_style(is_grid_like),
@@ -924,6 +927,8 @@ def register_analysis_callbacks(
             _bounds_row_style(show_zmag),
             _bounds_row_style(show_phase),
             _bounds_row_style(show_reim),
+            _bounds_row_style(show_arrows),
+            _visible_style(show_arrows),
         ]
 
     @app.callback(
@@ -1024,6 +1029,9 @@ def register_analysis_callbacks(
             Input("observed-curves-phase-max", "value"),
             Input("observed-curves-reim-min", "value"),
             Input("observed-curves-reim-max", "value"),
+            Input("observed-curves-arrow-max", "value"),
+            Input("observed-curves-arrow-convention", "value"),
+            Input("observed-curves-arrow-period-step", "value"),
             Input("loaded-data-version", "data"),
             Input("profile-stations-info", "children"),
         ],
@@ -1060,6 +1068,9 @@ def register_analysis_callbacks(
         phase_max,
         reim_min,
         reim_max,
+        arrow_max,
+        arrow_convention,
+        arrow_period_step,
         data_version,
         profile_stations_info,
         outdated,
@@ -1110,7 +1121,10 @@ def register_analysis_callbacks(
                     "magnitude": (zmag_min, zmag_max),
                     "phase": (phase_min, phase_max),
                     "reim": (reim_min, reim_max),
+                    "arrow": (None, arrow_max),
                 },
+                arrow_convention=arrow_convention,
+                arrow_period_step=arrow_period_step,
             )
 
             if fig_pseudo_section is not None:
