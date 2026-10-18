@@ -2,7 +2,7 @@ import logging
 import re
 import threading
 import traceback
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 import plotly.graph_objects as go
@@ -4361,137 +4361,241 @@ def create_multiple_pseudo_sections_plotly(
 # Curve labels are (before, symbol, lower index, after): the legend stacks the
 # source (obs/calc) as an upper index over the lower one.
 _Z_UNITS = "мВ/(км·нТл)"
-_OBSERVED_COMPONENT_PRESETS = {
-    "rho_xy_yx_phase_xy_yx": [
-        {
-            "title": "ρ<sub>xy</sub> / ρ<sub>yx</sub>",
-            "y_title": None,
-            "y_type": "log",
-            "traces": [
-                (Component.ZXY, "rho", ("", "ρ", "xy", ""), "#2563eb"),
-                (Component.ZYX, "rho", ("", "ρ", "yx", ""), "#dc2626"),
-            ],
-        },
-        {
-            "title": "φ<sub>xy</sub> / φ<sub>yx</sub>",
-            "y_title": "φ, °",
-            "y_type": "linear",
-            "traces": [
-                (Component.ZXY, "phase", ("", "φ", "xy", ""), "#2563eb"),
-                (Component.ZYX, "phase", ("", "φ", "yx", ""), "#dc2626"),
-            ],
-        },
-    ],
-    "rho_xy_phase_xy": [
-        {
-            "title": "ρ<sub>xy</sub>",
-            "y_title": None,
-            "y_type": "log",
-            "traces": [(Component.ZXY, "rho", ("", "ρ", "xy", ""), "#2563eb")],
-        },
-        {
-            "title": "φ<sub>xy</sub>",
-            "y_title": "φ, °",
-            "y_type": "linear",
-            "traces": [(Component.ZXY, "phase", ("", "φ", "xy", ""), "#2563eb")],
-        },
-    ],
-    "rho_yx_phase_yx": [
-        {
-            "title": "ρ<sub>yx</sub>",
-            "y_title": None,
-            "y_type": "log",
-            "traces": [(Component.ZYX, "rho", ("", "ρ", "yx", ""), "#dc2626")],
-        },
-        {
-            "title": "φ<sub>yx</sub>",
-            "y_title": "φ, °",
-            "y_type": "linear",
-            "traces": [(Component.ZYX, "phase", ("", "φ", "yx", ""), "#dc2626")],
-        },
-    ],
-    "tx_ty_real_imag": [
-        {
-            "title": "Re W<sub>zx</sub> / W<sub>zy</sub>",
-            "y_title": "Re W",
-            "y_type": "linear",
-            "traces": [
-                (Component.TX, "real", ("Re ", "W", "zx", ""), "#2563eb"),
-                (Component.TY, "real", ("Re ", "W", "zy", ""), "#dc2626"),
-            ],
-        },
-        {
-            "title": "Im W<sub>zx</sub> / W<sub>zy</sub>",
-            "y_title": "Im W",
-            "y_type": "linear",
-            "traces": [
-                (Component.TX, "imag", ("Im ", "W", "zx", ""), "#2563eb"),
-                (Component.TY, "imag", ("Im ", "W", "zy", ""), "#dc2626"),
-            ],
-        },
-    ],
-    "tx_real_imag": [
-        {
-            "title": "Re W<sub>zx</sub>",
-            "y_title": "Re W",
-            "y_type": "linear",
-            "traces": [(Component.TX, "real", ("Re ", "W", "zx", ""), "#2563eb")],
-        },
-        {
-            "title": "Im W<sub>zx</sub>",
-            "y_title": "Im W",
-            "y_type": "linear",
-            "traces": [(Component.TX, "imag", ("Im ", "W", "zx", ""), "#2563eb")],
-        },
-    ],
-    "ty_real_imag": [
-        {
-            "title": "Re W<sub>zy</sub>",
-            "y_title": "Re W",
-            "y_type": "linear",
-            "traces": [(Component.TY, "real", ("Re ", "W", "zy", ""), "#dc2626")],
-        },
-        {
-            "title": "Im W<sub>zy</sub>",
-            "y_title": "Im W",
-            "y_type": "linear",
-            "traces": [(Component.TY, "imag", ("Im ", "W", "zy", ""), "#dc2626")],
-        },
-    ],
-    # Arrow groups have no curve traces; they are drawn by _add_tipper_arrow_panel.
-    "induction_arrows": [
-        {"title": "Re W", "y_title": "Re W", "y_type": "linear", "arrow_part": "real", "traces": []},
-        {"title": "Im W", "y_title": "Im W", "y_type": "linear", "arrow_part": "imag", "traces": []},
-    ],
-    "zxx_abs_phase": [
-        {
-            "title": "|Z<sub>xx</sub>|",
-            "y_title": f"|Z<sub>xx</sub>|, {_Z_UNITS}",
-            "y_type": "log",
-            "traces": [(Component.ZXX, "magnitude", ("|", "Z", "xx", "|"), "#0891b2")],
-        },
-        {
-            "title": "φ<sub>xx</sub>",
-            "y_title": "φ, °",
-            "y_type": "linear",
-            "traces": [(Component.ZXX, "phase", ("", "φ", "xx", ""), "#0891b2")],
-        },
-    ],
-    "zyy_abs_phase": [
-        {
-            "title": "|Z<sub>yy</sub>|",
-            "y_title": f"|Z<sub>yy</sub>|, {_Z_UNITS}",
-            "y_type": "log",
-            "traces": [(Component.ZYY, "magnitude", ("|", "Z", "yy", "|"), "#7c3aed")],
-        },
-        {
-            "title": "φ<sub>yy</sub>",
-            "y_title": "φ, °",
-            "y_type": "linear",
-            "traces": [(Component.ZYY, "phase", ("", "φ", "yy", ""), "#7c3aed")],
-        },
-    ],
+
+
+class _CurveSpec(NamedTuple):
+    component: Component
+    value_kind: str
+    label: tuple[str, str, str, str]  # hover name
+    legend_label: tuple[str, str, str, str]  # one legend entry per distinct curve style
+    color: str
+    marker: str = "circle"
+
+
+# A component has one colour in all panels.
+_Z_CURVE_COMPONENTS = {
+    "xy": (Component.ZXY, "#2563eb"),
+    "yx": (Component.ZYX, "#dc2626"),
+    "xx": (Component.ZXX, "#16a34a"),
+    "yy": (Component.ZYY, "#d97706"),
 }
+_W_CURVE_COMPONENTS = {"zx": (Component.TX, "#2563eb"), "zy": (Component.TY, "#dc2626")}
+_DIAGONAL_Z = {"xx", "yy"}
+# Im curves sharing a panel with Re: a lighter tint and open markers.
+_IMAG_CURVE_COLORS = {
+    "#2563eb": "#60a5fa",
+    "#dc2626": "#f87171",
+    "#16a34a": "#4ade80",
+    "#d97706": "#fbbf24",
+}
+
+DEFAULT_OBSERVED_PANEL_SELECTION = {
+    "z_components": ["xy", "yx"],
+    "z_quantity": "rho",  # rho | abs | reim
+    "z_panels": "common",  # common | diag | each
+    "induction_arrows": True,
+    "tipper_curves": False,
+    "w_components": ["zx", "zy"],
+    "w_parts": ["real", "imag"],
+    "w_one_panel": True,
+    "reim_one_panel": False,
+}
+
+
+def _indices_title(symbol: str, keys: list[str], before: str = "", after: str = "") -> str:
+    return " / ".join(f"{before}{symbol}<sub>{key}</sub>{after}" for key in keys)
+
+
+def _z_panel_groups(keys: list[str], quantity: str, reim_one_panel: bool, own_scale: bool) -> list[dict]:
+    suffix = "_diag" if own_scale else ""
+    components = [(key, *_Z_CURVE_COMPONENTS[key]) for key in keys]
+
+    def specs(value_kind, label_of, legend_of=None, imag=False):
+        return [
+            _CurveSpec(
+                component,
+                # Diagonal phases lie in any quadrant: they are not folded into 0-90°.
+                "phase_signed" if value_kind == "phase" and key in _DIAGONAL_Z else value_kind,
+                label_of(key),
+                (legend_of or (lambda k: ("", "Z", k, "")))(key),
+                _IMAG_CURVE_COLORS.get(color, color) if imag else color,
+                "circle-open" if imag else "circle",
+            )
+            for key, component, color in components
+        ]
+
+    phase_group = {
+        "title": _indices_title("φ", keys),
+        "y_title": "φ, °",
+        "y_type": "linear",
+        "scale_key": "phase" + suffix,
+        "traces": specs("phase", lambda k: ("", "φ", k, "")),
+    }
+    if quantity == "abs":
+        return [
+            {
+                "title": _indices_title("Z", keys, "|", "|"),
+                "y_title": f"|Z|, {_Z_UNITS}",
+                "y_type": "log",
+                "scale_key": "magnitude" + suffix,
+                "traces": specs("magnitude", lambda k: ("|", "Z", k, "|")),
+            },
+            phase_group,
+        ]
+    if quantity == "reim":
+        real_label = lambda k: ("Re ", "Z", k, "")
+        imag_label = lambda k: ("Im ", "Z", k, "")
+        if reim_one_panel:
+            return [
+                {
+                    "title": "Re, Im " + _indices_title("Z", keys),
+                    "y_title": "Re, Im Z",
+                    "y_type": "linear",
+                    "scale_key": "z_reim" + suffix,
+                    "traces": specs("real", real_label, real_label)
+                    + specs("imag", imag_label, imag_label, imag=True),
+                }
+            ]
+        return [
+            {
+                "title": "Re " + _indices_title("Z", keys),
+                "y_title": "Re Z",
+                "y_type": "linear",
+                "scale_key": "z_reim" + suffix,
+                "traces": specs("real", real_label),
+            },
+            {
+                "title": "Im " + _indices_title("Z", keys),
+                "y_title": "Im Z",
+                "y_type": "linear",
+                "scale_key": "z_reim" + suffix,
+                "traces": specs("imag", imag_label),
+            },
+        ]
+    return [
+        {
+            "title": _indices_title("ρ", keys),
+            "y_title": None,
+            "y_type": "log",
+            "scale_key": "rho" + suffix,
+            "traces": specs("rho", lambda k: ("", "ρ", k, "")),
+        },
+        phase_group,
+    ]
+
+
+def _w_curve_groups(keys: list[str], parts: list[str], one_panel: bool) -> list[dict]:
+    names = {"real": "Re", "imag": "Im"}
+
+    def specs(part, imag_style):
+        return [
+            _CurveSpec(
+                component,
+                part,
+                (f"{names[part]} ", "W", key, ""),
+                (f"{names[part]} ", "W", key, "") if one_panel else ("", "W", key, ""),
+                _IMAG_CURVE_COLORS.get(color, color) if imag_style else color,
+                "circle-open" if imag_style else "circle",
+            )
+            for key, (component, color) in ((key, _W_CURVE_COMPONENTS[key]) for key in keys)
+        ]
+
+    title = _indices_title("W", keys)
+    if one_panel and len(parts) == 2:
+        return [
+            {
+                "title": "Re, Im " + title,
+                "y_title": "Re, Im W",
+                "y_type": "linear",
+                "scale_key": "w_reim",
+                "traces": specs("real", False) + specs("imag", True),
+            }
+        ]
+    return [
+        {
+            "title": f"{names[part]} {title}",
+            "y_title": f"{names[part]} W",
+            "y_type": "linear",
+            "scale_key": "w_reim",
+            "traces": specs(part, False),
+        }
+        for part in parts
+    ]
+
+
+def observed_panel_groups(selection: dict[str, Any] | None = None) -> list[dict]:
+    """Panels of one station, top to bottom, for the «Компоненты» choice.
+
+    Z panels first (by «Панели»: all components on shared panels, diagonal
+    ones apart, or each on its own), then induction arrows, then Wzx/Wzy
+    curves. Diagonal panels apart get their own common-scale keys.
+    """
+    chosen = {**DEFAULT_OBSERVED_PANEL_SELECTION, **(selection or {})}
+    reim_one_panel = bool(chosen["reim_one_panel"])
+    z_keys = [key for key in _Z_CURVE_COMPONENTS if key in (chosen["z_components"] or [])]
+    parts = [part for part in ("real", "imag") if part in (chosen["w_parts"] or [])]
+
+    if chosen["z_panels"] == "each":
+        z_sets = [[key] for key in z_keys]
+    elif chosen["z_panels"] == "diag":
+        z_sets = [
+            subset
+            for subset in (
+                [key for key in z_keys if key not in _DIAGONAL_Z],
+                [key for key in z_keys if key in _DIAGONAL_Z],
+            )
+            if subset
+        ]
+    else:
+        z_sets = [z_keys] if z_keys else []
+
+    groups: list[dict] = []
+    for keys in z_sets:
+        own_scale = chosen["z_panels"] != "common" and all(key in _DIAGONAL_Z for key in keys)
+        groups.extend(_z_panel_groups(keys, chosen["z_quantity"], reim_one_panel, own_scale))
+    if chosen["induction_arrows"]:
+        for part in parts:
+            name = "Re" if part == "real" else "Im"
+            groups.append(
+                {
+                    "title": f"Индукционные стрелки, {name} W",
+                    "y_title": f"{name} W",
+                    "y_type": "linear",
+                    "scale_key": "arrow",
+                    "arrow_part": part,
+                    "traces": [],
+                }
+            )
+    if chosen["tipper_curves"]:
+        w_keys = [key for key in _W_CURVE_COMPONENTS if key in (chosen["w_components"] or [])]
+        w_sets = [w_keys] if chosen["w_one_panel"] else [[key] for key in w_keys]
+        for keys in w_sets:
+            if keys:
+                groups.extend(_w_curve_groups(keys, parts, reim_one_panel))
+    return groups
+
+
+def _groups_with_data(groups: list[dict], datasets: list[Any]) -> list[dict]:
+    """Drop curves (and panels) of components no station has, e.g. a file without tipper."""
+    present = {
+        component
+        for dataset in datasets
+        if dataset is not None
+        for station in getattr(dataset, "stations", None) or []
+        for component in (*(c for c, _ in _Z_CURVE_COMPONENTS.values()), Component.TX, Component.TY)
+        if station.get_component_data(component)
+    }
+    kept = []
+    for group in groups:
+        if "arrow_part" in group:
+            if {Component.TX, Component.TY} <= present:
+                kept.append(group)
+            continue
+        traces = [spec for spec in group["traces"] if spec.component in present]
+        if traces:
+            kept.append({**group, "traces": traces})
+    return kept
+
 
 _OBSERVED_STATION_COLORS = [
     "#2563eb",
@@ -4838,6 +4942,8 @@ def _component_value(component_data: ComponentData, value_kind: str) -> float | 
     elif value_kind == "phase":
         phase = float(component_data.phase)
         value = phase if 0 <= phase <= 90 else phase + 180
+    elif value_kind == "phase_signed":
+        value = float(component_data.phase)
     elif value_kind == "magnitude":
         value = float(component_data.magnitude)
     elif value_kind == "real":
@@ -4872,22 +4978,10 @@ def _component_error_value(component_data: ComponentData, value_kind: str) -> fl
             return None
         return float(2.0 * float(rho) * error / magnitude)
 
-    if value_kind == "phase":
+    if value_kind in {"phase", "phase_signed"}:
         return float(np.degrees(np.arctan(error / magnitude)))
 
     return None
-
-
-def _scale_key_for_value_kind(value_kind: str) -> str:
-    if value_kind == "rho":
-        return "rho"
-    if value_kind == "magnitude":
-        return "magnitude"
-    if value_kind == "phase":
-        return "phase"
-    if value_kind in {"real", "imag"}:
-        return "reim"
-    return value_kind
 
 
 def _station_curve_arrays(
@@ -4930,7 +5024,8 @@ _MODEL_CURVE_COLORS = {
     "#2563eb": "#1e40af",
     "#dc2626": "#991b1b",
     "#0891b2": "#155e75",
-    "#7c3aed": "#5b21b6",
+    "#16a34a": "#166534",
+    "#d97706": "#92400e",
 }
 
 
@@ -4960,6 +5055,8 @@ def _add_observed_curve_trace(
     showlegend: bool,
     show_confidence_interval: bool = False,
     line_dash: str | None = None,
+    legend_label: tuple[str, str, str, str] | None = None,
+    marker_symbol: str = "circle",
 ) -> bool:
     periods, values, errors = _station_curve_arrays(
         station,
@@ -4975,9 +5072,9 @@ def _add_observed_curve_trace(
         y=values,
         mode="lines" if is_model else "lines+markers",
         name=_curve_label_text(label, source_label),
-        meta={"legend_label": [*label, source_label]},
+        meta={"legend_label": [*(legend_label or label), source_label], "open_marker": marker_symbol.endswith("-open")},
         showlegend=showlegend,
-        marker=dict(size=marker_size, symbol="x" if is_model else "circle"),
+        marker=dict(size=marker_size, symbol="x" if is_model else marker_symbol),
         line=dict(color=color, width=line_width, dash=line_dash or (_MODEL_CURVE_DASH if is_model else "solid")),
     )
     if show_confidence_interval and not is_model and errors.size == values.size:
@@ -5204,7 +5301,7 @@ def create_obs_curves_sections_plotly(
     *,
     model_data: MTDataset | None = None,
     view_mode: str = "single",
-    component_preset: str = "rho_xy_yx_phase_xy_yx",
+    panel_selection: dict[str, Any] | None = None,
     selected_station: str | None = None,
     selected_stations: list[str] | None = None,
     subplot_height: int = 140,
@@ -5236,10 +5333,9 @@ def create_obs_curves_sections_plotly(
             return None
 
         view_mode = view_mode if view_mode in {"single", "compare", "grid"} else "single"
-        groups = _OBSERVED_COMPONENT_PRESETS.get(
-            component_preset,
-            _OBSERVED_COMPONENT_PRESETS["rho_xy_yx_phase_xy_yx"],
-        )
+        groups = _groups_with_data(observed_panel_groups(panel_selection), [obs_data, model_data])
+        if not groups:
+            return None
         subplot_height = _coerce_int(subplot_height, 140, 120, 700)
         font_size = _coerce_float(font_size, 14.5, 8, 32)
         line_width = _coerce_float(line_width, 1.5, 0.5, 8.0)
@@ -5366,8 +5462,8 @@ def create_obs_curves_sections_plotly(
                 )
                 for group in groups:
                     log_y = group["y_type"] == "log"
-                    for component, value_kind, _, _ in group["traces"]:
-                        scale_key = _scale_key_for_value_kind(value_kind)
+                    scale_key = group["scale_key"]
+                    for component, value_kind, *_ in group["traces"]:
                         if obs_station_for_range is not None and show_observed:
                             y_values_by_key.setdefault(scale_key, []).extend(
                                 _curve_bounds(
@@ -5389,18 +5485,16 @@ def create_obs_curves_sections_plotly(
                                 )
                             )
             for group in groups:
-                log_y = group["y_type"] == "log"
-                for _, value_kind, _, _ in group["traces"]:
-                    scale_key = _scale_key_for_value_kind(value_kind)
-                    if scale_key in y_axis_ranges:
-                        continue
-                    axis_range = _value_range(
-                        y_values_by_key.get(scale_key, []),
-                        y_manual_ranges.get(scale_key),
-                        log_y=log_y,
-                    )
-                    if axis_range is not None:
-                        y_axis_ranges[scale_key] = axis_range
+                scale_key = group["scale_key"]
+                if "arrow_part" in group or scale_key in y_axis_ranges:
+                    continue
+                axis_range = _value_range(
+                    y_values_by_key.get(scale_key, []),
+                    y_manual_ranges.get(scale_key),
+                    log_y=group["y_type"] == "log",
+                )
+                if axis_range is not None:
+                    y_axis_ranges[scale_key] = axis_range
             if any("arrow_part" in group for group in groups):
                 range_stations = []
                 for range_index in range_indices:
@@ -5418,7 +5512,7 @@ def create_obs_curves_sections_plotly(
                     (y_manual_ranges.get("arrow") or (None, None))[1],
                 )
 
-        shown_legend_keys: set[tuple[tuple[str, str, str, str], str]] = set()
+        shown_legend_keys: set[tuple[tuple[str, str, str, str], str, str]] = set()
         # Data extent of each phase panel, for its tick step when Plotly picks the range.
         phase_extents: dict[tuple[int, int], list[float]] = {}
         added_trace = False
@@ -5488,8 +5582,8 @@ def create_obs_curves_sections_plotly(
                         added_trace = True
                     continue
                 log_y = group["y_type"] == "log"
-                for component, value_kind, label, color in group["traces"]:
-                    if value_kind == "phase":
+                for component, value_kind, label, legend_label, color, marker_symbol in group["traces"]:
+                    if group["scale_key"].startswith("phase"):
                         extent = phase_extents.setdefault((row, col), [])
                         if obs_station is not None and show_observed:
                             extent.extend(
@@ -5507,7 +5601,7 @@ def create_obs_curves_sections_plotly(
                             )
                     trace_color = color
                     if obs_station is not None and show_observed:
-                        obs_key = (label, "obs")
+                        obs_key = (legend_label, color, "obs")
                         show_obs_legend = obs_key not in shown_legend_keys
                         if _add_observed_curve_trace(
                             fig,
@@ -5525,13 +5619,15 @@ def create_obs_curves_sections_plotly(
                             marker_size=marker_size,
                             showlegend=show_obs_legend,
                             show_confidence_interval=show_confidence_intervals,
+                            legend_label=legend_label,
+                            marker_symbol=marker_symbol,
                         ):
                             shown_legend_keys.add(obs_key)
                             added_trace = True
 
                     if model_station is None or not show_modelled:
                         continue
-                    model_key = (label, "calc")
+                    model_key = (legend_label, color, "calc")
                     show_model_legend = model_key not in shown_legend_keys
                     if _add_observed_curve_trace(
                         fig,
@@ -5548,6 +5644,7 @@ def create_obs_curves_sections_plotly(
                         line_width=line_width,
                         marker_size=marker_size,
                         showlegend=show_model_legend,
+                        legend_label=legend_label,
                     ):
                         shown_legend_keys.add(model_key)
                         added_trace = True
@@ -5590,10 +5687,10 @@ def create_obs_curves_sections_plotly(
                         y_axis_kwargs["range"] = arrow_ranges[(row, col)]
                     y_axis_kwargs["fixedrange"] = True
                 else:
-                    scale_key = _scale_key_for_value_kind(group["traces"][0][1])
+                    scale_key = group["scale_key"]
                     if scale_key in y_axis_ranges:
                         y_axis_kwargs["range"] = y_axis_ranges[scale_key]
-                    if scale_key == "phase":
+                    if scale_key.startswith("phase"):
                         y_axis = fig.get_subplot(row, col).yaxis
                         angle_axes.append(y_axis.plotly_name)
                         domain = y_axis.domain or (0.0, 1.0)

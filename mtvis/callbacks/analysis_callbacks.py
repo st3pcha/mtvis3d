@@ -6,7 +6,7 @@ from dash import Input, Output, State, ctx, dcc, html, no_update
 
 from mtvis.callbacks.visualization_callbacks import _coerce_active_profile, _pick_profile_dataset
 from mtvis.layout.pseudo_section_tab_layout import _SETTINGS_PANEL_WIDTH
-from mtvis.sections_plotting import _profile_heatmap_viewport_from_relayout
+from mtvis.sections_plotting import _profile_heatmap_viewport_from_relayout, observed_panel_groups
 
 PROFILE_HINT = "Нарисуйте профиль на вкладке «Визуализация»"
 OBSERVED_CURVES_HINT = "Загрузите наблюденные или модельные данные на вкладке «Визуализация»"
@@ -21,7 +21,7 @@ def _stale_note(button_label: str) -> str:
     return f"Данные или профиль изменились — нажмите «{button_label}»"
 
 
-def _legend_sample(color, dash, with_marker):
+def _legend_sample(color, dash, with_marker, open_marker=False):
     """Curve sample of the header legend: the curve's dash pattern and marker."""
     match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)px\s*,\s*(\d+(?:\.\d+)?)px\s*", str(dash or ""))
     if match:
@@ -48,7 +48,8 @@ def _legend_sample(color, dash, with_marker):
                     "width": "6px",
                     "height": "6px",
                     "borderRadius": "50%",
-                    "background": color,
+                    "boxSizing": "border-box",
+                    **({"border": f"1.5px solid {color}", "background": "white"} if open_marker else {"background": color}),
                 }
             )
         )
@@ -78,6 +79,50 @@ def _legend_label(meta, fallback):
         [before, symbol, indices, after],
         style={"display": "inline-flex", "alignItems": "center", "whiteSpace": "pre"},
     )
+
+
+# «Компоненты» controls of the curves tab, in the order of observed_panel_selection.
+_OBSERVED_PANEL_INPUTS = (
+    ("observed-curves-z-components", "value"),
+    ("observed-curves-z-quantity", "value"),
+    ("observed-curves-z-panels", "value"),
+    ("observed-curves-induction-arrows", "checked"),
+    ("observed-curves-tipper-curves", "checked"),
+    ("observed-curves-w-components", "value"),
+    ("observed-curves-w-parts", "value"),
+    ("observed-curves-w-one-panel", "checked"),
+    ("observed-curves-reim-one-panel", "checked"),
+)
+# «Масштаб» row id stem -> scale key of observed_panel_groups.
+_OBSERVED_SCALE_ROWS = {
+    "rho": "rho",
+    "rho-diag": "rho_diag",
+    "zmag": "magnitude",
+    "zmag-diag": "magnitude_diag",
+    "phase": "phase",
+    "phase-diag": "phase_diag",
+    "zreim": "z_reim",
+    "zreim-diag": "z_reim_diag",
+    "wreim": "w_reim",
+    "arrow": "arrow",
+}
+
+
+def observed_panel_selection(
+    z_components, z_quantity, z_panels, induction_arrows, tipper_curves, w_components, w_parts, w_one_panel,
+    reim_one_panel,
+):
+    return {
+        "z_components": list(z_components or []),
+        "z_quantity": z_quantity or "rho",
+        "z_panels": z_panels or "common",
+        "induction_arrows": bool(induction_arrows),
+        "tipper_curves": bool(tipper_curves),
+        "w_components": list(w_components or []),
+        "w_parts": list(w_parts or []),
+        "w_one_panel": bool(w_one_panel),
+        "reim_one_panel": bool(reim_one_panel),
+    }
 
 
 def _profile_hint():
@@ -281,10 +326,12 @@ def register_analysis_callbacks(
             color = getattr(line, "color", "#1f77b4") if line is not None else "#1f77b4"
             dash = getattr(line, "dash", "solid") if line is not None else "solid"
             with_marker = "markers" in str(getattr(trace, "mode", "") or "")
+            trace_meta = getattr(trace, "meta", None)
+            open_marker = isinstance(trace_meta, dict) and bool(trace_meta.get("open_marker"))
             legend_items.append(
                 html.Div(
                     [
-                        _legend_sample(color, dash, with_marker),
+                        _legend_sample(color, dash, with_marker, open_marker),
                         _legend_label(getattr(trace, "meta", None), name),
                     ],
                     style={
@@ -931,25 +978,24 @@ def register_analysis_callbacks(
             Output("observed-curves-period-range-fields", "style"),
             Output("observed-curves-y-range-include-ci-col", "style"),
             Output("observed-curves-y-range-fields", "style"),
-            Output("observed-curves-rho-row", "style"),
-            Output("observed-curves-zmag-row", "style"),
-            Output("observed-curves-phase-row", "style"),
-            Output("observed-curves-reim-row", "style"),
-            Output("observed-curves-arrow-row", "style"),
+            *[Output(f"observed-curves-{row}-row", "style") for row in _OBSERVED_SCALE_ROWS],
             Output("observed-curves-arrow-settings", "style"),
+            Output("observed-curves-tipper-curves-settings", "style"),
+            Output("observed-curves-w-one-panel-col", "style"),
+            Output("observed-curves-reim-one-panel-col", "style"),
         ],
         [
             Input("observed-curves-view-mode", "value"),
             Input("observed-curves-common-period-range", "checked"),
             Input("observed-curves-common-y-range", "checked"),
-            Input("observed-curves-component-preset", "value"),
+            *[Input(component_id, prop) for component_id, prop in _OBSERVED_PANEL_INPUTS],
         ],
     )
     def observed_curve_control_visibility(
         view_mode,
         common_period_range,
         common_y_range,
-        component_preset,
+        *panel_values,
     ):
         is_single = view_mode == "single"
         is_selected = view_mode == "compare"
@@ -957,12 +1003,8 @@ def register_analysis_callbacks(
         show_common_period_fields = is_grid_like and bool(common_period_range)
         show_common_y_fields = is_grid_like and bool(common_y_range)
 
-        component_preset = component_preset or ""
-        show_rho = component_preset.startswith("rho_")
-        show_zmag = component_preset in {"zxx_abs_phase", "zyy_abs_phase"}
-        show_phase = show_rho or show_zmag
-        show_reim = component_preset in {"tx_ty_real_imag", "tx_real_imag", "ty_real_imag"}
-        show_arrows = component_preset == "induction_arrows"
+        selection = observed_panel_selection(*panel_values)
+        scale_keys = {group["scale_key"] for group in observed_panel_groups(selection)}
 
         return [
             _visible_style(is_grid_like),
@@ -974,12 +1016,11 @@ def register_analysis_callbacks(
             _visible_style(show_common_period_fields),
             _visible_style(show_common_y_fields),
             _visible_style(show_common_y_fields),
-            _bounds_row_style(show_rho),
-            _bounds_row_style(show_zmag),
-            _bounds_row_style(show_phase),
-            _bounds_row_style(show_reim),
-            _bounds_row_style(show_arrows),
-            _visible_style(show_arrows),
+            *[_bounds_row_style(scale_key in scale_keys) for scale_key in _OBSERVED_SCALE_ROWS.values()],
+            _visible_style(selection["induction_arrows"]),
+            _visible_style(selection["tipper_curves"]),
+            _visible_style(selection["tipper_curves"] and len(selection["w_components"]) == 2),
+            _visible_style(selection["z_quantity"] == "reim" or selection["tipper_curves"]),
         ]
 
     @app.callback(
@@ -1052,7 +1093,6 @@ def register_analysis_callbacks(
         [
             Input("main-tabs", "value"),
             Input("observed-curves-view-mode", "value"),
-            Input("observed-curves-component-preset", "value"),
             Input("observed-curves-show-observed", "checked"),
             Input("observed-curves-show-modelled", "checked"),
             Input("observed-curves-station-select", "value"),
@@ -1073,26 +1113,23 @@ def register_analysis_callbacks(
             Input("observed-curves-period-max", "value"),
             Input("observed-curves-common-y-range", "checked"),
             Input("observed-curves-y-range-include-ci", "checked"),
-            Input("observed-curves-rho-min", "value"),
-            Input("observed-curves-rho-max", "value"),
-            Input("observed-curves-zmag-min", "value"),
-            Input("observed-curves-zmag-max", "value"),
-            Input("observed-curves-phase-min", "value"),
-            Input("observed-curves-phase-max", "value"),
-            Input("observed-curves-reim-min", "value"),
-            Input("observed-curves-reim-max", "value"),
-            Input("observed-curves-arrow-max", "value"),
             Input("observed-curves-arrow-convention", "value"),
             Input("observed-curves-arrow-period-step", "value"),
             Input("loaded-data-version", "data"),
             Input("profile-stations-info", "children"),
+            *[Input(component_id, prop) for component_id, prop in _OBSERVED_PANEL_INPUTS],
+            # Bounds of the «Масштаб» rows: min, max (|W| has max only).
+            *[
+                Input(f"observed-curves-{row}-{bound}", "value")
+                for row in _OBSERVED_SCALE_ROWS
+                for bound in (("max",) if row == "arrow" else ("min", "max"))
+            ],
         ],
         State("observed-curves-outdated", "data"),
     )
     def create_obs_curves_section_callback(
         active_tab,
         view_mode,
-        component_preset,
         show_observed,
         show_modelled,
         station_value,
@@ -1113,22 +1150,21 @@ def register_analysis_callbacks(
         period_max,
         common_y_range,
         y_range_include_ci,
-        rho_min,
-        rho_max,
-        zmag_min,
-        zmag_max,
-        phase_min,
-        phase_max,
-        reim_min,
-        reim_max,
-        arrow_max,
         arrow_convention,
         arrow_period_step,
         data_version,
         profile_stations_info,
-        outdated,
+        *values,
     ):
         del data_version, profile_stations_info
+        panel_count = len(_OBSERVED_PANEL_INPUTS)
+        panel_selection = observed_panel_selection(*values[:panel_count])
+        bounds = iter(values[panel_count:-1])
+        outdated = values[-1]
+        y_manual_ranges = {
+            scale_key: (None if row == "arrow" else next(bounds), next(bounds))
+            for row, scale_key in _OBSERVED_SCALE_ROWS.items()
+        }
 
         # Built only while the tab is visible; changes meanwhile wait for its opening.
         tab_switch_only = set(ctx.triggered_prop_ids) == {"main-tabs.value"}
@@ -1144,6 +1180,8 @@ def register_analysis_callbacks(
         has_model = model_data is not None and bool(getattr(model_data, "stations", None))
         if not has_obs and not has_model:
             return dmc.Text(OBSERVED_CURVES_HINT, size="sm", c="dimmed"), False
+        if not observed_panel_groups(panel_selection):
+            return dmc.Text("Не выбрано ни одной компоненты", size="sm", c="dimmed"), False
 
         try:
             fig_pseudo_section = create_obs_curves_sections_plotly(
@@ -1151,7 +1189,7 @@ def register_analysis_callbacks(
                 n_columns=n_columns,
                 model_data=model_data,
                 view_mode=view_mode,
-                component_preset=component_preset,
+                panel_selection=panel_selection,
                 show_observed=show_observed,
                 show_modelled=show_modelled,
                 selected_station=station_value,
@@ -1170,13 +1208,7 @@ def register_analysis_callbacks(
                 period_max=period_max,
                 common_y_range=common_y_range,
                 y_range_include_ci=y_range_include_ci,
-                y_manual_ranges={
-                    "rho": (rho_min, rho_max),
-                    "magnitude": (zmag_min, zmag_max),
-                    "phase": (phase_min, phase_max),
-                    "reim": (reim_min, reim_max),
-                    "arrow": (None, arrow_max),
-                },
+                y_manual_ranges=y_manual_ranges,
                 arrow_convention=arrow_convention,
                 arrow_period_step=arrow_period_step,
             )

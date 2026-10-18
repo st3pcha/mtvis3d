@@ -4,19 +4,6 @@ import dash_mantine_components as dmc
 from mtvis.layout.nrms_tab_layout import _HIDDEN, _captioned, _number, _segmented
 from mtvis.layout.pseudo_section_tab_layout import _SETTINGS_PANEL_WIDTH, _section_title
 
-_COMPONENT_PRESETS = [
-    {"value": "rho_xy_yx_phase_xy_yx", "label": "ρxy, ρyx, φxy, φyx"},
-    {"value": "rho_xy_phase_xy", "label": "ρxy, φxy"},
-    {"value": "rho_yx_phase_yx", "label": "ρyx, φyx"},
-    {"value": "tx_ty_real_imag", "label": "Wzx, Wzy (Re, Im)"},
-    {"value": "tx_real_imag", "label": "Wzx (Re, Im)"},
-    {"value": "ty_real_imag", "label": "Wzy (Re, Im)"},
-    {"value": "induction_arrows", "label": "Индукционные стрелки"},
-    {"value": "zxx_abs_phase", "label": "|Zxx|, φxx"},
-    {"value": "zyy_abs_phase", "label": "|Zyy|, φyy"},
-]
-
-
 def _bound_input(component_id, step, min_value=None):
     return dmc.NumberInput(
         id=component_id,
@@ -135,18 +122,55 @@ def _stations_section():
     )
 
 
+def _chips(component_id, value, options):
+    return dmc.ChipGroup(
+        dmc.Group(
+            [dmc.Chip(label, value=option_value, size="sm", variant="light") for option_value, label in options],
+            gap=6,
+        ),
+        id=component_id,
+        value=value,
+        multiple=True,
+    )
+
+
+def _subsection_title(text):
+    return dmc.Text(text, size="sm", fw=600)
+
+
+# Settings shown under their checkbox sit indented to its label.
+_INDENTED = {"paddingLeft": "30px"}
+
+
 def _components_section():
     return dmc.Stack(
         gap=10,
         children=[
             _section_title("Компоненты"),
-            dmc.Select(
-                id="observed-curves-component-preset",
-                value="rho_xy_yx_phase_xy_yx",
-                data=_COMPONENT_PRESETS,
-                clearable=False,
-                allowDeselect=False,
+            _subsection_title("Импеданс Z"),
+            _chips(
+                "observed-curves-z-components",
+                ["xy", "yx"],
+                [("xy", "xy"), ("yx", "yx"), ("xx", "xx"), ("yy", "yy")],
             ),
+            _captioned(
+                "Величины",
+                _segmented(
+                    "observed-curves-z-quantity",
+                    "rho",
+                    [("rho", "ρ и φ"), ("abs", "|Z| и φ"), ("reim", "Re и Im")],
+                ),
+            ),
+            _captioned(
+                "Панели",
+                _segmented(
+                    "observed-curves-z-panels",
+                    "common",
+                    [("common", "Общие"), ("diag", "Диаг. отдельно"), ("each", "Все отдельно")],
+                ),
+            ),
+            _subsection_title("Типпер W"),
+            dmc.Checkbox(id="observed-curves-induction-arrows", label="Индукционные стрелки", checked=True),
             html.Div(
                 dmc.Stack(
                     gap=10,
@@ -161,8 +185,42 @@ def _components_section():
                         ),
                         _number("observed-curves-arrow-period-step", "Шаг по периодам", 1, 1, 100, 1),
                     ],
+                    style=_INDENTED,
                 ),
                 id="observed-curves-arrow-settings",
+            ),
+            dmc.Checkbox(
+                id="observed-curves-tipper-curves",
+                label=["Кривые W", html.Sub("zx"), ", W", html.Sub("zy")],
+                checked=False,
+            ),
+            html.Div(
+                dmc.Stack(
+                    gap=10,
+                    children=[
+                        _chips(
+                            "observed-curves-w-components",
+                            ["zx", "zy"],
+                            [("zx", ["W", html.Sub("zx")]), ("zy", ["W", html.Sub("zy")])],
+                        ),
+                        html.Div(
+                            dmc.Checkbox(
+                                id="observed-curves-w-one-panel",
+                                label=["W", html.Sub("zx"), " и W", html.Sub("zy"), " на одной панели"],
+                                checked=True,
+                            ),
+                            id="observed-curves-w-one-panel-col",
+                        ),
+                    ],
+                    style=_INDENTED,
+                ),
+                id="observed-curves-tipper-curves-settings",
+                style=_HIDDEN,
+            ),
+            _captioned("Re / Im", _chips("observed-curves-w-parts", ["real", "imag"], [("real", "Re"), ("imag", "Im")])),
+            html.Div(
+                dmc.Checkbox(id="observed-curves-reim-one-panel", label="Re и Im на одной панели", checked=False),
+                id="observed-curves-reim-one-panel-col",
                 style=_HIDDEN,
             ),
         ],
@@ -203,9 +261,14 @@ def _scale_section():
                     "observed-curves-y-range-fields",
                     [
                         ("observed-curves-rho-row", "ρa, Ом·м", "observed-curves-rho", 1, 0),
+                        ("observed-curves-rho-diag-row", "ρa диаг., Ом·м", "observed-curves-rho-diag", 1, 0),
                         ("observed-curves-zmag-row", "|Z|, [mV/km]/[nT]", "observed-curves-zmag", 0.1, 0),
+                        ("observed-curves-zmag-diag-row", "|Z| диаг.", "observed-curves-zmag-diag", 0.1, 0),
                         ("observed-curves-phase-row", "φ, °", "observed-curves-phase", 1, None),
-                        ("observed-curves-reim-row", "Re/Im", "observed-curves-reim", 0.1, None),
+                        ("observed-curves-phase-diag-row", "φ диаг., °", "observed-curves-phase-diag", 1, None),
+                        ("observed-curves-zreim-row", "Re/Im Z", "observed-curves-zreim", 0.1, None),
+                        ("observed-curves-zreim-diag-row", "Re/Im Z диаг.", "observed-curves-zreim-diag", 0.1, None),
+                        ("observed-curves-wreim-row", "Re/Im W", "observed-curves-wreim", 0.1, None),
                         ("observed-curves-arrow-row", "|W|", "observed-curves-arrow", 0.05, 0, True),
                     ],
                 ),
