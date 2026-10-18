@@ -4548,6 +4548,18 @@ def _observed_vertical_spacing(rows: int, figure_height: int) -> float:
     return max(0.008, min(0.16, spacing))
 
 
+def _observed_station_gaps(font_size: int, tick_font_size: int) -> tuple[int, int]:
+    """Pixel gaps (between panels of one station, between stations).
+
+    Within a station only the upper panel's outside tick marks (5 px) must fit.
+    Between stations: tick marks, period labels (10^n has a superscript) and
+    the caption of the station below (font + 6 px shift), plus some air.
+    """
+    within = 14
+    between = 5 + int(round(1.6 * tick_font_size)) + int(round(1.3 * font_size)) + 6 + 14
+    return within, max(between, 3 * within)
+
+
 def _station_caption(station: Any, index: int) -> str:
     station_name = str(getattr(station, "name", "")).strip()
     return station_name if station_name else f"{LABELS.get('site', 'Site')} {index + 1}"
@@ -5226,6 +5238,11 @@ def create_obs_curves_sections_plotly(
             data_rows = max(1, station_rows * group_count)
             spacer_rows = max(0, station_rows - 1)
             rows = data_rows + spacer_rows
+            # Panels of one station sit close (their gap only holds the upper
+            # panel's tick marks); between stations there is room for the period
+            # labels and the next station caption. Heights in pixels.
+            within_gap_px, between_gap_px = _observed_station_gaps(font_size, tick_font_size)
+            spacer_px = between_gap_px - 2 * within_gap_px
             specs = []
             row_heights = []
             data_row_groups: list[tuple[int, int]] = []
@@ -5233,13 +5250,14 @@ def create_obs_curves_sections_plotly(
                 for group_index in range(group_count):
                     row_number = len(specs) + 1
                     specs.append([{"type": "xy"} for _ in range(cols)])
-                    row_heights.append(1.0)
+                    row_heights.append(float(subplot_height))
                     data_row_groups.append((row_number, group_index))
                 if station_block < station_rows - 1:
                     specs.append([None for _ in range(cols)])
-                    row_heights.append(0.1)
+                    row_heights.append(float(spacer_px))
             shared_xaxes = False
-            figure_height = max(360, subplot_height * data_rows + 42 * spacer_rows)
+            plot_px = sum(row_heights) + within_gap_px * (rows - 1)
+            figure_height = max(360, int(round(plot_px)) + _OBSERVED_MARGIN["t"] + _OBSERVED_MARGIN["b"])
         else:
             cols = 1
             station_rows = 1
@@ -5251,7 +5269,11 @@ def create_obs_curves_sections_plotly(
             data_row_groups = [(row, row - 1) for row in range(1, rows + 1)]
             shared_xaxes = True
             figure_height = max(360, subplot_height * data_rows)
-        vertical_spacing = _observed_vertical_spacing(rows, figure_height)
+        if view_mode in {"compare", "grid"}:
+            plot_height_px = figure_height - _OBSERVED_MARGIN["t"] - _OBSERVED_MARGIN["b"]
+            vertical_spacing = within_gap_px / plot_height_px if rows > 1 else 0.0
+        else:
+            vertical_spacing = _observed_vertical_spacing(rows, figure_height)
 
         fig = make_subplots(
             rows=rows,

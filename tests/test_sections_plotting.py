@@ -1537,6 +1537,35 @@ def test_observed_curves_selected_grid_uses_selected_pagination_and_error_bars()
     assert any(getattr(trace.error_y, "visible", False) for trace in fig.data)
 
 
+@pytest.mark.parametrize("font_size", [8, 14, 32])
+def test_observed_curves_station_panels_close_stations_apart(font_size):
+    # rho + phase panels of a station sit close, period labels only under the
+    # lower one; between stations the labels and next caption fit.
+    configure_runtime(labels={"period": "Period, s", "site": "Site", "rho_app": "rho"})
+    obs_dataset = MTDataset(
+        stations=[
+            _make_station_with_impedance_periods(name, float(i), 0.0, [1.0, 10.0])
+            for i, name in enumerate("ABCD")
+        ]
+    )
+    fig = create_obs_curves_sections_plotly(
+        obs_dataset, n_columns=2, view_mode="grid", subplot_height=120, font_size=font_size,
+        show_modelled=False,
+    )
+
+    layout = fig.layout
+    plot_px = layout.height - layout.margin.t - layout.margin.b
+    # Rows: A/B rho (y, y2), A/B phase (y3, y4), spacer, C/D rho (y5, y6).
+    within_px = (layout.yaxis.domain[0] - layout.yaxis3.domain[1]) * plot_px
+    between_px = (layout.yaxis3.domain[0] - layout.yaxis5.domain[1]) * plot_px
+    tick_px = font_size - 2  # power format
+    assert within_px >= 5 + 4  # outside tick marks of the upper panel
+    assert between_px >= 5 + 1.5 * tick_px + 1.2 * font_size + 6
+    assert within_px < between_px / 2
+    assert layout.xaxis.showticklabels is False
+    assert layout.xaxis3.showticklabels is True
+
+
 def test_multiple_pseudo_sections_matches_truncated_names_by_coordinates():
     configure_runtime(
         labels={
