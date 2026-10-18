@@ -229,6 +229,10 @@ def _appearance_section():
                         span=6,
                     ),
                     dmc.GridCol(_number("observed-curves-marker-size", "Размер маркера", 6, 1, 18, 1), span=6),
+                    dmc.GridCol(
+                        _number("observed-curves-frame-width", "Толщина рамки, px", 1, 0, 4, 0.5, decimals=True),
+                        span=6,
+                    ),
                 ],
                 gutter="md",
             ),
