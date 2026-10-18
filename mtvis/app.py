@@ -22,6 +22,7 @@ from mtvis import (
     vtk_render,
 )
 import dash
+import flask
 import matplotlib
 
 matplotlib.use("Agg")
@@ -182,6 +183,16 @@ runtime = AppRuntime(
     jet_colormap=JET_COLORMAP,
     rdbl_colormap=RDBL_COLORMAP,
 )
+
+
+
+@app.server.before_request
+def clear_loaded_state_on_page_load():
+    # The layout is static: a new page shows nothing loaded, so the server must not
+    # keep the previous page's data (the 3D view drew it with the start camera).
+    if flask.request.path.endswith("/_dash-layout"):
+        runtime.clear_loaded_state()
+
 
 slice_tab_layout = build_slice_tab_layout(runtime.clean_values, labels=LABELS)
 

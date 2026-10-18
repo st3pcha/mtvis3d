@@ -116,3 +116,16 @@ def test_reset_outputs_are_plain_unless_shared():
         output.split(".")[0] for output in reset_key[2:-2].split("...") if "@" in output
     }
     assert duplicated == SHARED_OUTPUT_IDS
+
+
+def test_page_load_clears_data_of_the_previous_page():
+    # A new page shows nothing loaded; data kept on the server would be drawn
+    # in the 3D view with the start camera (only the colour bar visible).
+    from mtvis.app import runtime
+
+    generation = runtime.get_runtime_state()["data_version"]["generation"]
+    runtime.cache_dataset = object()
+    assert app.server.test_client().get("/_dash-layout").status_code == 200
+    state = runtime.get_runtime_state()
+    assert state["cache_dataset"] is None
+    assert state["data_version"]["generation"] == generation + 1
