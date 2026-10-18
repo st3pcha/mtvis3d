@@ -70,18 +70,25 @@ def test_mt_vtf_merge_independent_of_vtf_base():
         assert fd.zxy is not None and fd.tx is not None, f"vtf_id={vtf_id}"
 
 
-def test_masked_components_skipped():
-    # FEMTIC masks a component with SD = -1 and placeholder values 1/-1; like
-    # the observe.dat reader, the CSV loader must drop it for cal and obs.
+def test_masked_observed_components_skipped():
+    # FEMTIC masks an observed component with SD = -1 and placeholder values
+    # 1/-1; like the observe.dat reader, 'obs' drops it. The model response
+    # there is real: 'cal' keeps it, with no error.
     mt = [1, 100.0, 0.1, 0.0, 2.0, -1.0, -1.8, 0.9, 0.05, 0.0] + [0.0] * 8 + \
          [1.0, -1.0, 1.9, -1.1, -1.7, 0.8, 0.04, 0.0] + [-1.0, -1.0] + [0.01] * 6
-    vtf = [2, 100.0, 0.3, -0.1, 1.0, -1.0] + [0.0] * 4 + \
+    vtf = [2, 100.0, 0.3, -0.1, -0.2, 0.05] + [0.0] * 4 + \
           [0.28, -0.09, 1.0, -1.0] + [0.05, 0.05, -1.0, -1.0]
     text = "\n".join(["MT,", _MT_HEADER, _row(mt), "VTF,", _VTF_HEADER, _row(vtf)]) + "\n"
-    for which in ("cal", "obs"):
-        fd = load_femtic_result_csvs([text], which=which).stations[0].frequencies[0]
-        assert fd.zxx is None and fd.ty is None, which
-        assert fd.zxy is not None and fd.zyy is not None and fd.tx is not None, which
+
+    obs = load_femtic_result_csvs([text], which="obs").stations[0].frequencies[0]
+    assert obs.zxx is None and obs.ty is None
+    assert obs.zxy is not None and obs.zyy is not None and obs.tx is not None
+
+    cal = load_femtic_result_csvs([text], which="cal").stations[0].frequencies[0]
+    assert cal.zxx.real == pytest.approx(0.1 * _SI_TO_INTERNAL_IMPEDANCE)
+    assert cal.zxx.error == 0.0
+    assert cal.ty.real == pytest.approx(-0.2) and cal.ty.error == 0.0
+    assert cal.tx.error == pytest.approx(0.05)
 
 
 def test_is_femtic_result_csv():
