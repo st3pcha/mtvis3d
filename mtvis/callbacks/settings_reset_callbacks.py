@@ -142,6 +142,8 @@ DISPLAY_SETTING_IDS = (
     "observed-curves-common-y-range",
     "observed-curves-y-range-include-ci",
     "observed-curves-component-preset",
+    "observed-curves-arrow-convention",
+    "observed-curves-arrow-period-step",
     # nRMS and convergence log
     "inversion-rms-panels",
     "inversion-rms-colorscale",

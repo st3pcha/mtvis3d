@@ -4463,6 +4463,11 @@ _OBSERVED_COMPONENT_PRESETS = {
             ],
         },
     ],
+    # Arrow groups have no curve traces; they are drawn by _add_tipper_arrow_panel.
+    "induction_arrows": [
+        {"title": "Re W", "y_title": "Re W", "y_type": "linear", "arrow_part": "real", "traces": []},
+        {"title": "Im W", "y_title": "Im W", "y_type": "linear", "arrow_part": "imag", "traces": []},
+    ],
     "zxx_abs_phase": [
         {
             "title": "|Zxx|",
@@ -4970,6 +4975,157 @@ def _add_observed_curve_trace(
     return True
 
 
+_OBSERVED_MARGIN = dict(l=80, r=30, t=50, b=80)
+_ARROW_OBS_COLOR = "#1f2937"
+_ARROW_MODEL_COLOR = "#dc2626"
+
+
+def _tipper_arrows(
+    station: Any,
+    part: str,
+    *,
+    convention: str = "wiese",
+    period_step: int = 1,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Periods and (north, east) arrow components of Re or Im tipper.
+
+    Data are in the app's "+" wave-sign convention, X north, Y east.
+    Wiese arrows are (Tx, Ty); Parkinson reverses the real arrow only.
+    """
+    by_period: dict[float, list[float]] = {}
+    for component, index in ((Component.TX, 0), (Component.TY, 1)):
+        for component_data in station.get_component_data(component):
+            try:
+                period = float(component_data.period)
+                value = float(component_data.real if part == "real" else component_data.imag)
+            except (TypeError, ValueError):
+                continue
+            if not np.isfinite(period) or period <= 0.0 or not np.isfinite(value):
+                continue
+            by_period.setdefault(period, [np.nan, np.nan])[index] = value
+
+    periods = np.asarray(sorted(period for period, (tx, ty) in by_period.items() if np.isfinite(tx) and np.isfinite(ty)))
+    if periods.size == 0:
+        empty = np.asarray([], dtype=float)
+        return empty, empty, empty
+    periods = periods[:: max(1, int(period_step))]
+    north = np.asarray([by_period[period][0] for period in periods], dtype=float)
+    east = np.asarray([by_period[period][1] for period in periods], dtype=float)
+    if part == "real" and convention == "parkinson":
+        north, east = -north, -east
+    return periods, north, east
+
+
+def _tipper_arrow_max(stations: list, **arrow_kwargs) -> float:
+    lengths = [0.0]
+    for station in stations:
+        if station is None:
+            continue
+        for part in ("real", "imag"):
+            _, north, east = _tipper_arrows(station, part, **arrow_kwargs)
+            lengths.extend(np.hypot(north, east).tolist())
+    return float(max(lengths))
+
+
+def _arrow_axis_range(max_length: float, manual_max: Any) -> list[float]:
+    """Symmetric y range around the arrow baseline; arrow length is read on it."""
+    limit = _finite_positive(manual_max) or 1.05 * max_length
+    if not limit or not np.isfinite(limit):
+        limit = 1.0
+    return [-limit, limit]
+
+
+def _add_tipper_arrow_panel(
+    fig: go.Figure,
+    annotations: list[dict],
+    *,
+    row: int,
+    col: int,
+    part: str,
+    sources: list[tuple[Any, str, bool]],
+    axis_range: list[float],
+    figure_height: int,
+    line_width: float,
+    marker_size: float,
+    arrow_kwargs: dict[str, Any],
+) -> bool:
+    """Arrows from (T, 0) drawn as pixel-offset annotations.
+
+    The x axis is log(T), so arrows can't be drawn in data units. The panel's
+    pixel height is known here (fixed figure height), so the length is set in
+    pixels from the y scale: it stays readable on the y axis and the screen
+    angle stays true at any figure width or x zoom. The y axis must not zoom.
+    """
+    subplot = fig.get_subplot(row, col)
+    y_domain = subplot.yaxis.domain or (0.0, 1.0)
+    plot_height = figure_height - _OBSERVED_MARGIN["t"] - _OBSERVED_MARGIN["b"]
+    px_per_unit = plot_height * (y_domain[1] - y_domain[0]) / (axis_range[1] - axis_range[0])
+    xref = subplot.xaxis.plotly_name.replace("axis", "")
+    yref = subplot.yaxis.plotly_name.replace("axis", "")
+
+    hover_rows: dict[float, list[str]] = {}
+    added = False
+    for station, source_label, is_model in sources:
+        periods, north, east = _tipper_arrows(station, part, **arrow_kwargs)
+        if periods.size == 0:
+            continue
+        added = True
+        color = _ARROW_MODEL_COLOR if is_model else _ARROW_OBS_COLOR
+        width = max(0.5, line_width * (0.8 if is_model else 1.0))
+        lengths = np.hypot(north, east)
+        azimuths = np.mod(np.degrees(np.arctan2(east, north)), 360.0)
+        for period, dn, de, length, azimuth in zip(periods, north, east, lengths, azimuths):
+            hover_rows.setdefault(float(period), []).append(
+                f"{source_label}: |W| = {length:.3g}, Азимут = {azimuth:.0f}°"
+            )
+            if length * px_per_unit < 0.5:
+                continue
+            annotations.append(
+                dict(
+                    x=float(np.log10(period)),
+                    y=0.0,
+                    xref=xref,
+                    yref=yref,
+                    # Tail at (T, 0); the head is drawn at the pixel-offset end.
+                    ax=float(de * px_per_unit),
+                    ay=float(-dn * px_per_unit),
+                    axref="pixel",
+                    ayref="pixel",
+                    text="",
+                    showarrow=True,
+                    arrowside="start",
+                    startarrowhead=2,
+                    startarrowsize=1.0,
+                    arrowwidth=width,
+                    arrowcolor=color,
+                    opacity=0.75 if is_model else 1.0,
+                )
+            )
+
+    if not added:
+        return False
+
+    # Base dots carry the hover: one point per period for all sources.
+    hover_periods = sorted(hover_rows)
+    fig.add_trace(
+        go.Scatter(
+            x=hover_periods,
+            y=[0.0] * len(hover_periods),
+            mode="markers",
+            marker=dict(size=max(3.0, marker_size * 0.6), color=_ARROW_OBS_COLOR),
+            text=[
+                f"T = {_format_plain_number(period)} с<br>" + "<br>".join(hover_rows[period])
+                for period in hover_periods
+            ],
+            hovertemplate="%{text}<extra></extra>",
+            showlegend=False,
+        ),
+        row=row,
+        col=col,
+    )
+    return True
+
+
 def create_obs_curves_sections_plotly(
     obs_data: MTDataset | None,
     n_columns: int = 1,
@@ -4995,6 +5151,8 @@ def create_obs_curves_sections_plotly(
     common_y_range: bool = True,
     y_range_include_ci: bool = True,
     y_manual_ranges: dict[str, tuple[Any, Any]] | None = None,
+    arrow_convention: str = "wiese",
+    arrow_period_step: int = 1,
 ):
     """Build observed/modelled curve viewer figure."""
     try:
@@ -5025,6 +5183,10 @@ def create_obs_curves_sections_plotly(
         common_y_range = bool(common_y_range) and view_mode in {"compare", "grid"}
         y_range_include_ci = bool(y_range_include_ci)
         y_manual_ranges = y_manual_ranges or {}
+        arrow_kwargs = {
+            "convention": "parkinson" if arrow_convention == "parkinson" else "wiese",
+            "period_step": _coerce_int(arrow_period_step, 1, 1, 100),
+        }
         if view_mode in {"compare", "grid"}:
             range_indices = _selected_station_indices_for_range(
                 primary_data.stations,
@@ -5149,9 +5311,27 @@ def create_obs_curves_sections_plotly(
                     )
                     if axis_range is not None:
                         y_axis_ranges[scale_key] = axis_range
+            if any("arrow_part" in group for group in groups):
+                range_stations = []
+                for range_index in range_indices:
+                    primary_station_for_range = primary_data.stations[range_index]
+                    if has_obs and show_observed:
+                        range_stations.append(primary_station_for_range)
+                    if show_modelled:
+                        range_stations.append(
+                            model_by_obs_id.get(id(primary_station_for_range))
+                            if has_obs
+                            else primary_station_for_range
+                        )
+                y_axis_ranges["arrow"] = _arrow_axis_range(
+                    _tipper_arrow_max(range_stations, **arrow_kwargs),
+                    (y_manual_ranges.get("arrow") or (None, None))[1],
+                )
 
         shown_legend_keys: set[tuple[str, str, str]] = set()
         added_trace = False
+        arrow_annotations: list[dict] = []
+        arrow_ranges: dict[tuple[int, int], list[float]] = {}
         for station_position, primary_station in enumerate(selected_stations_for_view):
             obs_station = primary_station if has_obs else None
             model_station = model_by_obs_id.get(id(obs_station)) if obs_station is not None else primary_station
@@ -5180,8 +5360,34 @@ def create_obs_curves_sections_plotly(
                     col=col,
                 )
 
+            arrow_sources = []
+            if obs_station is not None and show_observed:
+                arrow_sources.append((obs_station, "obs", False))
+            if model_station is not None and show_modelled:
+                arrow_sources.append((model_station, "model", obs_station is not None))
             for group_index, group in enumerate(groups):
                 row = row_base + group_index
+                if "arrow_part" in group:
+                    arrow_range = y_axis_ranges.get("arrow") or _arrow_axis_range(
+                        _tipper_arrow_max([source for source, _, _ in arrow_sources], **arrow_kwargs),
+                        None,
+                    )
+                    arrow_ranges[(row, col)] = arrow_range
+                    if _add_tipper_arrow_panel(
+                        fig,
+                        arrow_annotations,
+                        row=row,
+                        col=col,
+                        part=group["arrow_part"],
+                        sources=arrow_sources,
+                        axis_range=arrow_range,
+                        figure_height=figure_height,
+                        line_width=line_width,
+                        marker_size=marker_size,
+                        arrow_kwargs=arrow_kwargs,
+                    ):
+                        added_trace = True
+                    continue
                 log_y = group["y_type"] == "log"
                 for component, value_kind, label, color in group["traces"]:
                     legend_prefix = ""
@@ -5260,9 +5466,15 @@ def create_obs_curves_sections_plotly(
                 )
                 log_y = group["y_type"] == "log"
                 y_axis_kwargs = _axis_format_kwargs(exponent_format, is_log=log_y)
-                scale_key = _scale_key_for_value_kind(group["traces"][0][1])
-                if scale_key in y_axis_ranges:
-                    y_axis_kwargs["range"] = y_axis_ranges[scale_key]
+                if "arrow_part" in group:
+                    # Arrow lengths are set in pixels of this exact range.
+                    if (row, col) in arrow_ranges:
+                        y_axis_kwargs["range"] = arrow_ranges[(row, col)]
+                    y_axis_kwargs.update(fixedrange=True, zeroline=True, zerolinecolor="rgba(120,120,120,0.6)")
+                else:
+                    scale_key = _scale_key_for_value_kind(group["traces"][0][1])
+                    if scale_key in y_axis_ranges:
+                        y_axis_kwargs["range"] = y_axis_ranges[scale_key]
                 fig.update_yaxes(
                     title=(
                         (group["y_title"] or LABELS.get("rho_app", "Apparent resistivity"))
@@ -5289,9 +5501,21 @@ def create_obs_curves_sections_plotly(
         elif view_mode == "grid":
             title = f"Станции {selected_indices[0] + 1}-{selected_indices[-1] + 1} из {len(primary_data.stations)} · страница {page}/{max_page}"
 
+        if arrow_annotations or arrow_ranges:
+            # Entries for the header legend; annotations are not traces.
+            for name, color, shown in (
+                ("W obs", _ARROW_OBS_COLOR, has_obs and show_observed),
+                ("W model", _ARROW_MODEL_COLOR, has_model and show_modelled),
+            ):
+                if shown:
+                    fig.add_trace(
+                        go.Scatter(x=[None], y=[None], mode="lines", name=name, line=dict(color=color), showlegend=True)
+                    )
+            fig.update_layout(annotations=[*fig.layout.annotations, *arrow_annotations])
+
         fig.update_layout(
             height=figure_height,
-            margin=dict(l=80, r=30, t=50, b=80),
+            margin=_OBSERVED_MARGIN,
             plot_bgcolor="white",
             paper_bgcolor="white",
             font=dict(size=font_size),
