@@ -5000,8 +5000,7 @@ def _add_observed_curve_trace(
 
 _OBSERVED_MARGIN = dict(l=80, r=30, t=50, b=80)
 # Thin closed frame around each panel, barely visible. Opaque, so an edge
-# grid line under it doesn't make that side look thicker. The y = 0 line of
-# linear axes is drawn in the same style.
+# grid line under it doesn't make that side look thicker.
 _OBSERVED_FRAME_COLOR = "#e2e2e2"
 
 
@@ -5537,13 +5536,6 @@ def create_obs_curves_sections_plotly(
                     scale_key = _scale_key_for_value_kind(group["traces"][0][1])
                     if scale_key in y_axis_ranges:
                         y_axis_kwargs["range"] = y_axis_ranges[scale_key]
-                if not log_y:
-                    # Same style as the frame; still drawn when the frame is off.
-                    y_axis_kwargs.update(
-                        zeroline=True,
-                        zerolinecolor=_OBSERVED_FRAME_COLOR,
-                        zerolinewidth=frame_width or 1.0,
-                    )
                 fig.update_yaxes(
                     title=(
                         (group["y_title"] or LABELS.get("rho_app", "Apparent resistivity"))
@@ -5554,6 +5546,9 @@ def create_obs_curves_sections_plotly(
                     showgrid=True,
                     gridcolor="rgba(120,120,120,0.35)",
                     griddash="dot",
+                    # Linear ticks start at 0, so y = 0 is an ordinary dotted
+                    # grid line; Plotly hides it under a zeroline.
+                    zeroline=False,
                     ticks="outside",
                     tickfont_size=log_tick_font_size if log_y else font_size,
                     title_font_size=font_size,

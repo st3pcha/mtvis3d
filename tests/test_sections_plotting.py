@@ -1580,11 +1580,11 @@ def test_observed_curves_frame_width_and_zero_line(frame_width):
         assert axis.showline is (frame_width > 0)
         if frame_width > 0:
             assert axis.mirror is True and axis.linewidth == frame_width
-    # Linear axes (phase) get a y = 0 line in the frame style, log axes (rho) don't.
-    assert phase_axis.zeroline is True
-    assert phase_axis.zerolinewidth == (frame_width or 1.0)
-    assert phase_axis.zerolinecolor == fig.layout.xaxis.linecolor or frame_width == 0
-    assert rho_axis.zeroline is not True
+    # y = 0 is a dotted grid line like the others: no zeroline, linear ticks start at 0.
+    for axis in (rho_axis, phase_axis):
+        assert axis.zeroline is False
+    assert phase_axis.showgrid is True and phase_axis.griddash == "dot"
+    assert phase_axis.tick0 in (None, 0)
 
 
 def test_multiple_pseudo_sections_matches_truncated_names_by_coordinates():
