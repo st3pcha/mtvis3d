@@ -5187,6 +5187,9 @@ def create_obs_curves_sections_plotly(
             "convention": "parkinson" if arrow_convention == "parkinson" else "wiese",
             "period_step": _coerce_int(arrow_period_step, 1, 1, 100),
         }
+        # 10^n labels render larger than plain text at the same size.
+        is_power_format = exponent_format not in {"none", "E", "SI", "B"}
+        tick_font_size = max(6, font_size - 2) if is_power_format else font_size
         if view_mode in {"compare", "grid"}:
             range_indices = _selected_station_indices_for_range(
                 primary_data.stations,
@@ -5354,7 +5357,7 @@ def create_obs_curves_sections_plotly(
                     showarrow=False,
                     yanchor="bottom",
                     yshift=6,
-                    font=dict(size=max(10, font_size - 1)),
+                    font=dict(size=font_size),
                     bgcolor="rgba(255,255,255,0.72)",
                     row=row_base,
                     col=col,
@@ -5465,7 +5468,7 @@ def create_obs_curves_sections_plotly(
                     gridcolor="rgba(120,120,120,0.35)",
                     griddash="dot",
                     ticks="outside",
-                    tickfont_size=font_size,
+                    tickfont_size=tick_font_size,
                     title_font_size=font_size,
                     row=row,
                     col=col,
@@ -5493,7 +5496,7 @@ def create_obs_curves_sections_plotly(
                     gridcolor="rgba(120,120,120,0.35)",
                     griddash="dot",
                     ticks="outside",
-                    tickfont_size=font_size,
+                    tickfont_size=tick_font_size,
                     title_font_size=font_size,
                     row=row,
                     col=col,
