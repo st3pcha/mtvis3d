@@ -137,6 +137,7 @@ DISPLAY_SETTING_IDS = (
     "observed-curves-font-size",
     "observed-curves-line-width",
     "observed-curves-marker-size",
+    "observed-curves-frame-width",
     "observed-curves-exponent-format",
     "observed-curves-common-period-range",
     "observed-curves-common-y-range",

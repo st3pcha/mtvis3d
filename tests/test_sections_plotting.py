@@ -1566,6 +1566,27 @@ def test_observed_curves_station_panels_close_stations_apart(font_size):
     assert layout.xaxis3.showticklabels is True
 
 
+@pytest.mark.parametrize("frame_width", [0.0, 1.0, 2.5])
+def test_observed_curves_frame_width_and_zero_line(frame_width):
+    configure_runtime(labels={"period": "Period, s", "site": "Site", "rho_app": "rho"})
+    obs_dataset = MTDataset(stations=[_make_station_with_impedance_periods("A", 0.0, 0.0, [1.0, 10.0])])
+    fig = create_obs_curves_sections_plotly(
+        obs_dataset, view_mode="compare", selected_stations=["0"], show_modelled=False,
+        frame_width=frame_width,
+    )
+
+    rho_axis, phase_axis = fig.layout.yaxis, fig.layout.yaxis2
+    for axis in (fig.layout.xaxis, rho_axis, fig.layout.xaxis2, phase_axis):
+        assert axis.showline is (frame_width > 0)
+        if frame_width > 0:
+            assert axis.mirror is True and axis.linewidth == frame_width
+    # Linear axes (phase) get a y = 0 line in the frame style, log axes (rho) don't.
+    assert phase_axis.zeroline is True
+    assert phase_axis.zerolinewidth == (frame_width or 1.0)
+    assert phase_axis.zerolinecolor == fig.layout.xaxis.linecolor or frame_width == 0
+    assert rho_axis.zeroline is not True
+
+
 def test_multiple_pseudo_sections_matches_truncated_names_by_coordinates():
     configure_runtime(
         labels={

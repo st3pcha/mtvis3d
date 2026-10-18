@@ -4989,8 +4989,15 @@ def _add_observed_curve_trace(
 
 _OBSERVED_MARGIN = dict(l=80, r=30, t=50, b=80)
 # Thin closed frame around each panel, barely visible. Opaque, so an edge
-# grid line under it doesn't make that side look thicker.
-_OBSERVED_FRAME = dict(showline=True, mirror=True, linecolor="#e2e2e2", linewidth=1)
+# grid line under it doesn't make that side look thicker. The y = 0 line of
+# linear axes is drawn in the same style.
+_OBSERVED_FRAME_COLOR = "#e2e2e2"
+
+
+def _observed_frame_kwargs(frame_width: float) -> dict[str, Any]:
+    if frame_width <= 0:
+        return {"showline": False}
+    return {"showline": True, "mirror": True, "linecolor": _OBSERVED_FRAME_COLOR, "linewidth": frame_width}
 _ARROW_OBS_COLOR = "#1f2937"
 _ARROW_MODEL_COLOR = "#dc2626"
 
@@ -5154,6 +5161,7 @@ def create_obs_curves_sections_plotly(
     font_size: int = 14,
     line_width: float = 2.0,
     marker_size: float = 6.0,
+    frame_width: float = 1.0,
     stations_per_page: int = 12,
     page: int = 1,
     show_observed: bool = True,
@@ -5186,6 +5194,8 @@ def create_obs_curves_sections_plotly(
         font_size = _coerce_int(font_size, 14, 8, 32)
         line_width = _coerce_float(line_width, 2.0, 0.5, 8.0)
         marker_size = _coerce_float(marker_size, 6.0, 1.0, 18.0)
+        frame_width = _coerce_float(frame_width, 1.0, 0.0, 4.0)
+        frame_kwargs = _observed_frame_kwargs(frame_width)
         n_columns = _coerce_int(n_columns, 1, 1, 8)
         stations_per_page = _coerce_int(stations_per_page, 12, 1, 80)
         page = _coerce_int(page, 1, 1, 10000)
@@ -5500,7 +5510,7 @@ def create_obs_curves_sections_plotly(
                     title_font_size=font_size,
                     row=row,
                     col=col,
-                    **_OBSERVED_FRAME,
+                    **frame_kwargs,
                     **x_axis_kwargs,
                 )
                 log_y = group["y_type"] == "log"
@@ -5509,11 +5519,18 @@ def create_obs_curves_sections_plotly(
                     # Arrow lengths are set in pixels of this exact range.
                     if (row, col) in arrow_ranges:
                         y_axis_kwargs["range"] = arrow_ranges[(row, col)]
-                    y_axis_kwargs.update(fixedrange=True, zeroline=True, zerolinecolor="rgba(120,120,120,0.6)")
+                    y_axis_kwargs["fixedrange"] = True
                 else:
                     scale_key = _scale_key_for_value_kind(group["traces"][0][1])
                     if scale_key in y_axis_ranges:
                         y_axis_kwargs["range"] = y_axis_ranges[scale_key]
+                if not log_y:
+                    # Same style as the frame; still drawn when the frame is off.
+                    y_axis_kwargs.update(
+                        zeroline=True,
+                        zerolinecolor=_OBSERVED_FRAME_COLOR,
+                        zerolinewidth=frame_width or 1.0,
+                    )
                 fig.update_yaxes(
                     title=(
                         (group["y_title"] or LABELS.get("rho_app", "Apparent resistivity"))
@@ -5529,7 +5546,7 @@ def create_obs_curves_sections_plotly(
                     title_font_size=font_size,
                     row=row,
                     col=col,
-                    **_OBSERVED_FRAME,
+                    **frame_kwargs,
                     **y_axis_kwargs,
                 )
 
