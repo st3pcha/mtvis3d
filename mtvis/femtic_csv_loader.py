@@ -152,13 +152,16 @@ def load_femtic_result_csvs(
         scale = _SI_TO_INTERNAL_IMPEDANCE if is_impedance else 1.0
         try:
             for c, name in enumerate(components):
-                # FEMTIC masks a component with SD = -1 (values are placeholders).
-                if float(parts[sd_base + 2 * c]) < 0.0:
-                    continue
+                # FEMTIC masks an observed component with SD = -1 (placeholder
+                # values); the model response there is real but has no error.
+                error = float(parts[sd_base + 2 * c]) * scale
+                if error < 0.0:
+                    if which == "obs":
+                        continue
+                    error = 0.0
                 real = float(parts[base + 2 * c]) * scale
                 # FEMTIC "-" wave sign -> internal "+": flip imaginary part.
                 imag = -float(parts[base + 2 * c + 1]) * scale
-                error = float(parts[sd_base + 2 * c]) * scale
                 _assign_component(
                     freq_data,
                     ComponentData(period=period, component=Component(name),
