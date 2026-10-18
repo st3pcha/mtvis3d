@@ -1,5 +1,6 @@
 from dash import dcc, html
 import dash_mantine_components as dmc
+from dash_iconify import DashIconify
 
 from mtvis.layout.main_layout import _clip_bounds_grid
 from mtvis.layout.pseudo_section_tab_layout import _SETTINGS_PANEL_WIDTH, _section_title
@@ -30,7 +31,36 @@ def _png_config(filename):
             "height": None,
             "scale": 4,
         },
+        "modeBarButtonsToRemove": ["select2d", "lasso2d"],
     }
+
+
+def _png_export_row(prefix):
+    """«Сохранить PNG» under a figure, as on the «Визуализация» tab."""
+    return dmc.Group(
+        [
+            dmc.Button(
+                "Сохранить PNG",
+                id=f"{prefix}-png-button",
+                variant="default",
+                className="vis-secondary-btn",
+                size="xs",
+                leftSection=DashIconify(icon="tabler:photo-down", width=16),
+            ),
+            dmc.Text("Разрешение", size="sm", c="dimmed"),
+            dmc.SegmentedControl(
+                id=f"{prefix}-png-scale",
+                data=[{"label": f"×{factor}", "value": str(factor)} for factor in (1, 2, 3, 4)],
+                value="3",
+                size="xs",
+            ),
+        ],
+        id=f"{prefix}-png-row",
+        style=_HIDDEN,
+        gap="sm",
+        align="center",
+        mt=4,
+    )
 
 
 def _segmented(component_id, value, options):
@@ -309,7 +339,7 @@ def _rms_settings():
                             ),
                             span=6,
                         ),
-                        dmc.GridCol(_number("inversion-rms-font-size", "Размер шрифта, px", 12, 6, 40, 1), span=6),
+                        dmc.GridCol(_number("inversion-rms-font-size", "Размер шрифта, px", 14, 6, 40, 1), span=6),
                         dmc.GridCol(_number("inversion-rms-figure-width", "Ширина рисунка, %", 100, 20, 100, 5), span=6),
                         dmc.GridCol(
                             _number("inversion-rms-figure-height", "Высота графиков, px", 400, 200, 4000, 20),
@@ -374,6 +404,7 @@ def build_nrms_tab_layout():
                 style=_HIDDEN,
                 config=_png_config("mt_inversion_rms_map"),
             ),
+            _png_export_row("inversion-rms-map"),
             dcc.Graph(
                 id="inversion-rms-side-graph",
                 figure={},
@@ -381,6 +412,7 @@ def build_nrms_tab_layout():
                 style=_HIDDEN,
                 config=_png_config("mt_inversion_rms_panels"),
             ),
+            _png_export_row("inversion-rms-side"),
         ],
         style={"containerType": "inline-size"},
     )
