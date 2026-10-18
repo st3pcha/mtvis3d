@@ -630,6 +630,7 @@ def register_analysis_callbacks(
                             figure=fig,
                             responsive=True,
                             config={
+                                "modeBarButtonsToRemove": ["select2d", "lasso2d"],
                                 "toImageButtonOptions": {
                                     "format": "png",
                                     "filename": "profile_heatmap",
@@ -928,6 +929,7 @@ def register_analysis_callbacks(
                     "height": f"{fig_pseudo_section.layout.height}px",
                 },
                 config={
+                    "modeBarButtonsToRemove": ["select2d", "lasso2d"],
                     "toImageButtonOptions": {
                         "format": "png",
                         "filename": "mt_pseudo_sections_combined",
@@ -1220,6 +1222,7 @@ def register_analysis_callbacks(
                     [
                         _observed_curve_header(fig_pseudo_section),
                         dcc.Graph(
+                            id="observed-curves-graph",
                             figure=fig_pseudo_section,
                             responsive=True,
                             style={
@@ -1229,6 +1232,7 @@ def register_analysis_callbacks(
                                 "marginRight": "auto",
                             },
                             config={
+                                "modeBarButtonsToRemove": ["select2d", "lasso2d"],
                                 "toImageButtonOptions": {
                                     "format": "png",
                                     "filename": "mt_observed_section",
@@ -1246,6 +1250,14 @@ def register_analysis_callbacks(
 
         except Exception as error:
             return dmc.Alert(f"❌ Ошибка: {str(error)}", color="red"), False
+
+    @app.callback(
+        Output("observed-curves-png-row", "style"),
+        Input("observed-curves-section", "children"),
+    )
+    def update_observed_curves_png_row(children):
+        # Built curves come as a Div (header + graph); hints and errors do not.
+        return _visible_style(isinstance(children, dict) and children.get("type") == "Div")
 
     @app.callback(
         [
@@ -1571,6 +1583,7 @@ def register_analysis_callbacks(
         ("inversion-rms-map", "mt_inversion_rms_map"),
         ("inversion-rms-side", "mt_inversion_rms_panels"),
         ("nlcg-log", "convergence_history"),
+        ("observed-curves", "mt_observed_section"),
     ):
         app.clientside_callback(
             """

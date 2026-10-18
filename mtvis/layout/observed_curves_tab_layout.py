@@ -1,7 +1,7 @@
 from dash import dcc, html
 import dash_mantine_components as dmc
 
-from mtvis.layout.nrms_tab_layout import _HIDDEN, _captioned, _number, _segmented
+from mtvis.layout.nrms_tab_layout import _HIDDEN, _captioned, _number, _png_export_row, _segmented
 from mtvis.layout.pseudo_section_tab_layout import _SETTINGS_PANEL_WIDTH, _section_title
 
 def _bound_input(component_id, step, min_value=None):
@@ -315,6 +315,7 @@ def build_observed_curves_tab_layout():
     left_container = html.Div(
         [
             html.Div(id="observed-curves-section", style={"width": "100%"}),
+            _png_export_row("observed-curves"),
         ],
         id="observed-curves-tab-container-left",
         style={

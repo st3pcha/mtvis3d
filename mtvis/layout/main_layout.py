@@ -1712,7 +1712,7 @@ def build_app_layout(
                                                                 figure=create_empty_edi_map_figure("Загрузите .edi файлы для отображения положения станций", map_style="carto-voyager",
                                                                 ),
                                                                 style={"width": "100%", "height": "360px"},
-                                                                config={"displaylogo": False, "toImageButtonOptions": {"format": "png", "filename": "MT_locations_map", "scale": 6}},
+                                                                config={"displaylogo": False, "modeBarButtonsToRemove": ["select2d", "lasso2d"], "toImageButtonOptions": {"format": "png", "filename": "MT_locations_map", "scale": 6}},
                                                             ),
                                                         ],
                                                     ),
