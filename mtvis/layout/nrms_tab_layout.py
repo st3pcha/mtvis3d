@@ -3,6 +3,7 @@ import dash_mantine_components as dmc
 
 from mtvis.layout.main_layout import _clip_bounds_grid
 from mtvis.layout.pseudo_section_tab_layout import _SETTINGS_PANEL_WIDTH, _section_title
+from mtvis.sections_plotting import SLICE_FONT_FAMILY_DEFAULT, SLICE_FONT_FAMILY_OPTIONS
 
 _RMS_COLORSCALES = [
     "Jet",
@@ -84,7 +85,7 @@ def _rms_settings():
                 dmc.Select(
                     id="inversion-rms-map-render-mode",
                     label="Вид",
-                    value="offset_symbols",
+                    value="component_bubble_maps",
                     data=[
                         {"value": "offset_symbols", "label": "Компоненты рядом"},
                         {"value": "component_bubbles", "label": "Одна компонента"},
@@ -157,19 +158,20 @@ def _rms_settings():
                         ),
                     ],
                     id="inversion-rms-map-symbol-settings",
+                    style=_HIDDEN,
                     gutter="md",
                 ),
                 dmc.Grid(
                     [
                         dmc.GridCol(
-                            _number("inversion-rms-map-bubble-radius", "Радиус круга, px", 12, 2, 120, 1),
+                            _number("inversion-rms-map-bubble-radius", "Радиус круга, px", 5, 2, 120, 1),
                             span=6,
                         ),
                         dmc.GridCol(
                             _number(
                                 "inversion-rms-map-bubble-opacity",
                                 "Непрозрачность",
-                                1,
+                                0.8,
                                 0.05,
                                 1,
                                 0.05,
@@ -191,7 +193,6 @@ def _rms_settings():
                         ),
                     ],
                     id="inversion-rms-map-bubble-settings",
-                    style=_HIDDEN,
                     gutter="md",
                 ),
                 dmc.Checkbox(
@@ -287,7 +288,7 @@ def _rms_settings():
                                 _segmented(
                                     "inversion-rms-summary-mode",
                                     "summary",
-                                    [("summary", "Z и типпер"), ("components", "Компоненты")],
+                                    [("summary", "Z и W"), ("components", "Компоненты")],
                                 ),
                             ),
                         ],
@@ -295,7 +296,28 @@ def _rms_settings():
                 ),
                 dmc.Divider(),
                 _section_title("Оформление"),
-                _figure_size_grid("inversion-rms", 860, (320, 4000)),
+                dmc.Grid(
+                    [
+                        dmc.GridCol(
+                            dmc.Select(
+                                id="inversion-rms-font-family",
+                                label="Шрифт",
+                                value=SLICE_FONT_FAMILY_DEFAULT,
+                                data=[dict(option) for option in SLICE_FONT_FAMILY_OPTIONS],
+                                clearable=False,
+                                allowDeselect=False,
+                            ),
+                            span=6,
+                        ),
+                        dmc.GridCol(_number("inversion-rms-font-size", "Размер шрифта, px", 12, 6, 40, 1), span=6),
+                        dmc.GridCol(_number("inversion-rms-figure-width", "Ширина рисунка, %", 100, 20, 100, 5), span=6),
+                        dmc.GridCol(
+                            _number("inversion-rms-figure-height", "Высота графиков, px", 400, 200, 4000, 20),
+                            span=6,
+                        ),
+                    ],
+                    gutter="md",
+                ),
                 _captioned(
                     "Запись степеней",
                     _segmented(
@@ -346,33 +368,21 @@ def build_nrms_tab_layout():
         children=[
             html.Div(id="rms-analysis-message", style={"width": "100%"}),
             dcc.Graph(
-                id="inversion-rms-graph",
+                id="inversion-rms-map-graph",
                 figure={},
                 responsive=True,
                 style=_HIDDEN,
-                config=_png_config("mt_inversion_rms"),
+                config=_png_config("mt_inversion_rms_map"),
             ),
-            html.Div(
-                [
-                    dcc.Graph(
-                        id="inversion-rms-map-graph",
-                        figure={},
-                        responsive=True,
-                        style=_HIDDEN,
-                        config=_png_config("mt_inversion_rms_map"),
-                    ),
-                    dcc.Graph(
-                        id="inversion-rms-side-graph",
-                        figure={},
-                        responsive=True,
-                        style=_HIDDEN,
-                        config=_png_config("mt_inversion_rms_panels"),
-                    ),
-                ],
-                id="inversion-rms-split-graphs",
+            dcc.Graph(
+                id="inversion-rms-side-graph",
+                figure={},
+                responsive=True,
                 style=_HIDDEN,
+                config=_png_config("mt_inversion_rms_panels"),
             ),
         ],
+        style={"containerType": "inline-size"},
     )
     convergence_figure = html.Div(
         id="nrms-convergence-figure",

@@ -1331,7 +1331,8 @@ def register_analysis_callbacks(
     def switch_nrms_view(view):
         show_convergence = view == "convergence"
         return (
-            _visible_style(not show_convergence),
+            # The nRMS map height is computed from this block's width (cqw units).
+            {**_visible_style(not show_convergence), "containerType": "inline-size"},
             _visible_style(not show_convergence),
             _visible_style(show_convergence),
             _visible_style(show_convergence),
@@ -1425,11 +1426,22 @@ def register_analysis_callbacks(
             selected = values[index]
         return options, selected, len(values)
 
+    def _rms_map_graph_style(map_fig, width_percent):
+        size = ((map_fig.to_dict().get("layout") or {}).get("meta") or {}).get("rmsMapSize")
+        slope, offset = float(size["a"]), float(size["b"])
+        # Height follows the width (equal x/y scale, no empty margins); a map taller
+        # than the window gets narrower instead. cqw: the figures block width.
+        width = f"min({width_percent}cqw, (100vh - 70px - ({offset:.1f}px)) / {slope:.6f})"
+        return {
+            "width": width,
+            "height": f"calc({width} * {slope:.6f} + ({offset:.1f}px))",
+            "minHeight": "240px",
+            "marginLeft": "auto",
+            "marginRight": "auto",
+        }
+
     @app.callback(
         Output("rms-analysis-message", "children"),
-        Output("inversion-rms-graph", "figure"),
-        Output("inversion-rms-graph", "style"),
-        Output("inversion-rms-split-graphs", "style"),
         Output("inversion-rms-map-graph", "figure"),
         Output("inversion-rms-map-graph", "style"),
         Output("inversion-rms-side-graph", "figure"),
@@ -1457,9 +1469,10 @@ def register_analysis_callbacks(
             Input("inversion-rms-map-bubble-radius", "value"),
             Input("inversion-rms-map-bubble-opacity", "value"),
             Input("inversion-rms-map-bubble-line-width", "value"),
+            Input("inversion-rms-font-family", "value"),
+            Input("inversion-rms-font-size", "value"),
         ],
         [
-            State("inversion-rms-graph", "figure"),
             State("inversion-rms-map-graph", "figure"),
             State("inversion-rms-side-graph", "figure"),
         ],
@@ -1487,159 +1500,79 @@ def register_analysis_callbacks(
         map_bubble_radius,
         map_bubble_opacity,
         map_bubble_line_width,
-        current_fig,
+        font_family,
+        font_size,
         current_map_fig,
         current_side_fig,
     ):
-        hidden_graph_style = {"display": "none"}
-        hidden_split_style = {"display": "none"}
+        hidden = {"display": "none"}
+        cleared = ("", {}, hidden, {}, hidden)
         has_existing_figure = any(
             isinstance(figure, dict) and bool(figure.get("data"))
-            for figure in (current_fig, current_map_fig, current_side_fig)
+            for figure in (current_map_fig, current_side_fig)
         )
         if active_tab != "nrms":
             if ctx.triggered_id == "loaded-data-version":
-                return "", {}, hidden_graph_style, hidden_split_style, {}, hidden_graph_style, {}, hidden_graph_style
-            return no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update
+                return cleared
+            return no_update, no_update, no_update, no_update, no_update
         if ctx.triggered_id == "main-tabs" and has_existing_figure:
-            return no_update, no_update, no_update, no_update, no_update, no_update, no_update, no_update
+            return no_update, no_update, no_update, no_update, no_update
 
         state = get_runtime_state()
         obs_data = state["obs_data"]
         model_data = state["model_data"]
         if obs_data is None or not getattr(obs_data, "stations", None):
-            return dmc.Alert("Загрузите obs.dat для построения nRMS", color="gray"), {}, hidden_graph_style, hidden_split_style, {}, hidden_graph_style, {}, hidden_graph_style
+            return (dmc.Alert("Загрузите obs.dat для построения nRMS", color="gray"), *cleared[1:])
         if model_data is None or not getattr(model_data, "stations", None):
-            return dmc.Alert("Загрузите model.dat для построения nRMS", color="gray"), {}, hidden_graph_style, hidden_split_style, {}, hidden_graph_style, {}, hidden_graph_style
+            return (dmc.Alert("Загрузите model.dat для построения nRMS", color="gray"), *cleared[1:])
 
+        selected_panels = panels or ["map", "period", "station"]
+        chart_panels = [panel for panel in selected_panels if panel in {"period", "station"}]
+        graph_width = _percent_value(figure_width)
+        figure_kwargs = dict(
+            rms_min=rms_min,
+            rms_max=rms_max,
+            show_station_labels=show_station_labels,
+            figure_height=figure_height,
+            map_symbol_size=map_symbol_size,
+            map_symbol_spacing=map_symbol_spacing,
+            colorscale=colorscale,
+            exponent_format=exponent_format,
+            station_summary_mode=summary_mode,
+            map_period_mode=map_period_mode,
+            map_period=map_period,
+            map_period_index=map_period_index,
+            period_aggregation=period_aggregation,
+            map_render_mode=map_render_mode,
+            map_component=map_component,
+            map_bubble_radius=map_bubble_radius,
+            map_bubble_opacity=map_bubble_opacity,
+            map_bubble_line_width=map_bubble_line_width,
+            font_family=font_family,
+            font_size=font_size,
+        )
         try:
-            selected_panels = panels or ["map", "period", "station"]
-            split_side_panels = [panel for panel in selected_panels if panel in {"period", "station"}]
-            use_split_graphs = (
-                map_render_mode == "component_bubble_maps"
-                and "map" in selected_panels
-                and bool(split_side_panels)
-            )
-            graph_width = _percent_value(figure_width)
-            graph_height = _figure_height_px(figure_height, default=860)
-            if use_split_graphs:
-                map_fig = create_inversion_rms_plotly(
-                    obs_data,
-                    model_data,
-                    rms_min=rms_min,
-                    rms_max=rms_max,
-                    show_station_labels=show_station_labels,
-                    figure_height=figure_height,
-                    map_symbol_size=map_symbol_size,
-                    map_symbol_spacing=map_symbol_spacing,
-                    colorscale=colorscale,
-                    selected_panels=["map"],
-                    exponent_format=exponent_format,
-                    station_summary_mode=summary_mode,
-                    map_period_mode=map_period_mode,
-                    map_period=map_period,
-                    map_period_index=map_period_index,
-                    period_aggregation=period_aggregation,
-                    map_render_mode=map_render_mode,
-                    map_component=map_component,
-                    map_bubble_radius=map_bubble_radius,
-                    map_bubble_opacity=map_bubble_opacity,
-                    map_bubble_line_width=map_bubble_line_width,
-                )
-                side_fig = create_inversion_rms_plotly(
-                    obs_data,
-                    model_data,
-                    rms_min=rms_min,
-                    rms_max=rms_max,
-                    show_station_labels=show_station_labels,
-                    figure_height=figure_height,
-                    map_symbol_size=map_symbol_size,
-                    map_symbol_spacing=map_symbol_spacing,
-                    colorscale=colorscale,
-                    selected_panels=split_side_panels,
-                    exponent_format=exponent_format,
-                    station_summary_mode=summary_mode,
-                    map_period_mode=map_period_mode,
-                    map_period=map_period,
-                    map_period_index=map_period_index,
-                    period_aggregation=period_aggregation,
-                    map_render_mode="offset_symbols",
-                    map_component=map_component,
-                    map_bubble_radius=map_bubble_radius,
-                    map_bubble_opacity=map_bubble_opacity,
-                    map_bubble_line_width=map_bubble_line_width,
-                )
-                if map_fig is None or side_fig is None:
-                    return dmc.Alert("❌ Не удалось рассчитать RMS для совпадающих станций", color="red"), {}, hidden_graph_style, hidden_split_style, {}, hidden_graph_style, {}, hidden_graph_style
-                split_style = {
+            map_fig, map_style = {}, hidden
+            if "map" in selected_panels:
+                map_fig = create_inversion_rms_plotly(obs_data, model_data, selected_panels=["map"], **figure_kwargs)
+                if map_fig is None:
+                    return (dmc.Alert("❌ Не удалось рассчитать RMS для совпадающих станций", color="red"), *cleared[1:])
+                map_style = _rms_map_graph_style(map_fig, graph_width)
+            side_fig, side_style = {}, hidden
+            if chart_panels:
+                side_fig = create_inversion_rms_plotly(obs_data, model_data, selected_panels=chart_panels, **figure_kwargs)
+                if side_fig is None:
+                    return (dmc.Alert("❌ Не удалось рассчитать RMS для совпадающих станций", color="red"), *cleared[1:])
+                side_style = {
                     "width": f"{graph_width}%",
-                    "display": "flex",
-                    "gap": "18px",
-                    "alignItems": "stretch",
+                    "height": f"{_figure_height_px(figure_height, default=400, minimum=200)}px",
                     "marginLeft": "auto",
                     "marginRight": "auto",
+                    "marginTop": "12px",
                 }
-                map_graph_style = {
-                    "width": "60%",
-                    "height": f"{graph_height}px",
-                }
-                side_graph_style = {
-                    "width": "40%",
-                    "height": f"{graph_height}px",
-                }
-                return (
-                    "",
-                    {},
-                    hidden_graph_style,
-                    split_style,
-                    map_fig,
-                    map_graph_style,
-                    side_fig,
-                    side_graph_style,
-                )
-
-            fig = create_inversion_rms_plotly(
-                obs_data,
-                model_data,
-                rms_min=rms_min,
-                rms_max=rms_max,
-                show_station_labels=show_station_labels,
-                figure_height=figure_height,
-                map_symbol_size=map_symbol_size,
-                map_symbol_spacing=map_symbol_spacing,
-                colorscale=colorscale,
-                selected_panels=panels,
-                exponent_format=exponent_format,
-                station_summary_mode=summary_mode,
-                map_period_mode=map_period_mode,
-                map_period=map_period,
-                map_period_index=map_period_index,
-                period_aggregation=period_aggregation,
-                map_render_mode=map_render_mode,
-                map_component=map_component,
-                map_bubble_radius=map_bubble_radius,
-                map_bubble_opacity=map_bubble_opacity,
-                map_bubble_line_width=map_bubble_line_width,
-            )
-            if fig is None:
-                return dmc.Alert("❌ Не удалось рассчитать RMS для совпадающих станций", color="red"), {}, hidden_graph_style, hidden_split_style, {}, hidden_graph_style, {}, hidden_graph_style
-            return (
-                "",
-                fig,
-                {
-                    "width": f"{graph_width}%",
-                    "height": f"{graph_height}px",
-                    "marginLeft": "auto",
-                    "marginRight": "auto",
-                },
-                hidden_split_style,
-                {},
-                hidden_graph_style,
-                {},
-                hidden_graph_style,
-            )
+            return "", map_fig, map_style, side_fig, side_style
         except Exception as error:
-            return dmc.Alert(f"❌ Ошибка RMS: {str(error)}", color="red"), {}, hidden_graph_style, hidden_split_style, {}, hidden_graph_style, {}, hidden_graph_style
+            return (dmc.Alert(f"❌ Ошибка RMS: {str(error)}", color="red"), *cleared[1:])
 
     @app.callback(
         Output("nlcg-log-section", "children"),

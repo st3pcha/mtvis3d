@@ -5,6 +5,7 @@ import traceback
 from typing import Any, NamedTuple
 
 import numpy as np
+import plotly.colors as plotly_colors
 import plotly.graph_objects as go
 import pyvista as pv
 import vtk
@@ -4685,11 +4686,12 @@ def _format_plain_number(value: float) -> str:
     return f"{number:.6g}"
 
 
-def _legend_annotation(items: list[tuple[str, str]], *, font_size: int = 12) -> str:
+def _legend_annotation(items: list[tuple[str, str]], *, font_size: float = 12) -> str:
     parts = []
     for label, color in items:
         parts.append(
-            "<span style='font-size:16px;color:{color}'>■</span> {label}".format(
+            "<span style='font-size:{size}px;color:{color}'>■</span> {label}".format(
+                size=round(font_size * 4 / 3),
                 color=color,
                 label=label,
             )
@@ -4710,35 +4712,30 @@ def _subplot_domain_refs(fig: go.Figure, row: int, col: int) -> tuple[str, str]:
     return _axis_domain_ref(subplot.xaxis.plotly_name), _axis_domain_ref(subplot.yaxis.plotly_name)
 
 
-def _subplot_colorbar_x(fig: go.Figure, row: int, col: int) -> float:
-    subplot = fig.get_subplot(row, col)
-    x_domain = subplot.xaxis.domain
-    if x_domain[1] < 0.9:
-        return min(float(x_domain[1]) + 0.015, 0.98)
-    return 1.02
-
-
 def _add_subplot_legend_annotation(
     fig: go.Figure,
     row: int,
     col: int,
     items: list[tuple[str, str]],
+    *,
+    font_size: float = 12,
 ):
+    """Colour key above the subplot title."""
     if not items:
         return
     xref, yref = _subplot_domain_refs(fig, row, col)
     fig.add_annotation(
-        text=_legend_annotation(items),
+        text=_legend_annotation(items, font_size=font_size),
         x=0,
-        y=1.16,
+        y=1,
         xref=xref,
         yref=yref,
+        yshift=round(1.6 * font_size + 6),
         showarrow=False,
         align="left",
         xanchor="left",
         yanchor="bottom",
-        font=dict(size=12),
-        bgcolor="rgba(255,255,255,0.88)",
+        font=dict(size=font_size),
     )
 
 
@@ -5783,7 +5780,7 @@ _RMS_COMPONENTS = [
 ]
 _RMS_TF_SUMMARY_COLORS = {
     "Z": "#0f766e",
-    "Типпер": "#e11d48",
+    "W": "#e11d48",
 }
 _RMS_MAP_RENDER_MODES = {"offset_symbols", "component_bubbles", "component_bubble_maps"}
 
@@ -5825,113 +5822,63 @@ def _rms_selected_panels(selected_panels: list[str] | None) -> list[str]:
     return panels or allowed
 
 
-def _rms_subplot_layout(
-    panels: list[str],
-    horizontal_spacing: float,
-    vertical_spacing: float,
-    map_render_mode: str = "offset_symbols",
-):
-    if "map" in panels and map_render_mode == "component_bubble_maps":
-        map_titles = [f"nRMS {label}" for _, label, _ in _RMS_COMPONENTS]
-        map_positions = {
-            f"map_{label}": (row, col)
-            for (_component, label, _color), (row, col) in zip(
-                _RMS_COMPONENTS,
-                [(1, 1), (1, 2), (1, 3), (2, 1), (2, 2), (2, 3)],
-            )
-        }
-        if panels == ["map"]:
-            return (
-                2,
-                3,
-                [[{"type": "xy"}, {"type": "xy"}, {"type": "xy"}], [{"type": "xy"}, {"type": "xy"}, {"type": "xy"}]],
-                map_positions,
-                map_titles,
-                0.01,
-                0.045,
-            )
-        other_panels = [panel for panel in panels if panel != "map"]
-        if len(other_panels) == 1:
-            other = other_panels[0]
-            other_title = "nRMS по периодам" if other == "period" else "nRMS по станциям"
-            return (
-                2,
-                4,
-                [
-                    [{"type": "xy"}, {"type": "xy"}, {"type": "xy"}, {"type": "xy", "rowspan": 2}],
-                    [{"type": "xy"}, {"type": "xy"}, {"type": "xy"}, None],
-                ],
-                {**map_positions, other: (1, 4)},
-                [*map_titles[:3], other_title, *map_titles[3:]],
-                0.008,
-                0.045,
-            )
-        if len(other_panels) == 2:
-            return (
-                2,
-                4,
-                [
-                    [{"type": "xy"}, {"type": "xy"}, {"type": "xy"}, {"type": "xy"}],
-                    [{"type": "xy"}, {"type": "xy"}, {"type": "xy"}, {"type": "xy"}],
-                ],
-                {**map_positions, "period": (1, 4), "station": (2, 4)},
-                [*map_titles[:3], "nRMS по периодам", *map_titles[3:], "nRMS по станциям"],
-                0.008,
-                0.045,
-            )
-
-    if panels == ["map", "period", "station"]:
-        return (
-            2,
-            2,
-            [[{"rowspan": 2}, {"type": "xy"}], [None, {"type": "xy"}]],
-            {"map": (1, 1), "period": (1, 2), "station": (2, 2)},
-            ["Карта nRMS", "nRMS по периодам", "nRMS по станциям"],
-            horizontal_spacing,
-            vertical_spacing,
-        )
-    if len(panels) == 1:
-        titles = {
-            "map": "Карта nRMS",
-            "period": "nRMS по периодам",
-            "station": "nRMS по станциям",
-        }
-        return 1, 1, [[{"type": "xy"}]], {panels[0]: (1, 1)}, [titles[panels[0]]], 0.05, 0.05
-    if "map" in panels:
-        other = next(panel for panel in panels if panel != "map")
-        titles = ["Карта nRMS", "nRMS по периодам" if other == "period" else "nRMS по станциям"]
-        return (
-            1,
-            2,
-            [[{"type": "xy"}, {"type": "xy"}]],
-            {"map": (1, 1), other: (1, 2)},
-            titles,
-            horizontal_spacing,
-            0.05,
-        )
-    return (
-        2,
-        1,
-        [[{"type": "xy"}], [{"type": "xy"}]],
-        {panels[0]: (1, 1), panels[1]: (2, 1)},
-        ["nRMS по периодам", "nRMS по станциям"],
-        0.05,
-        vertical_spacing,
-    )
+# The component maps take the grid whose figure height / width is closest to this.
+_RMS_MAP_TARGET_ASPECT = 0.55
+# Gaps between the component maps, as fractions of the plot area.
+_RMS_MAP_GRID_SPACING = (0.012, 0.03)
 
 
-def _rms_vertical_spacing(
-    panels: list[str],
-    period_aggregation: str,
-    figure_height: int,
-    vertical_spacing: float,
-) -> float:
-    if period_aggregation != "period" or "period" not in panels or "station" not in panels:
-        return vertical_spacing
+def _rms_map_grid(count: int, cell_aspect: float) -> tuple[int, int]:
+    """Rows and columns of the component maps: a wide survey gets more rows, a tall one more columns."""
+    count = max(int(count), 1)
+    best, best_error = (1, count), np.inf
+    for rows in range(1, count + 1):
+        cols = int(np.ceil(count / rows))
+        if (rows - 1) * cols >= count:
+            continue
+        error = abs(np.log(rows * cell_aspect / cols / _RMS_MAP_TARGET_ASPECT))
+        if error < best_error:
+            best, best_error = (rows, cols), error
+    return best
 
-    plot_area_height = max(float(figure_height) - 250.0, 220.0)
-    spacing_for_period_labels = 165.0 / plot_area_height
-    return min(0.46, max(vertical_spacing, spacing_for_period_labels))
+
+def _rms_colorscale(name: str, opacity: float) -> Any:
+    """The palette with the circle opacity built in, so the colour bar fades the same way."""
+    if opacity >= 1.0:
+        return name
+    try:
+        scale = plotly_colors.get_colorscale(name)
+    except Exception:
+        return name
+    rgb_colors = plotly_colors.convert_colors_to_same_type([color for _position, color in scale], "rgb")[0]
+    return [
+        [position, "rgba({:.0f},{:.0f},{:.0f},{:.3g})".format(*plotly_colors.unlabel_rgb(color), opacity)]
+        for (position, _color), color in zip(scale, rgb_colors)
+    ]
+
+
+def _rms_badge_text(label: str) -> str:
+    return f"{label[0]}<sub>{label[1:].lower()}</sub>"
+
+
+def _format_rms_title_period(period: float) -> str:
+    text = f"{period:.3g}"
+    return _format_plain_number(float(text)) if "e" in text else text
+
+
+def _rms_map_period_title(
+    period_mode: str,
+    selected_period: float | None,
+    decade_periods: list[float] | None,
+) -> str:
+    if period_mode == "period" and selected_period is not None:
+        return f"Период {_format_rms_title_period(selected_period)} с"
+    if period_mode == "decade" and decade_periods:
+        low, high = min(decade_periods), max(decade_periods)
+        if _periods_match(low, high):
+            return f"Период {_format_rms_title_period(low)} с"
+        return f"Периоды {_format_rms_title_period(low)} – {_format_rms_title_period(high)} с"
+    return ""
 
 
 def _rms_period_groups(periods: list[float], aggregation: str) -> list[tuple[str, list[float]]]:
@@ -5976,7 +5923,8 @@ def _format_rms_period_label(period: float, exponent_format: str) -> str:
     if exponent_format == "E":
         return f"{mantissa_text}E{exponent:+d}"
     if exponent_format == "power":
-        return f"10^{exponent}" if mantissa_text == "1" else f"{mantissa_text}*10^{exponent}"
+        power = f"10<sup>{exponent}</sup>"
+        return power if mantissa_text == "1" else f"{mantissa_text}·{power}"
     if exponent_format == "SI":
         si_prefixes = {
             -12: "p",
@@ -6013,7 +5961,7 @@ def create_inversion_rms_plotly(
     rms_min: float = 0.0,
     rms_max: float = 5.0,
     show_station_labels: bool = True,
-    figure_height: int | float = 860,
+    figure_height: int | float = 400,
     map_symbol_size: int | float = 12,
     map_symbol_spacing: int | float = 1.0,
     colorscale: str = "Jet",
@@ -6024,16 +5972,19 @@ def create_inversion_rms_plotly(
     map_period: Any = None,
     map_period_index: int | float | None = None,
     period_aggregation: str = "decade",
-    map_render_mode: str = "offset_symbols",
+    map_render_mode: str = "component_bubble_maps",
     map_component: str = "Zxy",
-    map_bubble_radius: int | float = 22,
-    map_bubble_opacity: int | float = 0.75,
+    map_bubble_radius: int | float = 5,
+    map_bubble_opacity: int | float = 0.8,
     map_bubble_line_width: int | float = 0.7,
-    # Room for the map colour bar next to the bar charts.
-    horizontal_spacing: int | float = 0.18,
-    vertical_spacing: int | float = 0.22,
+    font_size: int | float = 12,
+    font_family: str | None = None,
 ):
-    """Build a Plotly RMS summary similar in purpose to mtpy Residual.plot_rms."""
+    """Build the nRMS map figure (panels ["map"]) or the bar charts figure ("period", "station").
+
+    The map figure carries ``layout.meta["rmsMapSize"] = {"a", "b"}``: at a width of W px
+    its height is a * W + b px, which keeps the x and y scales equal without empty space.
+    """
     if obs_data is None or model_data is None:
         return None
     match_result = match_station_pairs_by_xy(model_data.stations, obs_data.stations)
@@ -6042,21 +5993,22 @@ def create_inversion_rms_plotly(
 
     rms_min = _coerce_float(rms_min, 0.0, 0.0, 1000.0)
     rms_max = _coerce_float(rms_max, 5.0, rms_min + 0.1, 1000.0)
-    figure_height = _coerce_int(figure_height, 860, 320, 4000)
+    figure_height = _coerce_int(figure_height, 400, 200, 4000)
     map_symbol_size = _coerce_float(map_symbol_size, 12.0, 2.0, 80.0)
     map_symbol_spacing = _coerce_float(map_symbol_spacing, 1.0, 0.0, 20.0)
-    horizontal_spacing = _coerce_float(horizontal_spacing, 0.18, 0.01, 0.5)
-    vertical_spacing = _coerce_float(vertical_spacing, 0.22, 0.01, 0.5)
     exponent_format = exponent_format if exponent_format in {"none", "E", "power", "SI", "B"} else "power"
-    map_render_mode = map_render_mode if map_render_mode in _RMS_MAP_RENDER_MODES else "offset_symbols"
+    map_render_mode = map_render_mode if map_render_mode in _RMS_MAP_RENDER_MODES else "component_bubble_maps"
     component_labels = {label for _, label, _ in _RMS_COMPONENTS}
     map_component = map_component if map_component in component_labels else "Zxy"
-    map_bubble_radius = _coerce_float(map_bubble_radius, 22.0, 2.0, 120.0)
-    map_bubble_opacity = _coerce_float(map_bubble_opacity, 0.75, 0.05, 1.0)
+    map_bubble_radius = _coerce_float(map_bubble_radius, 5.0, 2.0, 120.0)
+    map_bubble_opacity = _coerce_float(map_bubble_opacity, 0.8, 0.05, 1.0)
     map_bubble_line_width = _coerce_float(map_bubble_line_width, 0.7, 0.0, 10.0)
+    font_size = _coerce_float(font_size, 12.0, 6.0, 40.0)
+    font_family = font_family if isinstance(font_family, str) and font_family.strip() else SLICE_FONT_FAMILY_DEFAULT
     colorscale = colorscale or "Jet"
     panels = _rms_selected_panels(selected_panels)
-    vertical_spacing = _rms_vertical_spacing(panels, period_aggregation, figure_height, vertical_spacing)
+    if "map" in panels and len(panels) > 1:
+        raise ValueError("The nRMS map and the bar charts are separate figures")
     ordered_obs_stations, _, _, _ = _ordered_profile_stations(obs_data)
     model_by_obs_id = {id(pair.obs_station): pair.model_station for pair in match_result.pairs}
     ordered_model_stations = [
@@ -6094,6 +6046,46 @@ def create_inversion_rms_plotly(
         station_z_values.append(_aggregate_rms(z_station_values))
         station_t_values.append(_aggregate_rms(t_station_values))
 
+    all_periods = _collapse_period_values(
+        [
+            period
+            for component_period_values in period_component_values.values()
+            for period in component_period_values
+        ]
+    )
+    axis_style = dict(showline=True, mirror=True, linecolor="#64748b")
+    grid_style = dict(showgrid=True, gridcolor="rgba(120,120,120,0.30)", griddash="dot")
+    figure_style = dict(
+        autosize=True,
+        font=dict(family=font_family, size=font_size, color=_SLICE_TEXT_COLOR),
+        hoverlabel=dict(font_family=font_family),
+        plot_bgcolor="white",
+        paper_bgcolor="white",
+        showlegend=False,
+        uirevision=f"nrms:{rms_min:.12g}:{rms_max:.12g}:{colorscale}",
+    )
+
+    if panels != ["map"]:
+        return _create_inversion_rms_charts(
+            panels,
+            all_periods=all_periods,
+            period_component_values=period_component_values,
+            station_labels=station_labels,
+            station_component_values=station_component_values,
+            station_z_values=station_z_values,
+            station_t_values=station_t_values,
+            station_summary_mode=station_summary_mode,
+            period_aggregation=period_aggregation,
+            exponent_format=exponent_format,
+            rms_min=rms_min,
+            rms_max=rms_max,
+            figure_height=figure_height,
+            font_size=font_size,
+            axis_style=axis_style,
+            grid_style=grid_style,
+            figure_style=figure_style,
+        )
+
     coords = np.asarray(
         [
             [float(getattr(obs_station, "lon", np.nan)), float(getattr(obs_station, "lat", np.nan))]
@@ -6109,11 +6101,11 @@ def create_inversion_rms_plotly(
             ],
             dtype=float,
         )
-        x_title = "X"
-        y_title = "Y"
+        x_title = "Расстояние, км"
+        y_title = "Расстояние, км"
     else:
-        x_title = "Longitude"
-        y_title = "Latitude"
+        x_title = "Долгота, °"
+        y_title = "Широта, °"
 
     ranges = np.nanmax(coords, axis=0) - np.nanmin(coords, axis=0)
     base_offset = max(float(np.nanmax(ranges)) * 0.015, 0.001)
@@ -6121,30 +6113,6 @@ def create_inversion_rms_plotly(
     label_offset = max(offset, base_offset)
     offsets = [(-0.5, 1.0), (0.5, 1.0), (-0.5, 0.0), (0.5, 0.0), (-0.5, -1.0), (0.5, -1.0)]
 
-    rows, cols, specs, panel_positions, titles, h_space, v_space = _rms_subplot_layout(
-        panels,
-        horizontal_spacing,
-        vertical_spacing,
-        map_render_mode,
-    )
-    column_widths = [1, 1, 1, 3] if map_render_mode == "component_bubble_maps" and cols == 4 else None
-    fig = make_subplots(
-        rows=rows,
-        cols=cols,
-        specs=specs,
-        subplot_titles=titles,
-        horizontal_spacing=h_space,
-        vertical_spacing=v_space,
-        column_widths=column_widths,
-    )
-
-    all_periods = _collapse_period_values(
-        [
-            period
-            for component_period_values in period_component_values.values()
-            for period in component_period_values
-        ]
-    )
     selected_period = _coerce_period(map_period)
     if selected_period is None and all_periods:
         try:
@@ -6205,215 +6173,273 @@ def create_inversion_rms_plotly(
             )
         return np.asarray(station_component_values[label], dtype=float)
 
-    map_slots = {
-        label: panel_positions[f"map_{label}"]
-        for _component, label, _color in _RMS_COMPONENTS
-        if f"map_{label}" in panel_positions
-    }
-    map_axes = list(map_slots.values()) or ([panel_positions["map"]] if "map" in panel_positions else [])
+    x_min, y_min = np.nanmin(coords, axis=0)
+    x_max, y_max = np.nanmax(coords, axis=0)
+    map_pad = max(float(np.nanmax(ranges)) * 0.08, base_offset * 2.0, 1e-6)
+    x_range = [float(x_min - map_pad), float(x_max + map_pad)]
+    y_range = [float(y_min - map_pad), float(y_max + map_pad)]
+    cell_aspect = (y_range[1] - y_range[0]) / (x_range[1] - x_range[0])
 
-    if map_axes:
-        x_min, y_min = np.nanmin(coords, axis=0)
-        x_max, y_max = np.nanmax(coords, axis=0)
-        map_pad = max(float(np.nanmax(ranges)) * 0.08, base_offset * 2.0, 1e-6)
-        x_range = [float(x_min - map_pad), float(x_max + map_pad)]
-        y_range = [float(y_min - map_pad), float(y_max + map_pad)]
-        visible_station_mask = np.zeros(len(station_labels), dtype=bool)
+    is_grid = map_render_mode == "component_bubble_maps"
+    if is_grid:
+        map_labels = [label for _, label, _ in _RMS_COMPONENTS if _has_finite_values(map_values_for(label))]
+        rows, cols = _rms_map_grid(len(map_labels), cell_aspect)
+    elif map_render_mode == "component_bubbles":
+        map_labels = [map_component]
+        rows, cols = 1, 1
+    else:
+        map_labels = [label for _, label, _ in _RMS_COMPONENTS]
+        rows, cols = 1, 1
+    h_space = _RMS_MAP_GRID_SPACING[0] if cols > 1 else 0.0
+    v_space = _RMS_MAP_GRID_SPACING[1] if rows > 1 else 0.0
+    fig = make_subplots(rows=rows, cols=cols, horizontal_spacing=h_space, vertical_spacing=v_space)
 
-        def _finite_map_mask(values: Any) -> np.ndarray:
-            value_array = np.asarray(values, dtype=float)
-            if value_array.size != len(station_labels):
-                return np.zeros(len(station_labels), dtype=bool)
-            return np.isfinite(value_array)
+    def map_cell(index: int) -> tuple[int, int]:
+        return (index // cols + 1, index % cols + 1) if is_grid else (1, 1)
 
-        offset_symbol_colorbar_added = False
-        for comp_index, (_, label, _color) in enumerate(_RMS_COMPONENTS):
-            if map_render_mode != "offset_symbols":
-                continue
-            map_row, map_col = panel_positions["map"]
-            map_colorbar_x = _subplot_colorbar_x(fig, map_row, map_col)
-            # The map box keeps to the top of its slot (constrain="domain").
-            map_top = float(fig.get_subplot(map_row, map_col).yaxis.domain[1])
-            values = map_values_for(label)
-            if not _has_finite_values(values):
-                continue
-            finite_mask = _finite_map_mask(values)
-            visible_station_mask |= finite_mask
-            show_scale = not offset_symbol_colorbar_added
-            offset_symbol_colorbar_added = True
-            dx, dy = offsets[comp_index]
-            fig.add_trace(
-                go.Scatter(
-                    x=coords[finite_mask, 0] + dx * offset,
-                    y=coords[finite_mask, 1] + dy * offset,
-                    mode="markers",
-                    name=f"nRMS {label}",
-                    showlegend=False,
-                    legendgroup=f"nRMS {label}",
-                    marker=dict(
-                        symbol="square",
-                        size=map_symbol_size,
-                        color=np.asarray(values, dtype=float)[finite_mask],
-                        colorscale=colorscale,
-                        cauto=False,
-                        cmin=rms_min,
-                        cmax=rms_max,
-                        line=dict(color="black", width=0.7),
-                        colorbar=dict(
-                            title="nRMS",
-                            thickness=14,
-                            xpad=4,
-                            len=0.62 if "map" in panel_positions and len(panel_positions) == 1 else 0.45,
-                            y=map_top,
-                            yanchor="top",
-                            x=map_colorbar_x,
-                        )
-                        if show_scale
-                        else None,
-                        showscale=show_scale,
-                    ),
-                    hovertemplate=f"{label}<br>%{{text}}<br>nRMS=%{{marker.color:.3g}}<extra></extra>",
-                    text=np.asarray(station_labels, dtype=object)[finite_mask],
+    colorbar = dict(
+        title=dict(text="nRMS", side="top"),
+        thickness=14,
+        len=0.8 if is_grid else 0.7,
+        y=0.5,
+        yanchor="middle",
+        x=1.0,
+        xanchor="left",
+        xpad=12,
+        outlinewidth=0.6,
+        outlinecolor="#64748b",
+    )
+    bubble_colorscale = _rms_colorscale(colorscale, map_bubble_opacity)
+    visible_station_mask = np.zeros(len(station_labels), dtype=bool)
+    colorbar_added = False
+    for index, label in enumerate(map_labels):
+        values = map_values_for(label)
+        if not _has_finite_values(values):
+            continue
+        finite_mask = np.isfinite(values) if values.size == len(station_labels) else np.zeros(len(station_labels), dtype=bool)
+        visible_station_mask |= finite_mask
+        show_scale = not colorbar_added
+        colorbar_added = True
+        if map_render_mode == "offset_symbols":
+            dx, dy = offsets[[item for _, item, _ in _RMS_COMPONENTS].index(label)]
+            marker = dict(
+                symbol="square",
+                size=map_symbol_size,
+                colorscale=colorscale,
+                line=dict(color="black", width=0.7),
+            )
+            x_values = coords[finite_mask, 0] + dx * offset
+            y_values = coords[finite_mask, 1] + dy * offset
+        else:
+            marker = dict(
+                symbol="circle",
+                size=map_bubble_radius * 2.0,
+                colorscale=bubble_colorscale,
+                line=dict(color="black", width=map_bubble_line_width),
+            )
+            x_values = coords[finite_mask, 0]
+            y_values = coords[finite_mask, 1]
+        row, col = map_cell(index)
+        fig.add_trace(
+            go.Scatter(
+                x=x_values,
+                y=y_values,
+                mode="markers",
+                name=f"nRMS {label}",
+                showlegend=False,
+                marker=dict(
+                    **marker,
+                    color=values[finite_mask],
+                    cauto=False,
+                    cmin=rms_min,
+                    cmax=rms_max,
+                    colorbar=colorbar if show_scale else None,
+                    showscale=show_scale,
                 ),
-                row=map_row,
-                col=map_col,
+                hovertemplate=f"{label}<br>%{{text}}<br>nRMS=%{{marker.color:.3g}}<extra></extra>",
+                text=np.asarray(station_labels, dtype=object)[finite_mask],
+            ),
+            row=row,
+            col=col,
+        )
+        if map_render_mode != "offset_symbols":
+            xref, yref = _subplot_domain_refs(fig, row, col)
+            fig.add_annotation(
+                text=_rms_badge_text(label),
+                x=1,
+                y=1,
+                xref=xref,
+                yref=yref,
+                xanchor="right",
+                yanchor="top",
+                xshift=-5,
+                yshift=-5,
+                showarrow=False,
+                font=dict(size=font_size + 1),
+                bgcolor="rgba(255,255,255,0.75)",
+                bordercolor="rgba(100,116,139,0.55)",
+                borderwidth=0.6,
+                borderpad=3,
             )
 
-        if map_render_mode == "component_bubbles":
-            map_row, map_col = panel_positions["map"]
-            map_colorbar_x = _subplot_colorbar_x(fig, map_row, map_col)
-            map_top = float(fig.get_subplot(map_row, map_col).yaxis.domain[1])
-            values = map_values_for(map_component)
-            if _has_finite_values(values):
-                finite_mask = _finite_map_mask(values)
-                visible_station_mask |= finite_mask
-                fig.add_trace(
-                    go.Scatter(
-                        x=coords[finite_mask, 0],
-                        y=coords[finite_mask, 1],
-                        mode="markers",
-                        name=f"nRMS {map_component}",
-                        showlegend=False,
-                        marker=dict(
-                            symbol="circle",
-                            size=map_bubble_radius * 2.0,
-                            opacity=map_bubble_opacity,
-                            color=np.asarray(values, dtype=float)[finite_mask],
-                            colorscale=colorscale,
-                            cauto=False,
-                            cmin=rms_min,
-                            cmax=rms_max,
-                            line=dict(color="black", width=map_bubble_line_width),
-                            colorbar=dict(
-                                title="nRMS",
-                                thickness=14,
-                                xpad=4,
-                                len=0.62 if len(panel_positions) == 1 else 0.45,
-                                y=map_top,
-                                yanchor="top",
-                                x=map_colorbar_x,
-                            ),
-                            showscale=True,
-                        ),
-                        hovertemplate=f"{map_component}<br>%{{text}}<br>nRMS=%{{marker.color:.3g}}<extra></extra>",
-                        text=np.asarray(station_labels, dtype=object)[finite_mask],
-                    ),
-                    row=map_row,
-                    col=map_col,
-                )
-
-        if map_render_mode == "component_bubble_maps":
-            colorbar_row, colorbar_col = map_slots.get("Zyx", next(iter(map_slots.values())))
-            map_colorbar_x = _subplot_colorbar_x(fig, colorbar_row, colorbar_col)
-            colorbar_len = 0.44 if len(map_slots) > 1 else 0.62
-            bubble_map_colorbar_added = False
-            for comp_index, (_component, label, _color) in enumerate(_RMS_COMPONENTS):
-                map_row, map_col = map_slots[label]
-                values = map_values_for(label)
-                if not _has_finite_values(values):
-                    continue
-                finite_mask = _finite_map_mask(values)
-                visible_station_mask |= finite_mask
-                show_scale = not bubble_map_colorbar_added
-                bubble_map_colorbar_added = True
-                fig.add_trace(
-                    go.Scatter(
-                        x=coords[finite_mask, 0],
-                        y=coords[finite_mask, 1],
-                        mode="markers",
-                        name=f"nRMS {label}",
-                        showlegend=False,
-                        marker=dict(
-                            symbol="circle",
-                            size=map_bubble_radius * 2.0,
-                            opacity=map_bubble_opacity,
-                            color=np.asarray(values, dtype=float)[finite_mask],
-                            colorscale=colorscale,
-                            cauto=False,
-                            cmin=rms_min,
-                            cmax=rms_max,
-                            line=dict(color="black", width=map_bubble_line_width),
-                            colorbar=dict(title="nRMS", thickness=16, len=colorbar_len, y=0.50, x=map_colorbar_x)
-                            if show_scale
-                            else None,
-                            showscale=show_scale,
-                        ),
-                        hovertemplate=f"{label}<br>%{{text}}<br>nRMS=%{{marker.color:.3g}}<extra></extra>",
-                        text=np.asarray(station_labels, dtype=object)[finite_mask],
-                    ),
-                    row=map_row,
-                    col=map_col,
-                )
-
-        label_axes = map_axes[:1] if map_render_mode == "component_bubble_maps" else map_axes
-        if show_station_labels and label_axes:
-            label_row, label_col = label_axes[0]
-            for coord, station_label in zip(
-                coords[visible_station_mask],
-                np.asarray(station_labels, dtype=object)[visible_station_mask],
-            ):
-                fig.add_annotation(
-                    x=float(coord[0]),
-                    y=float(coord[1]) + label_offset * 1.1,
-                    text=station_label,
-                    textangle=-35,
-                    showarrow=False,
-                    xanchor="center",
-                    yanchor="bottom",
-                    font=dict(size=9),
-                    row=label_row,
-                    col=label_col,
-                )
-        # One map: equal scale shrinks the box instead of widening the ranges,
-        # which Plotly would keep after the window grows back. The component
-        # grid keeps filling its slots, else its rows drift apart.
-        constrain = "range" if map_render_mode == "component_bubble_maps" else "domain"
-        for map_row, map_col in map_axes:
-            is_bottom_map = map_row == max(row for row, _col in map_axes)
-            is_left_map = map_col == min(col for _row, col in map_axes)
-            fig.update_xaxes(
-                title=x_title if map_render_mode != "component_bubble_maps" or is_bottom_map else "",
-                showticklabels=map_render_mode != "component_bubble_maps" or is_bottom_map,
-                range=x_range,
-                constrain=constrain,
-                row=map_row,
-                col=map_col,
-            )
-            fig.update_yaxes(
-                title=y_title if map_render_mode != "component_bubble_maps" or is_left_map else "",
-                showticklabels=map_render_mode != "component_bubble_maps" or is_left_map,
-                range=y_range,
-                scaleanchor=f"x{'' if map_row == 1 and map_col == 1 else fig.get_subplot(map_row, map_col).xaxis.plotly_name[5:]}",
-                scaleratio=1,
-                constrain=constrain,
-                # A shrunk box stays under the subplot title.
-                constraintoward="top" if constrain == "domain" else "middle",
-                row=map_row,
-                col=map_col,
+    if show_station_labels:
+        for coord, station_label in zip(
+            coords[visible_station_mask],
+            np.asarray(station_labels, dtype=object)[visible_station_mask],
+        ):
+            fig.add_annotation(
+                x=float(coord[0]),
+                y=float(coord[1]) + label_offset * 1.1,
+                text=station_label,
+                textangle=-35,
+                showarrow=False,
+                xanchor="center",
+                yanchor="bottom",
+                font=dict(size=max(font_size - 3, 6)),
+                row=1,
+                col=1,
             )
 
-    if "period" in panel_positions:
-        period_row, period_col = panel_positions["period"]
+    # One map: equal scale shrinks the box instead of widening the ranges,
+    # which Plotly would keep after the window grows back. The component
+    # grid keeps filling its slots, else its rows drift apart.
+    constrain = "range" if is_grid else "domain"
+    cell_count = max(len(map_labels), 1) if is_grid else 1
+    for index in range(rows * cols):
+        row, col = (index // cols + 1, index % cols + 1)
+        is_bottom = index + cols >= cell_count
+        is_left = col == 1
+        subplot = fig.get_subplot(row, col)
+        fig.update_xaxes(
+            title=x_title if not is_grid else "",
+            showticklabels=is_bottom,
+            range=x_range,
+            constrain=constrain,
+            ticks="outside",
+            **axis_style,
+            **grid_style,
+            row=row,
+            col=col,
+        )
+        fig.update_yaxes(
+            title=y_title if not is_grid else "",
+            showticklabels=is_left,
+            range=y_range,
+            scaleanchor=subplot.xaxis.plotly_name.replace("axis", ""),
+            scaleratio=1,
+            constrain=constrain,
+            constraintoward="middle",
+            ticks="outside",
+            **axis_style,
+            **grid_style,
+            row=row,
+            col=col,
+        )
+        if index >= cell_count:
+            fig.update_xaxes(visible=False, row=row, col=col)
+            fig.update_yaxes(visible=False, row=row, col=col)
+    fig.update_xaxes(tickformat="~g", exponentformat="none")
+    fig.update_yaxes(tickformat="~g", exponentformat="none")
+
+    title = _rms_map_period_title(map_period_mode, selected_period, selected_decade_periods)
+    margin = dict(
+        l=round(4.6 * font_size + 22),
+        r=round(3.4 * font_size + 46),
+        t=round(2.4 * font_size + 16) if title else round(0.6 * font_size + 8),
+        b=round(3.2 * font_size + 18),
+    )
+    if is_grid:
+        # One axis title per side for the whole grid.
+        fig.add_annotation(
+            text=x_title,
+            x=0.5,
+            y=0,
+            xref="paper",
+            yref="paper",
+            xanchor="center",
+            yanchor="top",
+            yshift=-round(1.6 * font_size + 6),
+            showarrow=False,
+            font=dict(size=font_size + 1),
+        )
+        fig.add_annotation(
+            text=y_title,
+            x=0,
+            y=0.5,
+            xref="paper",
+            yref="paper",
+            xanchor="right",
+            yanchor="middle",
+            xshift=-round(3.4 * font_size + 8),
+            textangle=-90,
+            showarrow=False,
+            font=dict(size=font_size + 1),
+        )
+    else:
+        fig.update_xaxes(title_font_size=font_size + 1)
+        fig.update_yaxes(title_font_size=font_size + 1)
+
+    width_fraction = (1.0 - (cols - 1) * h_space) / cols
+    height_fraction = (1.0 - (rows - 1) * v_space) / rows
+    size_slope = cell_aspect * width_fraction / height_fraction
+    fig.update_layout(
+        **figure_style,
+        title=dict(
+            text=title,
+            x=0.5,
+            xanchor="center",
+            y=1,
+            yref="container",
+            yanchor="top",
+            pad=dict(t=round(0.6 * font_size + 6)),
+            font=dict(size=font_size + 2),
+        ),
+        margin=margin,
+        meta={
+            "rmsMapSize": {
+                "a": float(size_slope),
+                "b": float(margin["t"] + margin["b"] - size_slope * (margin["l"] + margin["r"])),
+            }
+        },
+    )
+    return fig
+
+
+def _create_inversion_rms_charts(
+    panels: list[str],
+    *,
+    all_periods: list[float],
+    period_component_values: dict[str, dict[float, list[float]]],
+    station_labels: list[str],
+    station_component_values: dict[str, list[float]],
+    station_z_values: list[float],
+    station_t_values: list[float],
+    station_summary_mode: str,
+    period_aggregation: str,
+    exponent_format: str,
+    rms_min: float,
+    rms_max: float,
+    figure_height: int,
+    font_size: float,
+    axis_style: dict,
+    grid_style: dict,
+    figure_style: dict,
+) -> go.Figure:
+    """«По периодам» and «По станциям» side by side."""
+    titles = {"period": "nRMS по периодам", "station": "nRMS по станциям"}
+    fig = make_subplots(
+        rows=1,
+        cols=len(panels),
+        subplot_titles=[titles[panel] for panel in panels],
+        horizontal_spacing=0.07,
+        column_widths=[1, 2] if len(panels) == 2 else None,
+    )
+    for annotation in fig.layout.annotations:
+        annotation.font.size = font_size + 1
+    positions = {panel: (1, index + 1) for index, panel in enumerate(panels)}
+
+    if "period" in positions:
+        period_row, period_col = positions["period"]
         period_groups = _rms_period_groups(all_periods, period_aggregation)
         period_x_values = [
             _format_rms_period_label(
@@ -6452,99 +6478,59 @@ def create_inversion_rms_plotly(
         fig.update_xaxes(
             title=LABELS.get("period", "Period, s"),
             type="category",
-            tickformat="~g",
-            ticks="outside",
             row=period_row,
             col=period_col,
         )
-        fig.update_yaxes(
-            title="nRMS",
-            range=[rms_min, rms_max],
-            autorange=False,
-            row=period_row,
-            col=period_col,
-        )
-        _add_subplot_legend_annotation(fig, period_row, period_col, period_legend_items)
+        _add_subplot_legend_annotation(fig, period_row, period_col, period_legend_items, font_size=font_size)
 
-    if "station" in panel_positions:
-        station_row, station_col = panel_positions["station"]
+    if "station" in positions:
+        station_row, station_col = positions["station"]
         station_legend_items: list[tuple[str, str]] = []
         if station_summary_mode == "components":
-            for _, label, color in _RMS_COMPONENTS:
-                fig.add_trace(
-                    go.Bar(
-                        x=station_labels,
-                        y=station_component_values[label],
-                        name=f"nRMS {label}",
-                        marker_color=color,
-                        showlegend=False,
-                        legendgroup=f"nRMS {label}",
-                    ),
-                    row=station_row,
-                    col=station_col,
-                )
-                station_legend_items.append((label, color))
+            series = [(label, station_component_values[label], color) for _, label, color in _RMS_COMPONENTS]
         else:
-            for name, values in [
-                ("Z", station_z_values),
-                ("Типпер", station_t_values),
-            ]:
-                color = _RMS_TF_SUMMARY_COLORS[name]
-                fig.add_trace(
-                    go.Bar(
-                        x=station_labels,
-                        y=values,
-                        name=name,
-                        marker_color=color,
-                        showlegend=False,
-                    ),
-                    row=station_row,
-                    col=station_col,
-                )
-                station_legend_items.append((name, color))
+            series = [
+                (name, values, _RMS_TF_SUMMARY_COLORS[name])
+                for name, values in (("Z", station_z_values), ("W", station_t_values))
+            ]
+        for name, values, color in series:
+            fig.add_trace(
+                go.Bar(
+                    x=station_labels,
+                    y=values,
+                    name=f"nRMS {name}" if station_summary_mode == "components" else name,
+                    marker_color=color,
+                    showlegend=False,
+                ),
+                row=station_row,
+                col=station_col,
+            )
+            station_legend_items.append((name, color))
         fig.update_xaxes(title=LABELS.get("site", "Site"), tickangle=45, row=station_row, col=station_col)
-        fig.update_yaxes(
-            title="nRMS",
-            range=[rms_min, rms_max],
-            autorange=False,
-            row=station_row,
-            col=station_col,
-        )
-        _add_subplot_legend_annotation(fig, station_row, station_col, station_legend_items)
+        _add_subplot_legend_annotation(fig, station_row, station_col, station_legend_items, font_size=font_size)
 
-    for panel, (row, col) in panel_positions.items():
-        fig.update_xaxes(
-            tickformat="~g",
-            exponentformat=exponent_format,
-            showexponent="all" if exponent_format != "none" else "none",
-            showline=True,
-            mirror=True,
-            linecolor="#64748b",
-            row=row,
-            col=col,
-        )
-        fig.update_yaxes(
-            tickformat="~g",
-            exponentformat="none",
-            showexponent="none",
-            showgrid=True,
-            gridcolor="rgba(120,120,120,0.30)",
-            griddash="dot",
-            showline=True,
-            mirror=True,
-            linecolor="#64748b",
-            row=row,
-            col=col,
-        )
+    fig.update_xaxes(ticks="outside", automargin=True, title_font_size=font_size + 1, **axis_style)
+    fig.update_yaxes(
+        title="nRMS",
+        title_font_size=font_size + 1,
+        range=[rms_min, rms_max],
+        autorange=False,
+        tickformat="~g",
+        exponentformat="none",
+        ticks="outside",
+        **axis_style,
+        **grid_style,
+    )
     fig.update_layout(
+        **figure_style,
         height=figure_height,
-        autosize=True,
-        margin=dict(l=80, r=115, t=150, b=100),
-        plot_bgcolor="white",
-        paper_bgcolor="white",
-        showlegend=False,
+        margin=dict(
+            l=round(3.2 * font_size + 30),
+            r=16,
+            t=round(3.6 * font_size + 18),
+            b=round(3.2 * font_size + 16),
+        ),
         barmode="group",
-        uirevision=f"nrms:{rms_min:.12g}:{rms_max:.12g}:{colorscale}",
     )
     return fig
 
