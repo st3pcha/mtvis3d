@@ -1446,6 +1446,8 @@ def register_analysis_callbacks(
         Output("inversion-rms-map-graph", "style"),
         Output("inversion-rms-side-graph", "figure"),
         Output("inversion-rms-side-graph", "style"),
+        Output("inversion-rms-map-png-row", "style"),
+        Output("inversion-rms-side-png-row", "style"),
         [
             Input("main-tabs", "value"),
             Input("loaded-data-version", "data"),
@@ -1506,7 +1508,7 @@ def register_analysis_callbacks(
         current_side_fig,
     ):
         hidden = {"display": "none"}
-        cleared = ("", {}, hidden, {}, hidden)
+        cleared = ("", {}, hidden, {}, hidden, hidden, hidden)
         has_existing_figure = any(
             isinstance(figure, dict) and bool(figure.get("data"))
             for figure in (current_map_fig, current_side_fig)
@@ -1514,9 +1516,9 @@ def register_analysis_callbacks(
         if active_tab != "nrms":
             if ctx.triggered_id == "loaded-data-version":
                 return cleared
-            return no_update, no_update, no_update, no_update, no_update
+            return (no_update,) * len(cleared)
         if ctx.triggered_id == "main-tabs" and has_existing_figure:
-            return no_update, no_update, no_update, no_update, no_update
+            return (no_update,) * len(cleared)
 
         state = get_runtime_state()
         obs_data = state["obs_data"]
@@ -1570,9 +1572,41 @@ def register_analysis_callbacks(
                     "marginRight": "auto",
                     "marginTop": "12px",
                 }
-            return "", map_fig, map_style, side_fig, side_style
+            return (
+                "",
+                map_fig,
+                map_style,
+                side_fig,
+                side_style,
+                _visible_style(map_style is not hidden),
+                _visible_style(side_style is not hidden),
+            )
         except Exception as error:
             return (dmc.Alert(f"❌ Ошибка RMS: {str(error)}", color="red"), *cleared[1:])
+
+    # «Сохранить PNG» under the nRMS figures: the figure as shown, times the scale.
+    for prefix, filename in (("inversion-rms-map", "mt_inversion_rms_map"), ("inversion-rms-side", "mt_inversion_rms_panels")):
+        app.clientside_callback(
+            """
+            function(nClicks, scale) {
+                const graph = document.querySelector("#%s-graph .js-plotly-plot");
+                if (!nClicks || !graph || !graph._fullLayout) {
+                    return;
+                }
+                window.Plotly.downloadImage(graph, {
+                    format: "png",
+                    filename: "%s",
+                    width: graph._fullLayout.width,
+                    height: graph._fullLayout.height,
+                    scale: Number(scale) || 3,
+                });
+            }
+            """
+            % (prefix, filename),
+            Input(f"{prefix}-png-button", "n_clicks"),
+            State(f"{prefix}-png-scale", "value"),
+            prevent_initial_call=True,
+        )
 
     @app.callback(
         Output("nlcg-log-section", "children"),

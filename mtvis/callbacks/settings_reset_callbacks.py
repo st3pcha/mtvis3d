@@ -183,6 +183,8 @@ DISPLAY_SETTING_IDS = (
     "inversion-rms-map-bubble-line-width",
     "inversion-rms-font-family",
     "inversion-rms-font-size",
+    "inversion-rms-map-png-scale",
+    "inversion-rms-side-png-scale",
     "nlcg-log-figure-width",
     "nlcg-log-figure-height",
     "nlcg-log-show-only-nrms",

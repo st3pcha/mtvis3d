@@ -5825,7 +5825,7 @@ def _rms_selected_panels(selected_panels: list[str] | None) -> list[str]:
 # The component maps take the grid whose figure height / width is closest to this.
 _RMS_MAP_TARGET_ASPECT = 0.55
 # Gaps between the component maps, as fractions of the plot area.
-_RMS_MAP_GRID_SPACING = (0.012, 0.03)
+_RMS_MAP_GRID_SPACING = (0.02, 0.045)
 
 
 def _rms_map_grid(count: int, cell_aspect: float) -> tuple[int, int]:
@@ -5977,7 +5977,7 @@ def create_inversion_rms_plotly(
     map_bubble_radius: int | float = 5,
     map_bubble_opacity: int | float = 0.8,
     map_bubble_line_width: int | float = 0.7,
-    font_size: int | float = 12,
+    font_size: int | float = 14,
     font_family: str | None = None,
 ):
     """Build the nRMS map figure (panels ["map"]) or the bar charts figure ("period", "station").
@@ -6003,7 +6003,7 @@ def create_inversion_rms_plotly(
     map_bubble_radius = _coerce_float(map_bubble_radius, 5.0, 2.0, 120.0)
     map_bubble_opacity = _coerce_float(map_bubble_opacity, 0.8, 0.05, 1.0)
     map_bubble_line_width = _coerce_float(map_bubble_line_width, 0.7, 0.0, 10.0)
-    font_size = _coerce_float(font_size, 12.0, 6.0, 40.0)
+    font_size = _coerce_float(font_size, 14.0, 6.0, 40.0)
     font_family = font_family if isinstance(font_family, str) and font_family.strip() else SLICE_FONT_FAMILY_DEFAULT
     colorscale = colorscale or "Jet"
     panels = _rms_selected_panels(selected_panels)
@@ -6205,7 +6205,7 @@ def create_inversion_rms_plotly(
         yanchor="middle",
         x=1.0,
         xanchor="left",
-        xpad=12,
+        xpad=22,
         outlinewidth=0.6,
         outlinecolor="#64748b",
     )
@@ -6344,7 +6344,7 @@ def create_inversion_rms_plotly(
     title = _rms_map_period_title(map_period_mode, selected_period, selected_decade_periods)
     margin = dict(
         l=round(4.6 * font_size + 22),
-        r=round(3.4 * font_size + 46),
+        r=round(3.4 * font_size + 56),
         t=round(2.4 * font_size + 16) if title else round(0.6 * font_size + 8),
         b=round(3.2 * font_size + 18),
     )
