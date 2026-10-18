@@ -4976,6 +4976,8 @@ def _add_observed_curve_trace(
 
 
 _OBSERVED_MARGIN = dict(l=80, r=30, t=50, b=80)
+# Thin closed frame around each panel: a bit stronger than the dotted grid.
+_OBSERVED_FRAME = dict(showline=True, mirror=True, linecolor="rgba(120,120,120,0.55)", linewidth=1)
 _ARROW_OBS_COLOR = "#1f2937"
 _ARROW_MODEL_COLOR = "#dc2626"
 
@@ -5472,6 +5474,7 @@ def create_obs_curves_sections_plotly(
                     title_font_size=font_size,
                     row=row,
                     col=col,
+                    **_OBSERVED_FRAME,
                     **x_axis_kwargs,
                 )
                 log_y = group["y_type"] == "log"
@@ -5500,6 +5503,7 @@ def create_obs_curves_sections_plotly(
                     title_font_size=font_size,
                     row=row,
                     col=col,
+                    **_OBSERVED_FRAME,
                     **y_axis_kwargs,
                 )
 
