@@ -64,6 +64,28 @@ _IMPEDANCE_BLOCKS = {"MT"}
 _COORD_KEY_DECIMALS = 4
 
 
+def femtic_vtf_id_offset(mt_ids, vtf_ids) -> int:
+    """Return what to subtract from a VTF site id to get the MT id of the same site.
+
+    For sites that cannot be matched by coordinates (result CSVs, VTF-only sites).
+    femticPy numbers sites from fixed block bases (MT 1001.., VTF 2001..) and
+    skips the VTF ids of sites without tipper, so there the offset is the distance
+    between the thousands bases (MT 1001..1119 + VTF 2004..2119 -> 1000).
+    femtic_export numbers VTF right after MT (nMT+1..) in site order; there the
+    first VTF id belongs to the first site, which is exact only when every MT site
+    has tipper (observe.dat coordinates resolve the rest).
+    """
+    if not mt_ids or not vtf_ids:
+        return 0
+
+    def base(site_id: int) -> int:
+        return (site_id - 1) // 1000 * 1000
+
+    if base(min(vtf_ids)) > base(max(mt_ids)):
+        return base(min(vtf_ids)) - base(min(mt_ids))
+    return min(vtf_ids) - min(mt_ids)
+
+
 def is_femtic_obs_content(content: str) -> bool:
     """
     Heuristic: a FEMTIC observe.dat starts with a data-type keyword block
@@ -180,14 +202,24 @@ def load_femtic_obs_content(
                     apply_impedance_scale=block_type in _IMPEDANCE_BLOCKS,
                 )
 
-        if mt_site_ids and vtf_site_ids:
-            vtf_offset = min(vtf_site_ids) - min(mt_site_ids)
-            for key, vtf_site_id in vtf_site_ids_by_coord.items():
-                station = stations[key]
-                if station.name == f"FEM{vtf_site_id}":
-                    station.name = f"FEM{vtf_site_id - vtf_offset}"
+        # VTF sites at the same coordinates as an MT site already carry its name;
+        # name VTF-only sites by their MT-equivalent id unless that name is taken.
+        vtf_offset = femtic_vtf_id_offset(mt_site_ids, vtf_site_ids)
+        taken = {station.name for station in stations.values()}
+        for key, vtf_site_id in vtf_site_ids_by_coord.items():
+            station = stations[key]
+            mt_name = f"FEM{vtf_site_id - vtf_offset}"
+            if station.name == f"FEM{vtf_site_id}" and mt_name not in taken:
+                taken.add(mt_name)
+                station.name = mt_name
 
         dataset = MTDataset(stations=list(stations.values()))
+        # VTF id -> station name: lets result CSVs (ids only) put tipper on the
+        # same stations (see femtic_csv_loader.with_coordinates_by_name).
+        dataset.metadata["femtic_vtf_site_names"] = {
+            vtf_site_id: stations[key].name
+            for key, vtf_site_id in vtf_site_ids_by_coord.items()
+        }
         dataset.metadata["source_format"] = "FEMTIC_observe"
         dataset.metadata["impedance_units_internal"] = "[mV/km]/[nT]"
         dataset.metadata["frequency_column"] = "Hz (period = 1/f)"
