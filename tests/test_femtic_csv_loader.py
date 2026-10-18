@@ -70,6 +70,20 @@ def test_mt_vtf_merge_independent_of_vtf_base():
         assert fd.zxy is not None and fd.tx is not None, f"vtf_id={vtf_id}"
 
 
+def test_masked_components_skipped():
+    # FEMTIC masks a component with SD = -1 and placeholder values 1/-1; like
+    # the observe.dat reader, the CSV loader must drop it for cal and obs.
+    mt = [1, 100.0, 0.1, 0.0, 2.0, -1.0, -1.8, 0.9, 0.05, 0.0] + [0.0] * 8 + \
+         [1.0, -1.0, 1.9, -1.1, -1.7, 0.8, 0.04, 0.0] + [-1.0, -1.0] + [0.01] * 6
+    vtf = [2, 100.0, 0.3, -0.1, 1.0, -1.0] + [0.0] * 4 + \
+          [0.28, -0.09, 1.0, -1.0] + [0.05, 0.05, -1.0, -1.0]
+    text = "\n".join(["MT,", _MT_HEADER, _row(mt), "VTF,", _VTF_HEADER, _row(vtf)]) + "\n"
+    for which in ("cal", "obs"):
+        fd = load_femtic_result_csvs([text], which=which).stations[0].frequencies[0]
+        assert fd.zxx is None and fd.ty is None, which
+        assert fd.zxy is not None and fd.zyy is not None and fd.tx is not None, which
+
+
 def test_is_femtic_result_csv():
     assert is_femtic_result_csv(_sample_csv(1.0)) is True
     assert is_femtic_result_csv("MT\t18\n1\t19\t0\t-3.5\t1.2\n") is False  # observe.dat
