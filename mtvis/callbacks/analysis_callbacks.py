@@ -171,7 +171,7 @@ def register_analysis_callbacks(
             number = default
         return max(minimum, min(maximum, number))
 
-    def _subplot_height_value(value, default=260, minimum=120, maximum=700):
+    def _subplot_height_value(value, default=170, minimum=120, maximum=700):
         try:
             number = int(value)
         except (TypeError, ValueError):
@@ -181,8 +181,8 @@ def register_analysis_callbacks(
     def _default_observed_layout_settings():
         return {
             "single": {"figure_width": 100, "subplot_height": 320},
-            "compare": {"figure_width": 100, "subplot_height": 260},
-            "grid": {"figure_width": 100, "subplot_height": 260},
+            "compare": {"figure_width": 100, "subplot_height": 170},
+            "grid": {"figure_width": 100, "subplot_height": 170},
         }
 
     def _normalized_observed_layout_settings(settings):

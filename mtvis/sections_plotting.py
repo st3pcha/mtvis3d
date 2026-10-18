@@ -5150,19 +5150,19 @@ def _add_tipper_arrow_panel(
 
 def create_obs_curves_sections_plotly(
     obs_data: MTDataset | None,
-    n_columns: int = 1,
+    n_columns: int = 4,
     *,
     model_data: MTDataset | None = None,
     view_mode: str = "single",
     component_preset: str = "rho_xy_yx_phase_xy_yx",
     selected_station: str | None = None,
     selected_stations: list[str] | None = None,
-    subplot_height: int = 260,
-    font_size: int = 14,
-    line_width: float = 2.0,
-    marker_size: float = 6.0,
-    frame_width: float = 1.0,
-    stations_per_page: int = 12,
+    subplot_height: int = 170,
+    font_size: int = 16,
+    line_width: float = 1.5,
+    marker_size: float = 4.0,
+    frame_width: float = 0.5,
+    stations_per_page: int = 24,
     page: int = 1,
     show_observed: bool = True,
     show_modelled: bool = True,
@@ -5190,14 +5190,14 @@ def create_obs_curves_sections_plotly(
             component_preset,
             _OBSERVED_COMPONENT_PRESETS["rho_xy_yx_phase_xy_yx"],
         )
-        subplot_height = _coerce_int(subplot_height, 260, 120, 700)
-        font_size = _coerce_int(font_size, 14, 8, 32)
-        line_width = _coerce_float(line_width, 2.0, 0.5, 8.0)
-        marker_size = _coerce_float(marker_size, 6.0, 1.0, 18.0)
-        frame_width = _coerce_float(frame_width, 1.0, 0.0, 4.0)
+        subplot_height = _coerce_int(subplot_height, 170, 120, 700)
+        font_size = _coerce_int(font_size, 16, 8, 32)
+        line_width = _coerce_float(line_width, 1.5, 0.5, 8.0)
+        marker_size = _coerce_float(marker_size, 4.0, 1.0, 18.0)
+        frame_width = _coerce_float(frame_width, 0.5, 0.0, 4.0)
         frame_kwargs = _observed_frame_kwargs(frame_width)
-        n_columns = _coerce_int(n_columns, 1, 1, 8)
-        stations_per_page = _coerce_int(stations_per_page, 12, 1, 80)
+        n_columns = _coerce_int(n_columns, 4, 1, 8)
+        stations_per_page = _coerce_int(stations_per_page, 24, 1, 80)
         page = _coerce_int(page, 1, 1, 10000)
         show_observed = bool(show_observed)
         show_modelled = bool(show_modelled)

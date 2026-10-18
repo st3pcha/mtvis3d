@@ -114,12 +114,12 @@ def _stations_section():
             dmc.Grid(
                 [
                     dmc.GridCol(
-                        _number("observed-curves-columns", "Столбцов", 3, 1, 8, 1),
+                        _number("observed-curves-columns", "Столбцов", 4, 1, 8, 1),
                         id="observed-curves-columns-col",
                         span=6,
                     ),
                     dmc.GridCol(
-                        _number("observed-curves-stations-per-page", "Пикетов на странице", 12, 1, 80, 1),
+                        _number("observed-curves-stations-per-page", "Пикетов на странице", 24, 1, 80, 1),
                         id="observed-curves-stations-per-page-col",
                         span=6,
                     ),
@@ -222,15 +222,15 @@ def _appearance_section():
             dmc.Grid(
                 [
                     dmc.GridCol(_number("observed-curves-figure-width", "Ширина рисунка, %", 100, 30, 100, 5), span=6),
-                    dmc.GridCol(_number("observed-curves-subplot-height", "Высота панели, px", 260, 120, 700, 20), span=6),
-                    dmc.GridCol(_number("observed-curves-font-size", "Размер шрифта", 14, 8, 32, 1), span=6),
+                    dmc.GridCol(_number("observed-curves-subplot-height", "Высота панели, px", 170, 120, 700, 20), span=6),
+                    dmc.GridCol(_number("observed-curves-font-size", "Размер шрифта", 16, 8, 32, 1), span=6),
                     dmc.GridCol(
-                        _number("observed-curves-line-width", "Толщина линии", 2, 0.5, 8, 0.5, decimals=True),
+                        _number("observed-curves-line-width", "Толщина линии", 1.5, 0.5, 8, 0.5, decimals=True),
                         span=6,
                     ),
-                    dmc.GridCol(_number("observed-curves-marker-size", "Размер маркера", 6, 1, 18, 1), span=6),
+                    dmc.GridCol(_number("observed-curves-marker-size", "Размер маркера", 4, 1, 18, 1), span=6),
                     dmc.GridCol(
-                        _number("observed-curves-frame-width", "Толщина рамки, px", 1, 0, 4, 0.5, decimals=True),
+                        _number("observed-curves-frame-width", "Толщина рамки, px", 0.5, 0, 4, 0.5, decimals=True),
                         span=6,
                     ),
                 ],
@@ -296,8 +296,8 @@ def build_observed_curves_tab_layout():
                 id="observed-curves-layout-settings-store",
                 data={
                     "single": {"figure_width": 100, "subplot_height": 320},
-                    "compare": {"figure_width": 100, "subplot_height": 260},
-                    "grid": {"figure_width": 100, "subplot_height": 260},
+                    "compare": {"figure_width": 100, "subplot_height": 170},
+                    "grid": {"figure_width": 100, "subplot_height": 170},
                 },
             ),
             # True: the curves changed while the tab was hidden.
