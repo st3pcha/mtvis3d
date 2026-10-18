@@ -113,3 +113,53 @@ def test_load_result_csv_calc_and_merge():
     assert merged.stations[0].frequencies is cal.stations[0].frequencies
     assert cal.stations[0].x == 0.0
     assert merged.metadata == cal.metadata
+
+
+def _csv_with_ids(mt_ids, vtf_tx):
+    """MT rows for *mt_ids* + VTF rows {vtf_id: Re(Tzx)} at one frequency."""
+    mt_rows = [
+        _row([i, 100.0] + [0.1] * 8 + [0.0] * 8 + [0.1] * 8 + [0.01] * 8) for i in mt_ids
+    ]
+    vtf_rows = [
+        _row([i, 100.0, tx, 0.0, 0.0, 0.0] + [0.0] * 4 + [tx, 0.0, 0.0, 0.0] + [0.05] * 4)
+        for i, tx in vtf_tx.items()
+    ]
+    return "\n".join(["MT,", _MT_HEADER, *mt_rows, "VTF,", _VTF_HEADER, *vtf_rows]) + "\n"
+
+
+def _tx_by_name(ds):
+    return {
+        st.name: fd.tx.real
+        for st in ds.stations for fd in st.frequencies if fd.tx is not None
+    }
+
+
+def test_femticpy_vtf_ids_when_first_sites_have_no_tipper():
+    # femticPy: MT 1001.., VTF 2001.. with ids of sites without tipper skipped.
+    # Shillong regression: MT 1001-1119, VTF 2004-2119 -> VTF 2004 is FEM1004,
+    # not FEM1001 (offset 1000, not min(VTF) - min(MT) = 1003).
+    ds = load_femtic_result_csvs(
+        [_csv_with_ids([1001, 1002, 1003, 1004, 1005], {2004: 0.4, 2005: 0.5})]
+    )
+    assert _tx_by_name(ds) == {"FEM1004": 0.4, "FEM1005": 0.5}
+
+
+def test_vtf_sites_follow_observe_dat_map():
+    # femtic_export: VTF ids run on from nMT+1 over sites WITH tipper only, so
+    # the ids alone can't tell that site 1 has none; observe.dat (sites matched
+    # by coordinates) maps VTF 4 -> FEM2 and VTF 5 -> FEM3.
+    csv = load_femtic_result_csvs([_csv_with_ids([1, 2, 3], {4: 0.2, 5: 0.3})])
+    assert _tx_by_name(csv) == {"FEM1": 0.2, "FEM2": 0.3}
+    obs = MTDataset(stations=[
+        StationData(name=f"FEM{i}", lat=0.0, lon=0.0, x=float(i), y=0.0, z=0.0)
+        for i in (1, 2, 3)
+    ])
+    obs.metadata["femtic_vtf_site_names"] = {4: "FEM2", 5: "FEM3"}
+
+    merged = with_coordinates_by_name(csv, obs)
+    assert _tx_by_name(merged) == {"FEM2": 0.2, "FEM3": 0.3}
+    assert {st.name: st.x for st in merged.stations} == {"FEM1": 1.0, "FEM2": 2.0, "FEM3": 3.0}
+    assert all(fd.zxy is not None for st in merged.stations for fd in st.frequencies)
+    # Input untouched; applying the same obs again changes nothing.
+    assert _tx_by_name(csv) == {"FEM1": 0.2, "FEM2": 0.3}
+    assert _tx_by_name(with_coordinates_by_name(merged, obs)) == _tx_by_name(merged)
