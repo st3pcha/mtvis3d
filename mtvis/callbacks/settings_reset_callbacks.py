@@ -189,6 +189,12 @@ DISPLAY_SETTING_IDS = (
     "nlcg-log-figure-height",
     "nlcg-log-show-only-nrms",
     "nlcg-log-label-by-alpha",
+    "nlcg-log-font-family",
+    "nlcg-log-font-size",
+    "nlcg-log-line-width",
+    "nlcg-log-marker-size",
+    "nlcg-log-exponent-format",
+    "nlcg-log-png-scale",
 )
 
 # Reset ids that other callbacks also write. Only these get allow_duplicate: Dash

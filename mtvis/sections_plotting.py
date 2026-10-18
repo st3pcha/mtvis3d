@@ -6540,9 +6540,21 @@ def create_nlcg_log_figure(
     *,
     figure_height: int | float = 780,
     show_only_nrms: bool = False,
+    font_family: str | None = None,
+    font_size: int | float = 14,
+    line_width: int | float = 2,
+    marker_size: int | float = 6,
+    exponent_format: str = "power",
 ):
     if not iterations:
         return None
+    style = dict(
+        font_family=font_family,
+        font_size=font_size,
+        line_width=line_width,
+        marker_size=marker_size,
+        exponent_format=exponent_format,
+    )
 
     if isinstance(iterations[0], dict) and "iterations" in iterations[0]:
         convergence_files = iterations
@@ -6682,7 +6694,7 @@ def create_nlcg_log_figure(
             showlegend=multi_file,
             legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0.0),
         )
-        return fig
+        return _style_convergence_figure(fig, **style)
 
     figure_height = _coerce_int(figure_height, 780, 280, 3000)
     x = [row["iteration"] for row in iterations]
@@ -6770,6 +6782,28 @@ def create_nlcg_log_figure(
         paper_bgcolor="white",
         showlegend=False,
     )
+    return _style_convergence_figure(fig, **style)
+
+
+def _style_convergence_figure(fig, *, font_family, font_size, line_width, marker_size, exponent_format):
+    """«Оформление» of the «Сходимость» tab: font, lines, markers, exponents on log axes."""
+    font_size = _coerce_float(font_size, 14.0, 6.0, 40.0)
+    font_family = font_family if isinstance(font_family, str) and font_family.strip() else SLICE_FONT_FAMILY_DEFAULT
+    fig.update_traces(
+        line_width=_coerce_float(line_width, 2.0, 0.5, 8.0),
+        marker_size=_coerce_float(marker_size, 6.0, 1.0, 18.0),
+    )
+    fig.update_layout(
+        font=dict(family=font_family, size=font_size, color=_SLICE_TEXT_COLOR),
+        hoverlabel=dict(font_family=font_family),
+    )
+
+    def format_log_axis(axis):
+        if axis.type == "log":
+            axis.update(tickformat=None, **_axis_format_kwargs(exponent_format, is_log=True))
+
+    fig.for_each_xaxis(format_log_axis)
+    fig.for_each_yaxis(format_log_axis)
     return fig
 
 

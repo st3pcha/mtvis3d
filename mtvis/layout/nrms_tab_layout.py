@@ -21,6 +21,8 @@ _RMS_COLORSCALES = [
 
 _HIDDEN = {"display": "none"}
 
+CONVERGENCE_HINT = "Загрузите файлы ModEM .log или FEMTIC .cnv кнопкой «Импортировать .log / .cnv» справа."
+
 
 def _png_config(filename):
     return {
@@ -88,19 +90,6 @@ def _number(component_id, label, value, min_value, max_value, step, decimals=Fal
         step=step,
         w="100%",
         **decimal_kwargs,
-    )
-
-
-def _figure_size_grid(prefix, height, height_range):
-    return dmc.Grid(
-        [
-            dmc.GridCol(_number(f"{prefix}-figure-width", "Ширина рисунка, %", 100, 20, 100, 5), span=6),
-            dmc.GridCol(
-                _number(f"{prefix}-figure-height", "Высота рисунка, px", height, *height_range, 20),
-                span=6,
-            ),
-        ],
-        gutter="md",
     )
 
 
@@ -362,33 +351,62 @@ def _rms_settings():
 
 
 def _convergence_settings():
-    return html.Div(
-        id="nrms-convergence-settings",
-        style=_HIDDEN,
-        children=dmc.Stack(
-            gap=14,
-            children=[
-                _section_title("Сходимость инверсии"),
-                dcc.Upload(
-                    id="nlcg-log-upload",
-                    multiple=True,
-                    accept=".log,.LOG,.txt,.TXT,.cnv,.CNV",
-                    children=dmc.Button(
-                        "Импортировать .log / .cnv",
-                        variant="outline",
-                        size="sm",
-                        fullWidth=True,
+    return dmc.Stack(
+        gap=14,
+        children=[
+            _section_title("Сходимость инверсии"),
+            dcc.Upload(
+                id="nlcg-log-upload",
+                multiple=True,
+                accept=".log,.LOG,.txt,.TXT,.cnv,.CNV",
+                children=dmc.Button(
+                    "Импортировать .log / .cnv",
+                    variant="outline",
+                    size="sm",
+                    fullWidth=True,
+                ),
+            ),
+            dmc.Checkbox(id="nlcg-log-show-only-nrms", label="Только nRMS", checked=False),
+            html.Div(
+                dmc.Checkbox(id="nlcg-log-label-by-alpha", label="Подписи по α", checked=False),
+                id="nlcg-log-label-by-alpha-col",
+                style=_HIDDEN,
+            ),
+            dmc.Divider(),
+            _section_title("Оформление"),
+            dmc.Grid(
+                [
+                    dmc.GridCol(
+                        dmc.Select(
+                            id="nlcg-log-font-family",
+                            label="Шрифт",
+                            value=SLICE_FONT_FAMILY_DEFAULT,
+                            data=[dict(option) for option in SLICE_FONT_FAMILY_OPTIONS],
+                            clearable=False,
+                            allowDeselect=False,
+                        ),
+                        span=6,
                     ),
+                    dmc.GridCol(_number("nlcg-log-font-size", "Размер шрифта, px", 14, 6, 40, 1), span=6),
+                    dmc.GridCol(_number("nlcg-log-figure-width", "Ширина рисунка, %", 100, 20, 100, 5), span=6),
+                    dmc.GridCol(_number("nlcg-log-figure-height", "Высота рисунка, px", 780, 280, 3000, 20), span=6),
+                    dmc.GridCol(
+                        _number("nlcg-log-line-width", "Толщина линии", 2, 0.5, 8, 0.5, decimals=True),
+                        span=6,
+                    ),
+                    dmc.GridCol(_number("nlcg-log-marker-size", "Размер маркера", 6, 1, 18, 1), span=6),
+                ],
+                gutter="md",
+            ),
+            _captioned(
+                "Запись степеней",
+                _segmented(
+                    "nlcg-log-exponent-format",
+                    "power",
+                    [("none", "нет"), ("E", "E"), ("power", "10ⁿ"), ("SI", "SI"), ("B", "B")],
                 ),
-                _figure_size_grid("nlcg-log", 780, (280, 3000)),
-                dmc.Checkbox(id="nlcg-log-show-only-nrms", label="Только nRMS", checked=False),
-                html.Div(
-                    dmc.Checkbox(id="nlcg-log-label-by-alpha", label="Подписи по α", checked=False),
-                    id="nlcg-log-label-by-alpha-col",
-                    style=_HIDDEN,
-                ),
-            ],
-        ),
+            ),
+        ],
     )
 
 
@@ -416,14 +434,31 @@ def build_nrms_tab_layout():
         ],
         style={"containerType": "inline-size"},
     )
-    convergence_figure = html.Div(
-        id="nrms-convergence-figure",
-        style=_HIDDEN,
-        children=html.Div(id="nlcg-log-section", style={"width": "100%"}),
+    return _figures_and_settings_row("nrms-tab", rms_figures, _rms_settings())
+
+
+def build_convergence_tab_layout():
+    figure = html.Div(
+        [
+            html.Div(id="nlcg-log-section", style={"width": "100%"}, children=dmc.Text(CONVERGENCE_HINT, size="sm", c="dimmed")),
+            dcc.Graph(
+                id="nlcg-log-graph",
+                figure={},
+                responsive=True,
+                style=_HIDDEN,
+                config=_png_config("convergence_history"),
+            ),
+            _png_export_row("nlcg-log"),
+        ],
     )
+    return _figures_and_settings_row("convergence-tab", figure, _convergence_settings())
+
+
+def _figures_and_settings_row(prefix, figures, settings):
+    """Figures on the left, the 380 px settings panel on the right."""
     left_container = html.Div(
-        [rms_figures, convergence_figure],
-        id="nrms-tab-container-left",
+        figures,
+        id=f"{prefix}-container-left",
         style={
             "flex": "1",
             "minWidth": "0",
@@ -433,17 +468,9 @@ def build_nrms_tab_layout():
             "boxSizing": "border-box",
         },
     )
-    controls = dmc.Stack(
-        gap=14,
-        children=[
-            _segmented("nrms-view", "rms", [("rms", "nRMS"), ("convergence", "Сходимость")]),
-            _rms_settings(),
-            _convergence_settings(),
-        ],
-    )
     right_container = html.Div(
-        controls,
-        id="nrms-tab-controls-right",
+        settings,
+        id=f"{prefix}-controls-right",
         style={
             "width": _SETTINGS_PANEL_WIDTH,
             "minWidth": _SETTINGS_PANEL_WIDTH,
@@ -456,7 +483,7 @@ def build_nrms_tab_layout():
         },
     )
     return html.Div(
-        id="nrms-tab-row",
+        id=f"{prefix}-row",
         style={
             "display": "flex",
             # Full window height minus the main tab bar.
