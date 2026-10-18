@@ -4976,8 +4976,9 @@ def _add_observed_curve_trace(
 
 
 _OBSERVED_MARGIN = dict(l=80, r=30, t=50, b=80)
-# Thin closed frame around each panel: a bit stronger than the dotted grid.
-_OBSERVED_FRAME = dict(showline=True, mirror=True, linecolor="rgba(120,120,120,0.55)", linewidth=1)
+# Thin closed frame around each panel, barely visible. Opaque, so an edge
+# grid line under it doesn't make that side look thicker.
+_OBSERVED_FRAME = dict(showline=True, mirror=True, linecolor="#e2e2e2", linewidth=1)
 _ARROW_OBS_COLOR = "#1f2937"
 _ARROW_MODEL_COLOR = "#dc2626"
 
@@ -5470,6 +5471,9 @@ def create_obs_curves_sections_plotly(
                     gridcolor="rgba(120,120,120,0.35)",
                     griddash="dot",
                     ticks="outside",
+                    # Period labels only under a station's bottom panel, so its
+                    # panels (Re/Im, rho/phase) read as one block.
+                    showticklabels=group_index == group_count - 1,
                     tickfont_size=tick_font_size,
                     title_font_size=font_size,
                     row=row,
