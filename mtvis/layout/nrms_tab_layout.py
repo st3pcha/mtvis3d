@@ -98,7 +98,7 @@ def _rms_settings():
                         id="inversion-rms-map-component",
                         label="Компонента",
                         value="Zxy",
-                        data=["Zxx", "Zxy", "Zyx", "Zyy", "Tx", "Ty"],
+                        data=["Zxx", "Zxy", "Zyx", "Zyy", "Wzx", "Wzy"],
                         clearable=False,
                         allowDeselect=False,
                     ),

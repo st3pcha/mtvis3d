@@ -21,6 +21,65 @@ def _stale_note(button_label: str) -> str:
     return f"Данные или профиль изменились — нажмите «{button_label}»"
 
 
+def _legend_sample(color, dash, with_marker):
+    """Curve sample of the header legend: the curve's dash pattern and marker."""
+    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)px\s*,\s*(\d+(?:\.\d+)?)px\s*", str(dash or ""))
+    if match:
+        on, off = float(match.group(1)), float(match.group(2))
+    elif dash and dash != "solid":
+        on, off = 5.0, 3.0
+    else:
+        on, off = None, None
+    line_style = {"position": "absolute", "left": 0, "right": 0, "top": "4px", "height": "2px"}
+    if on is None:
+        line_style["background"] = color
+    else:
+        line_style["background"] = (
+            f"repeating-linear-gradient(90deg, {color} 0 {on:g}px, transparent {on:g}px {on + off:g}px)"
+        )
+    parts = [html.Span(style=line_style)]
+    if with_marker:
+        parts.append(
+            html.Span(
+                style={
+                    "position": "absolute",
+                    "left": "10px",
+                    "top": "2px",
+                    "width": "6px",
+                    "height": "6px",
+                    "borderRadius": "50%",
+                    "background": color,
+                }
+            )
+        )
+    return html.Span(
+        parts,
+        style={"position": "relative", "display": "inline-block", "width": "26px", "height": "10px", "marginRight": "6px"},
+    )
+
+
+def _legend_label(meta, fallback):
+    """«before symbol after» with the source (obs/calc) stacked over the lower index."""
+    parts = (meta or {}).get("legend_label") if isinstance(meta, dict) else None
+    if not parts or len(parts) != 5:
+        return html.Span(fallback)
+    before, symbol, lower, after, upper = (str(part) for part in parts)
+    indices = html.Span(
+        [html.Span(upper or " "), html.Span(lower or " ")],
+        style={
+            "display": "inline-flex",
+            "flexDirection": "column",
+            "fontSize": "0.72em",
+            "lineHeight": 1.05,
+            "marginLeft": "1px",
+        },
+    )
+    return html.Span(
+        [before, symbol, indices, after],
+        style={"display": "inline-flex", "alignItems": "center", "whiteSpace": "pre"},
+    )
+
+
 def _profile_hint():
     return dmc.Text(PROFILE_HINT, size="sm", c="dimmed")
 
@@ -171,7 +230,7 @@ def register_analysis_callbacks(
             number = default
         return max(minimum, min(maximum, number))
 
-    def _subplot_height_value(value, default=170, minimum=120, maximum=700):
+    def _subplot_height_value(value, default=140, minimum=120, maximum=700):
         try:
             number = int(value)
         except (TypeError, ValueError):
@@ -181,8 +240,8 @@ def register_analysis_callbacks(
     def _default_observed_layout_settings():
         return {
             "single": {"figure_width": 100, "subplot_height": 320},
-            "compare": {"figure_width": 100, "subplot_height": 170},
-            "grid": {"figure_width": 100, "subplot_height": 170},
+            "compare": {"figure_width": 100, "subplot_height": 140},
+            "grid": {"figure_width": 100, "subplot_height": 140},
         }
 
     def _normalized_observed_layout_settings(settings):
@@ -221,20 +280,12 @@ def register_analysis_callbacks(
             line = getattr(trace, "line", None)
             color = getattr(line, "color", "#1f77b4") if line is not None else "#1f77b4"
             dash = getattr(line, "dash", "solid") if line is not None else "solid"
-            border_style = "dashed" if dash in {"dash", "dot", "dashdot", "longdash"} else "solid"
+            with_marker = "markers" in str(getattr(trace, "mode", "") or "")
             legend_items.append(
                 html.Div(
                     [
-                        html.Span(
-                            style={
-                                "display": "inline-block",
-                                "width": "26px",
-                                "borderTop": f"2px {border_style} {color}",
-                                "marginRight": "6px",
-                                "transform": "translateY(-3px)",
-                            }
-                        ),
-                        html.Span(name),
+                        _legend_sample(color, dash, with_marker),
+                        _legend_label(getattr(trace, "meta", None), name),
                     ],
                     style={
                         "display": "inline-flex",
