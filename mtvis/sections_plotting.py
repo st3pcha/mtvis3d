@@ -6598,13 +6598,14 @@ def create_nlcg_log_figure(
             "#be123c",
             "#4b5563",
         ]
-        max_iteration = 1
-        for file_info in convergence_files:
-            for row in file_info.get("iterations", []):
-                value = row.get("iteration")
-                if value is not None:
-                    max_iteration = max(max_iteration, int(value))
-        x_tickvals = _iteration_tickvals(0, max_iteration)
+        iteration_numbers = [
+            int(row["iteration"])
+            for file_info in convergence_files
+            for row in file_info.get("iterations", [])
+            if row.get("iteration") is not None
+        ] or [1]
+        # FEMTIC .cnv starts with iteration 0 (the starting model), ModEM logs with 1.
+        x_tickvals = _iteration_tickvals(min(iteration_numbers), max(iteration_numbers))
         fig = make_subplots(
             rows=rows,
             cols=cols,
@@ -6814,13 +6815,12 @@ def _style_convergence_figure(fig, *, font_family, font_size, line_width, marker
     return fig
 
 
-def _iteration_tickvals(first: int, max_iteration: int) -> list[int]:
-    """Iteration ticks: a round step giving at most ~8 labels, plus the last iteration."""
-    step = next((step for step in (1, 2, 5, 10, 20, 50, 100, 200, 500) if max_iteration / step <= 8), 1000)
-    values = sorted({first, *(value for value in range(0, max_iteration + 1, step) if value > first)})
-    if max_iteration - values[-1] >= step / 2:
-        values.append(max_iteration)
-    return values
+def _iteration_tickvals(first: int, last: int) -> list[int]:
+    """Iteration ticks: the first and the last iteration, round steps (~8 labels) between."""
+    step = next((step for step in (1, 2, 5, 10, 20, 50, 100, 200, 500) if (last - first) / step <= 8), 1000)
+    # Round ticks closer than half a step to the ends would overlap their labels.
+    middle = [value for value in range(0, last, step) if first + step / 2 < value < last - step / 2]
+    return sorted({first, *middle, last})
 
 
 def export_profile_map_perpendicular(
