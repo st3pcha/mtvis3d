@@ -5367,6 +5367,13 @@ def create_obs_curves_sections_plotly(
                 arrow_sources.append((model_station, "model", obs_station is not None))
             for group_index, group in enumerate(groups):
                 row = row_base + group_index
+                # Plotly draws no subplot without traces; then the station caption
+                # lands on the first panel. An empty trace keeps the panel drawn.
+                fig.add_trace(
+                    go.Scatter(x=[], y=[], mode="markers", showlegend=False, hoverinfo="skip"),
+                    row=row,
+                    col=col,
+                )
                 if "arrow_part" in group:
                     arrow_range = y_axis_ranges.get("arrow") or _arrow_axis_range(
                         _tipper_arrow_max([source for source, _, _ in arrow_sources], **arrow_kwargs),
