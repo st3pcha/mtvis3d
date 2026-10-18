@@ -18,6 +18,7 @@ from mtvis.sections_plotting import (
     create_inversion_rms_plotly,
     create_obs_curves_sections_plotly,
     find_n_perpendicular_cells,
+    observed_panel_groups,
 )
 
 
@@ -1585,6 +1586,107 @@ def test_observed_curves_frame_width_and_zero_line(frame_width):
         assert axis.zeroline is False
     assert phase_axis.showgrid is True and phase_axis.griddash == "dot"
     assert phase_axis.tick0 in (None, 0)
+
+
+def _panel_keys(groups):
+    return [(group["scale_key"], [spec.component for spec in group["traces"]]) for group in groups]
+
+
+def test_observed_panel_groups_default_is_offdiagonal_rho_phase_and_arrows():
+    groups = observed_panel_groups()
+
+    assert [group["scale_key"] for group in groups] == ["rho", "phase", "arrow", "arrow"]
+    assert [group.get("arrow_part") for group in groups[2:]] == ["real", "imag"]
+    assert [spec.component for spec in groups[0]["traces"]] == [Component.ZXY, Component.ZYX]
+
+
+def test_observed_panel_groups_z_panel_layouts():
+    full = {"z_components": ["yy", "xy", "xx", "yx"], "induction_arrows": False}
+
+    common = observed_panel_groups({**full, "z_panels": "common"})
+    assert _panel_keys(common) == [
+        ("rho", [Component.ZXY, Component.ZYX, Component.ZXX, Component.ZYY]),
+        ("phase", [Component.ZXY, Component.ZYX, Component.ZXX, Component.ZYY]),
+    ]
+    # Diagonal phases are not folded into 0-90°.
+    assert [spec.value_kind for spec in common[1]["traces"]] == ["phase", "phase", "phase_signed", "phase_signed"]
+
+    diag = observed_panel_groups({**full, "z_panels": "diag", "z_quantity": "abs"})
+    assert _panel_keys(diag) == [
+        ("magnitude", [Component.ZXY, Component.ZYX]),
+        ("phase", [Component.ZXY, Component.ZYX]),
+        ("magnitude_diag", [Component.ZXX, Component.ZYY]),
+        ("phase_diag", [Component.ZXX, Component.ZYY]),
+    ]
+
+    each = observed_panel_groups({**full, "z_panels": "each", "z_components": ["xy", "xx"]})
+    assert _panel_keys(each) == [
+        ("rho", [Component.ZXY]),
+        ("phase", [Component.ZXY]),
+        ("rho_diag", [Component.ZXX]),
+        ("phase_diag", [Component.ZXX]),
+    ]
+
+
+def test_observed_panel_groups_re_im_on_one_panel_and_tipper_curves():
+    groups = observed_panel_groups(
+        {
+            "z_components": ["xy"],
+            "z_quantity": "reim",
+            "induction_arrows": False,
+            "tipper_curves": True,
+            "w_one_panel": False,
+            "reim_one_panel": True,
+        }
+    )
+
+    assert [group["scale_key"] for group in groups] == ["z_reim", "w_reim", "w_reim"]
+    z_specs = groups[0]["traces"]
+    assert [(spec.value_kind, spec.marker) for spec in z_specs] == [("real", "circle"), ("imag", "circle-open")]
+    assert z_specs[0].legend_label != z_specs[1].legend_label
+    assert [spec.component for group in groups[1:] for spec in group["traces"]] == [
+        Component.TX,
+        Component.TX,
+        Component.TY,
+        Component.TY,
+    ]
+
+    only_real = observed_panel_groups(
+        {"z_components": [], "induction_arrows": True, "tipper_curves": True, "w_parts": ["real"]}
+    )
+    assert [(group["scale_key"], group.get("arrow_part")) for group in only_real] == [
+        ("arrow", "real"),
+        ("w_reim", None),
+    ]
+    assert observed_panel_groups({"z_components": [], "induction_arrows": False}) == []
+
+
+def test_observed_curves_full_tensor_legend_one_entry_per_component():
+    configure_runtime(labels={"period": "Period, s", "site": "Site", "rho_app": "rho"})
+    obs_dataset = MTDataset(
+        stations=[
+            _make_station_with_impedance_periods("A", 0.0, 0.0, [1.0, 10.0], include_additional=True)
+        ]
+    )
+    fig = create_obs_curves_sections_plotly(
+        obs_dataset,
+        view_mode="single",
+        show_modelled=False,
+        panel_selection={"z_components": ["xy", "yx", "xx", "yy"], "z_panels": "diag"},
+    )
+
+    assert fig is not None
+    # No tipper in the data: the arrow panels are dropped, 4 Z panels stay.
+    assert [annotation.text for annotation in fig.layout.annotations][:4] == [
+        "ρ<sub>xy</sub> / ρ<sub>yx</sub>",
+        "φ<sub>xy</sub> / φ<sub>yx</sub>",
+        "ρ<sub>xx</sub> / ρ<sub>yy</sub>",
+        "φ<sub>xx</sub> / φ<sub>yy</sub>",
+    ]
+    legend = [tuple(trace.meta["legend_label"]) for trace in fig.data if trace.showlegend]
+    assert legend == [("", "Z", key, "", "obs") for key in ("xy", "yx", "xx", "yy")]
+    zyy_phase = next(trace for trace in fig.data if trace.name == "φ<sup>obs</sup><sub>yy</sub>")
+    assert np.allclose(zyy_phase.y, np.degrees(np.arctan2(-0.5, 1.0)))
 
 
 def test_multiple_pseudo_sections_matches_truncated_names_by_coordinates():
