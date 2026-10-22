@@ -7,11 +7,11 @@ import numpy as np
 
 
 _NLCG_VALUE_PATTERN = re.compile(
-    r"f=(?P<f>[-+]?\d+(?:\.\d*)?(?:[Ee][-+]?\d+)?)"
-    r"\s+m2=(?P<m2>[-+]?\d+(?:\.\d*)?(?:[Ee][-+]?\d+)?)"
+    r"f=\s*(?P<f>[-+]?\d+(?:\.\d*)?(?:[Ee][-+]?\d+)?)"
+    r"\s+m2=\s*(?P<m2>[-+]?\d+(?:\.\d*)?(?:[Ee][-+]?\d+)?)"
     r"\s+rms=\s*(?P<rms>[-+]?\d+(?:\.\d*)?(?:[Ee][-+]?\d+)?)"
-    r"\s+lambda=(?P<lambda_value>[-+]?\d+(?:\.\d*)?(?:[Ee][-+]?\d+)?)"
-    r"\s+alpha=(?P<alpha>[-+]?\d+(?:\.\d*)?(?:[Ee][-+]?\d+)?)"
+    r"\s+lambda=\s*(?P<lambda_value>[-+]?\d+(?:\.\d*)?(?:[Ee][-+]?\d+)?)"
+    r"\s+alpha=\s*(?P<alpha>[-+]?\d+(?:\.\d*)?(?:[Ee][-+]?\d+)?)"
 )
 _NLCG_COMPLETED_PATTERN = re.compile(r"Completed\s+NLCG\s+iteration\s+(?P<iteration>\d+)")
 _NLCG_TIMER_PATTERN = re.compile(
