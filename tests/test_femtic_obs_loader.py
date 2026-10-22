@@ -162,3 +162,22 @@ def test_femtic_obs_roundtrip_against_writer():
     # internal convention (x=east, y=north).
     assert st.x == pytest.approx(src.x)
     assert st.y == pytest.approx(src.y)
+
+
+def test_vtf_site_names_from_coordinates_and_block_base():
+    # femticPy numbering: MT 1001.., VTF 2001.. (VTF 2001 skipped: no tipper).
+    # VTF 2002 shares FEM1002's coordinates; VTF 2003 is a tipper-only site.
+    mt_row = "10\t0\t0\t1\t0\t-1\t0\t0\t0" + "\t0.1" * 8
+    vtf_row = "10\t0.3\t0\t0\t0" + "\t0.05" * 4
+    content = "\n".join([
+        "MT\t2",
+        "1001\t1001\t0\t0.0", "1", mt_row,
+        "1002\t1002\t5.0\t0.0", "1", mt_row,
+        "VTF\t2",
+        "2002\t2002\t5.0\t0.0", "1", vtf_row,
+        "2003\t2003\t9.0\t0.0", "1", vtf_row,
+        "END",
+    ])
+    ds = load_femtic_obs_content(content)
+    assert sorted(ds.station_names) == ["FEM1001", "FEM1002", "FEM1003"]
+    assert ds.metadata["femtic_vtf_site_names"] == {2002: "FEM1002", 2003: "FEM1003"}
