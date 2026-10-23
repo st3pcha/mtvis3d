@@ -217,7 +217,7 @@ def test_read_topography_xyz_content_reads_asc_grid_with_north_to_south_rows():
     )
 
 
-def test_read_topography_xyz_content_rejects_incomplete_grid():
+def test_read_topography_xyz_content_restores_incomplete_grid():
     content = "\n".join(
         [
             "0 0 10",
@@ -226,8 +226,10 @@ def test_read_topography_xyz_content_rejects_incomplete_grid():
         ]
     )
 
-    with pytest.raises(ValueError, match="complete regular grid|missing nodes"):
-        read_topography_xyz_content(content, source_name="surface.xyz")
+    topo = read_topography_xyz_content(content, source_name="surface.xyz")
+    assert topo["meta"]["filled_nodes_count"] == 1
+    assert np.all(np.isfinite(topo["z_grid"]))
+    np.testing.assert_array_equal(np.asarray(topo["z_grid"])[[0, 0, 1], [0, 1, 0]], [10, 20, -2])
 
 
 def test_decimate_regular_grid_block_averages():

@@ -1,5 +1,31 @@
 # HANDOFF
 
+## Checkpoint 2026-10-12 - Surfer ASCII GRD and shared NoData reconstruction
+
+- `io_parsers.read_topography_xyz_content` detects Surfer ASCII `DSAA` by
+  content, validates its header/value count and reads arrays without XYZ text
+  expansion. Binary Surfer and other GRD variants report an explicit error.
+- Incomplete regular XYZ/ASC/GRD grids retain native missing heights as JSON
+  nulls in shared source `z_grid`. Import computes `filled_z_grid` once using
+  eight original nearest neighbours, IDW power 2, without a search-radius cutoff.
+  Geographic distances are great-circle distances; projected inputs use metres.
+- `process_topography_source` copies the cached complete native grid before
+  unchanged branch-specific decimation/projection. Original finite heights,
+  source provenance, model interpolation and external padding policies remain
+  intact. Complete inputs bypass reconstruction and retain legacy metadata/hashes.
+- Existing upload accepts `.grd`; existing status/statistics report the filled
+  count/fraction and maximum nearest-source distance. No new settings or map
+  overlay. Main files: `io_parsers.py`, `model_building_callbacks.py`,
+  `main_layout.py`; focused tests include `test_topography_grd.py`.
+- Validation: focused parser/source ownership/relief/layout checks passed,
+  including exact pre-D1 projected/geographic hashes, complete FEMTIC XYZ/padding
+  parameters, compilation and text
+  encoding checks passed. Real Shillong GRD: 149661 missing nodes filled in
+  17.82 s; all 1588008 original heights preserved exactly; nearest distance up
+  to 156.13 km. Derived grids at decimation 1 and 3 are finite.
+- Not run: browser checks, makeDHexaMesh or inversion. Large unsupported regions
+  have estimated terrain; existing FEMTIC negative-elevation restriction remains.
+
 ## Checkpoint 2026-10-05 - Pseudosections tab: pixel layout, new settings
 
 - Branch `vis-upload-buttons` (uncommitted). Tab layout moved to
