@@ -1,9 +1,9 @@
 import math
 
 import dash
-from dash import Input, Output, State, callback_context, no_update
+from dash import Input, Output, State, no_update
 
-from mtvis import callbacks_utils, plotly_views
+from mtvis import plotly_views
 
 
 MIN_COLOR_INPUT_VALUE = 1.0e-12
@@ -18,71 +18,58 @@ def _finite_positive_float(value):
     return number
 
 
+def effective_color_range(val_min, val_max, auto_range):
+    """3D range: a typed bound is fixed, an empty one comes from ``auto_range``.
+
+    None when a bound is unknown or the pair is invalid (min >= max).
+    """
+    auto_min, auto_max = auto_range if auto_range else (None, None)
+    low = auto_min if val_min in (None, "") else val_min
+    high = auto_max if val_max in (None, "") else val_max
+    if low is None or high is None:
+        return None
+    low = _finite_positive_float(low)
+    high = _finite_positive_float(high)
+    if low >= high:
+        return None
+    return [low, high]
+
+
+def auto_placeholders(auto_range):
+    if not auto_range:
+        return "авто", "авто"
+    return f"авто: {auto_range[0]:g}", f"авто: {auto_range[1]:g}"
+
+
 def register_colorbar_callbacks(app, logger):
     @app.callback(
         [
             Output("color-range-slider", "value"),
             Output("color-range-slider", "min", allow_duplicate=True),
             Output("color-range-slider", "max", allow_duplicate=True),
-            Output("value-min", "value"),
-            Output("value-max", "value"),
+            Output("value-min", "placeholder"),
+            Output("value-max", "placeholder"),
         ],
         [
-            Input("color-range-slider", "value"),
             Input("value-min", "value"),
             Input("value-max", "value"),
+            Input("color-auto-range", "data"),
         ],
-        [
-            State("color-range-slider", "min"),
-            State("color-range-slider", "max"),
-        ],
+        State("color-range-slider", "value"),
         prevent_initial_call=True,
     )
-    def sync_color_range(selected_range, val_min, val_max, slider_min, slider_max):
+    def sync_color_range(val_min, val_max, auto_range, current_range):
+        placeholders = auto_placeholders(auto_range)
         try:
-            ctx = callback_context
-            trigger = ctx.triggered[0]["prop_id"].split(".")[0] if ctx.triggered else ""
-
-            if trigger == "color-range-slider":
-                if not selected_range or len(selected_range) != 2:
-                    return no_update, no_update, no_update, no_update, no_update
-                next_range = [
-                    _finite_positive_float(selected_range[0]),
-                    _finite_positive_float(selected_range[1]),
-                ]
-                next_range = callbacks_utils.pretty_resistivity_range(
-                    next_range[0],
-                    next_range[1],
-                )
-                if next_range[0] >= next_range[1]:
-                    return no_update, no_update, no_update, no_update, no_update
-                return next_range, no_update, no_update, next_range[0], next_range[1]
-
-            next_range = callbacks_utils.safe_slider_range(val_min, val_max)
-            if next_range is None:
-                return no_update, no_update, no_update, no_update, no_update
-            next_range = [
-                _finite_positive_float(next_range[0]),
-                _finite_positive_float(next_range[1]),
-            ]
-            next_range = callbacks_utils.pretty_resistivity_range(
-                next_range[0],
-                next_range[1],
-            )
-            if next_range[0] >= next_range[1]:
-                return no_update, no_update, no_update, no_update, no_update
-
-            try:
-                current_slider_min = _finite_positive_float(slider_min)
-                current_slider_max = _finite_positive_float(slider_max)
-            except (TypeError, ValueError):
-                current_slider_min, current_slider_max = next_range
-            next_slider_min = min(current_slider_min, next_range[0])
-            next_slider_max = max(current_slider_max, next_range[1])
-            return next_range, next_slider_min, next_slider_max, next_range[0], next_range[1]
+            next_range = effective_color_range(val_min, val_max, auto_range)
         except (TypeError, ValueError) as exc:
             logger.exception("Color range update failed: %s", exc)
-            return no_update, no_update, no_update, no_update, no_update
+            next_range = None
+        # Invalid pair: the 3D view keeps the last valid range. An unchanged range
+        # is not resent, so that the 3D view is not rendered again.
+        if next_range is None or next_range == current_range:
+            return (no_update, no_update, no_update, *placeholders)
+        return (next_range, next_range[0], next_range[1], *placeholders)
 
     # «2D срезы» and «Визуализация» get the same colour-node editor.
     register_node_editor(

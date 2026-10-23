@@ -78,10 +78,10 @@ def test_rho_z_callbacks_list_stations_and_download_selected_one(monkeypatch):
     obs = MTDataset(stations=[_station("A", 0.5, 0.5), _station("B 2", 1.5, 1.5)])
     callbacks = _callbacks({"model_data": None, "obs_data": obs})
 
-    options, value = callbacks["populate_export_depth_stations"](None, None, None)
+    options, value = callbacks["populate_export_depth_stations"](None, None)
     assert [option["value"] for option in options] == ["A", "B 2"]
     assert value == "A"
-    assert callbacks["populate_export_depth_stations"](None, None, "B 2")[1] == "B 2"
+    assert callbacks["populate_export_depth_stations"](None, "B 2")[1] == "B 2"
 
     download, status = callbacks["export_depth_profile_callback"](1, "B 2")
     assert download["filename"] == "Rho(Z)_B_2.txt"
@@ -95,7 +95,7 @@ def test_rho_z_callbacks_list_stations_and_download_selected_one(monkeypatch):
 
 def test_rho_z_callback_explains_missing_stations():
     callbacks = _callbacks({"model_data": None, "obs_data": None})
-    assert callbacks["populate_export_depth_stations"](None, None, None) == ([], None)
+    assert callbacks["populate_export_depth_stations"](None, None) == ([], None)
     download, status = callbacks["export_depth_profile_callback"](1, None)
     assert download is dash.no_update
     assert "пункт МТЗ" in status

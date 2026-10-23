@@ -8,7 +8,6 @@ from mtvis.callbacks.visualization_callbacks import (
     _core_bottom_edge,
     _detect_core_run_from_widths,
     _detect_visualization_core_clip,
-    _format_model_dims_info,
     _grid_upload_matches_filename,
     _km_clip_bounds,
     _pick_profile_dataset,
@@ -64,10 +63,6 @@ class _FakeRectilinearGrid:
 def test_detect_core_run_from_widths_uses_central_low_width_zone():
     widths = np.array([8.0, 4.0, 1.3, 1.0, 1.15, 1.0, 1.3, 4.0, 8.0])
     assert _detect_core_run_from_widths(widths) == (2, 7)
-
-
-def test_format_model_dims_info_without_model():
-    assert _format_model_dims_info(None, 0, 0, 0) == "Размеры модели: не загружены"
 
 
 def test_detect_visualization_core_clip_returns_padding_cell_counts():
