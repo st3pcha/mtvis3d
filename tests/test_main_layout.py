@@ -150,6 +150,8 @@ def test_relief_path_and_air_controls_exist_with_opt_in_default():
 
     component_ids = _collect_component_ids(layout)
 
+    assert ".grd" in _find_component_by_id(layout, "topography-upload").accept.split(",")
+
     assert {
         "topography-big-file-checkbox",
         "topography-upload-block",
