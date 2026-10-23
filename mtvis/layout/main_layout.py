@@ -1834,7 +1834,7 @@ def build_app_layout(
                                                         children=dcc.Upload(
                                                             id="topography-upload",
                                                             multiple=False,
-                                                            accept=".xyz,.XYZ,.dat,.DAT,.txt,.TXT,.asc,.ASC",
+                                                            accept=".xyz,.XYZ,.dat,.DAT,.txt,.TXT,.asc,.ASC,.grd,.GRD",
                                                             children=dmc.Button(
                                                                 "Загрузить файл рельефа",
                                                                 variant="light",

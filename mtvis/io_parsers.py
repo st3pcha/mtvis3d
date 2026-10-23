@@ -2,6 +2,7 @@ from collections import Counter
 import hashlib
 from pathlib import Path
 import re
+import warnings
 from typing import Any, Dict, List, Optional, Tuple
 
 import matplotlib.tri as mtri
@@ -183,11 +184,96 @@ def _convert_asc_grid_to_xyz_content(content: str) -> str:
         y = y0 + (nrows - 1 - row_index) * cellsize
         for col_index, value in enumerate(values[:ncols]):
             if nodata is not None and float(value) == float(nodata):
-                continue
+                value = "nan"
             x = x0 + col_index * cellsize
             out_lines.append(f"{x:.12f} {y:.12f} {value}")
 
     return "\n".join(out_lines)
+
+
+def _read_surfer_ascii_grid(content: str) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Read DSAA node coordinates and south-to-north rows without XYZ expansion."""
+    lines = content.lstrip("\ufeff \t\r\n").splitlines()
+    try:
+        if len(lines) < 6 or lines[0].strip() != "DSAA":
+            raise ValueError("Expected a DSAA header and grid values")
+        nx, ny = map(int, lines[1].split())
+        xmin, xmax = map(float, lines[2].split())
+        ymin, ymax = map(float, lines[3].split())
+        zmin, zmax = map(float, lines[4].split())
+        if nx < 2 or ny < 2:
+            raise ValueError("Grid must have at least 2x2 nodes")
+        if not np.all(np.isfinite([xmin, xmax, ymin, ymax, zmin, zmax])):
+            raise ValueError("Grid bounds must be finite")
+        if xmin >= xmax or ymin >= ymax or zmin > zmax:
+            raise ValueError("Invalid grid bounds")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", DeprecationWarning)
+            values = np.fromstring("\n".join(lines[5:]), sep=" ")
+        if values.size != nx * ny:
+            raise ValueError(f"Expected {nx * ny} heights, found {values.size}")
+    except (ValueError, DeprecationWarning) as error:
+        raise ValueError(f"Invalid Surfer ASCII GRD: {error}") from error
+    values[~np.isfinite(values) | (values >= 1.70141e38)] = np.nan
+    return np.linspace(xmin, xmax, nx), np.linspace(ymin, ymax, ny), values.reshape(ny, nx)
+
+
+def _fill_missing_topography_nodes(
+    x_values: np.ndarray,
+    y_values: np.ndarray,
+    z_grid: np.ndarray,
+    geographic: bool,
+) -> Tuple[np.ndarray, float]:
+    """Fill only unknown native nodes using eight original neighbours, IDW power 2."""
+    import vtk
+    from vtk.util.numpy_support import numpy_to_vtk
+
+    valid = np.isfinite(z_grid)
+    if not np.any(valid):
+        raise ValueError("Topography does not contain any finite heights")
+    earth_radius = 6_371_000.0
+
+    def metric_points(rows, cols):
+        x, y = x_values[cols], y_values[rows]
+        if geographic:
+            lon, lat = np.deg2rad(x), np.deg2rad(y)
+            # Spherical coordinates preserve nearest-neighbour order across the date line.
+            return earth_radius * np.column_stack((
+                np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat),
+            ))
+        return np.column_stack((x - x_values[0], y - y_values[0], np.zeros(x.size)))
+
+    rows, cols = np.nonzero(valid)
+    points = metric_points(rows, cols)
+    heights = z_grid[rows, cols]
+    vtk_points = vtk.vtkPoints()
+    vtk_points.SetData(numpy_to_vtk(np.ascontiguousarray(points), deep=True))
+    dataset = vtk.vtkPolyData()
+    dataset.SetPoints(vtk_points)
+    locator = vtk.vtkKdTreePointLocator()
+    locator.SetDataSet(dataset)
+    locator.BuildLocator()
+    neighbour_ids = vtk.vtkIdList()
+    count = min(8, heights.size)
+    filled = z_grid.copy()
+    max_distance = 0.0
+    rows, cols = np.nonzero(~valid)
+    for row, col, query in zip(rows, cols, metric_points(rows, cols)):
+        locator.FindClosestNPoints(count, query, neighbour_ids)
+        indices = np.array([neighbour_ids.GetId(i) for i in range(count)])
+        distances = np.linalg.norm(points[indices] - query, axis=1)
+        if geographic:
+            distances = 2 * earth_radius * np.arcsin(np.clip(distances / (2 * earth_radius), 0, 1))
+        nearest = float(distances.min())
+        max_distance = max(max_distance, nearest)
+        if nearest == 0.0:
+            filled[row, col] = heights[indices[np.argmin(distances)]]
+        else:
+            weights = (nearest / distances) ** 2
+            filled[row, col] = np.dot(weights / weights.sum(), heights[indices])
+    if not np.all(np.isfinite(filled)):
+        raise ValueError("Could not restore finite topography heights")
+    return filled, max_distance
 
 
 def _decimate_regular_grid(
@@ -225,7 +311,7 @@ def read_topography_xyz_content(
     source_only: bool = False,
 ) -> Dict[str, Any]:
     """
-    Parse a regular XYZ surface grid from plain text.
+    Parse regular XYZ, Esri ASCII or Surfer ASCII (DSAA) surface grids.
 
     Expected format is one node per line with at least three numeric columns:
     x y z
@@ -237,7 +323,8 @@ def read_topography_xyz_content(
     Blank lines and comment lines are ignored. The resulting grid is returned
     in ascending y/x order as plain Python lists so it can be stored in Dash.
     ``source_only=True`` returns full native coordinates without decimation or
-    projection; consumers then call ``process_topography_source``.
+    projection; consumers then call ``process_topography_source``. Missing heights
+    are retained as nulls, with a cached IDW reconstruction for both mesh branches.
     """
     if content is None:
         raise ValueError("Topography content is empty")
@@ -245,13 +332,20 @@ def read_topography_xyz_content(
     converted_content = _convert_asc_grid_to_xyz_content(content)
     source_kind = "esri_ascii" if converted_content != content else "regular_xyz"
     content = converted_content
+    surfer_grid = None
+    signature = str(content).lstrip("\ufeff \t\r\n")[:4]
+    if signature == "DSAA":
+        surfer_grid = _read_surfer_ascii_grid(content)
+        source_kind = "surfer_ascii"
+    elif signature in {"DSBB", "DSRB"}:
+        raise ValueError("Unsupported GRD format; only Surfer ASCII GRD (DSAA) is supported")
 
     rows: List[Tuple[float, float, float]] = []
     skipped_lines = 0
     comment_prefixes = ("#", "!", ";", "//")
     header_text_parts: List[str] = []
 
-    for raw_line in str(content).splitlines():
+    for raw_line in (() if surfer_grid is not None else str(content).splitlines()):
         line = raw_line.strip()
         if not line:
             continue
@@ -274,19 +368,28 @@ def read_topography_xyz_content(
             skipped_lines += 1
             continue
 
-        if not (np.isfinite(x_value) and np.isfinite(y_value) and np.isfinite(z_value)):
+        if not (np.isfinite(x_value) and np.isfinite(y_value)):
             skipped_lines += 1
             continue
+        if not np.isfinite(z_value):
+            z_value = np.nan
 
         rows.append((x_value, y_value, z_value))
 
-    if not rows:
-        raise ValueError("XYZ file does not contain valid x y z rows")
-
-    rows_array = np.asarray(rows, dtype=float)
-    x_array = rows_array[:, 0]
-    y_array = rows_array[:, 1]
-    z_array = rows_array[:, 2]
+    if surfer_grid is not None:
+        xs, ys, zs = surfer_grid
+        x_array = np.tile(xs, ys.size)
+        y_array = np.repeat(ys, xs.size)
+        z_array = zs.ravel()
+    else:
+        if not rows:
+            if Path(source_name or "").suffix.lower() == ".grd":
+                raise ValueError("Unsupported GRD format; only Surfer ASCII GRD (DSAA) is supported")
+            raise ValueError("XYZ file does not contain valid x y z rows")
+        rows_array = np.asarray(rows, dtype=float)
+        x_array = rows_array[:, 0]
+        y_array = rows_array[:, 1]
+        z_array = rows_array[:, 2]
 
     x_values = np.unique(x_array)
     y_values = np.unique(y_array)
@@ -346,9 +449,9 @@ def read_topography_xyz_content(
     z_grid = np.full((ny_nodes, nx_nodes), np.nan, dtype=float)
     z_grid[iy, ix] = z_array
 
-    missing_mask = np.isnan(z_grid)
-    if np.any(missing_mask):
-        raise ValueError(f"XYZ file does not define a complete regular grid; missing nodes: {int(missing_mask.sum())}")
+    finite_heights = z_array[np.isfinite(z_array)]
+    if finite_heights.size == 0:
+        raise ValueError("Topography does not contain any finite heights")
 
     digest = hashlib.sha256()
     digest.update(b"geographic:EPSG:4326" if looks_like_geographic else b"projected:unspecified")
@@ -364,7 +467,7 @@ def read_topography_xyz_content(
         "source_crs": "EPSG:4326" if looks_like_geographic else None,
         "center_lon": center_lon_candidate if looks_like_geographic else None,
         "center_lat": center_lat_candidate if looks_like_geographic else None,
-        "rows_count": int(len(rows)),
+        "rows_count": int(finite_heights.size),
         "skipped_lines_count": int(skipped_lines),
         "nx": nx_nodes,
         "ny": ny_nodes,
@@ -374,10 +477,10 @@ def read_topography_xyz_content(
         "y_max": float(y_values[-1]),
         "spacing_x": float(spacing_x),
         "spacing_y": float(spacing_y),
-        "z_min": float(np.min(z_array)),
-        "z_max": float(np.max(z_array)),
-        "has_bathymetry": bool(np.min(z_array) < 0.0),
-        "has_relief": bool(np.max(z_array) > 0.0),
+        "z_min": float(np.min(finite_heights)),
+        "z_max": float(np.max(finite_heights)),
+        "has_bathymetry": bool(np.min(finite_heights) < 0.0),
+        "has_relief": bool(np.max(finite_heights) > 0.0),
         "is_regular_grid": True,
         "source_sha256": digest.hexdigest(),
     }
@@ -388,6 +491,22 @@ def read_topography_xyz_content(
         "z_grid": z_grid.tolist(),
         "meta": source_meta,
     }
+    missing_mask = np.isnan(z_grid)
+    missing_count = int(missing_mask.sum())
+    if missing_count:
+        filled, max_distance = _fill_missing_topography_nodes(
+            x_values, y_values, z_grid, looks_like_geographic,
+        )
+        native_grid = z_grid.astype(object)
+        native_grid[missing_mask] = None
+        source["z_grid"] = native_grid.tolist()
+        source["filled_z_grid"] = filled.tolist()
+        source_meta.update({
+            "filled_nodes_count": missing_count,
+            "filled_nodes_fraction": missing_count / z_grid.size,
+            "fill_method": "idw_8_p2",
+            "fill_max_distance_m": max_distance,
+        })
     if source_only:
         return source
     return process_topography_source(source, decimation)
@@ -403,7 +522,7 @@ def process_topography_source(source: Dict[str, Any], decimation: int = 1) -> Di
     source_name = source["source_name"]
     x_values = np.array(source["x_values"], dtype=float, copy=True)
     y_values = np.array(source["y_values"], dtype=float, copy=True)
-    z_grid = np.array(source["z_grid"], dtype=float, copy=True)
+    z_grid = np.array(source.get("filled_z_grid", source["z_grid"]), dtype=float, copy=True)
     spacing_x = source_meta["spacing_x"]
     spacing_y = source_meta["spacing_y"]
     looks_like_geographic = source_meta["coordinate_system"] == "geographic"
@@ -506,6 +625,11 @@ def process_topography_source(source: Dict[str, Any], decimation: int = 1) -> Di
         "is_regular_grid": True,
         "decimation_factor": int(decimation_factor),
     }
+    if source_meta.get("filled_nodes_count"):
+        for key in ("filled_nodes_count", "filled_nodes_fraction", "fill_method", "fill_max_distance_m"):
+            meta[key] = source_meta[key]
+    if source_meta.get("source_kind") == "surfer_ascii":
+        meta["source_kind"] = "surfer_ascii"
     digest = hashlib.sha256()
     for values in (original_x_values, original_y_values, z_grid):
         digest.update(np.ascontiguousarray(values, dtype="<f8").tobytes())

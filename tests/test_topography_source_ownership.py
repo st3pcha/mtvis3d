@@ -67,9 +67,12 @@ def test_decimator_special_values_and_parser_missing_node_policy():
         _, _, result = io_parsers._decimate_regular_grid(np.arange(4.), np.arange(4.), z, 2)
     assert np.isnan(result[0, 0]) and np.isposinf(result[0, 1])
     np.testing.assert_array_equal(result[1], [10.5, 12.5])
-    # The parser has always skipped nonfinite rows, then rejected missing nodes.
-    with pytest.raises(ValueError, match='missing nodes'):
-        io_parsers.read_topography_xyz_content(_text().replace('500000 2700000 100', '500000 2700000 nan'), source_only=True)
+    source = io_parsers.read_topography_xyz_content(
+        _text().replace('500000 2700000 100', '500000 2700000 nan'), source_only=True,
+    )
+    assert source['z_grid'][0][0] is None
+    assert source['meta']['filled_nodes_count'] == 1
+    assert np.all(np.isfinite(io_parsers.process_topography_source(source)['z_grid']))
 
 
 @pytest.mark.parametrize('geographic,expected', [
@@ -103,13 +106,16 @@ def test_source_signature_includes_coordinate_interpretation():
     assert callbacks._dhexa_topography_provenance(True, outputs[0], None, 3, 3, .001) != callbacks._dhexa_topography_provenance(True, outputs[1], None, 3, 3, .001)
 
 
-@pytest.mark.parametrize('method', ['upload', 'path', 'asc'])
+@pytest.mark.parametrize('method', ['upload', 'path', 'asc', 'grd'])
 def test_import_parses_native_source_once_and_decimation_edits_do_not_reimport(monkeypatch, tmp_path, method):
     text = _text()
     if method == 'asc':
         text = '\n'.join(['ncols 7', 'nrows 5', 'xllcenter 500000', 'yllcenter 2700000',
                           'cellsize 1000', 'NODATA_value -9999'] +
                          [' '.join(str(100 + 20 * i + 10 * j) for j in range(7)) for i in range(4, -1, -1)])
+    elif method == 'grd':
+        text = '\n'.join(['DSAA', '7 5', '500000 506000', '2700000 2704000', '100 240'] +
+                         [' '.join(str(100 + 20 * i + 10 * j) for j in range(7)) for i in range(5)])
     path = tmp_path / 'topography.xyz'
     path.write_text(text, encoding='utf-8')
     values = {'topography-upload': 'data:text/plain;base64,' + base64.b64encode(text.encode()).decode(),
@@ -130,7 +136,7 @@ def test_import_parses_native_source_once_and_decimation_edits_do_not_reimport(m
     assert enabled is True and len(calls) == 1 and calls[0]['source_only'] is True
     assert not decimations
     assert (meta['ny'], meta['nx']) == (5, 7)
-    assert meta['source_kind'] == ('esri_ascii' if method == 'asc' else 'regular_xyz')
+    assert meta['source_kind'] == {'asc': 'esri_ascii', 'grd': 'surfer_ascii'}.get(method, 'regular_xyz')
     if method == 'path':
         assert meta['source_path'] == str(path)
     values.update({'source-topography-store': source, 'source-topography-meta-store': meta})
