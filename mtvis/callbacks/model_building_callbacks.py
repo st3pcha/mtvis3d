@@ -54,6 +54,19 @@ def _effective_topography(source, decimation):
     return process_topography_source(source, factor)
 
 
+def _topography_fill_message(meta):
+    count = int(meta.get("filled_nodes_count", 0) or 0)
+    if not count:
+        return ""
+    percent = 100 * float(meta["filled_nodes_fraction"])
+    distance_km = float(meta["fill_max_distance_m"]) / 1000
+    return (
+        f"Автоматически восстановлено {count} отсутствующих высот ({percent:.2f}%). "
+        f"Максимальное расстояние до исходных данных: {distance_km:.3g} км. "
+        "Восстановленные высоты являются оценкой по соседним данным."
+    )
+
+
 def _observation_configuration(
     period_min, period_max, periods_per_decade, impedance_error, tipper_error,
     use_floor, use_ceil, impedance_mode, include_tipper,
@@ -1310,6 +1323,12 @@ def register_model_building_callbacks(
                 ),
             )
 
+        fill_message = _topography_fill_message(meta)
+        if fill_message:
+            children.insert(1, html.Div(
+                fill_message, style={"color": "#92400e", "fontSize": "0.9rem"},
+            ))
+
         if int(meta.get("nx", 0)) * int(meta.get("ny", 0)) > 16000:
             children.append(
                 html.Div(
@@ -1893,6 +1912,9 @@ def register_model_building_callbacks(
             if big_file_mode:
                 topography_meta["source_path"] = str(topography_path)
             loaded_text = f"Файл рельефа загружен: {source_name}"
+            fill_message = _topography_fill_message(topography_meta)
+            if fill_message:
+                loaded_text += ". " + fill_message
             if stations_from_store_payload(stations_payload):
                 loaded_text += ". Отображение на карте включено."
             else:
@@ -1945,6 +1967,9 @@ def register_model_building_callbacks(
             f"Файл рельефа загружен (прорежён ×{factor}): {meta['source_name']}"
             if factor > 1 else f"Файл рельефа загружен: {meta['source_name']}"
         )
+        fill_message = _topography_fill_message(meta)
+        if fill_message:
+            loaded_text += ". " + fill_message
         loaded_text += (
             ". Отображение на карте включено."
             if stations_from_store_payload(stations_payload)
