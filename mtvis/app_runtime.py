@@ -1,11 +1,42 @@
 from __future__ import annotations
 
 import base64
-from typing import Any, Dict, List
+import threading
+from typing import Any, Dict, List, NamedTuple
 
 import numpy as np
 
+from mtvis.femtic_csv_loader import with_coordinates_by_name
+from mtvis.loaded_file_set import DATA_SLOTS, grid_size_signature, same_grid_size
 from mtvis.mt_data_structures import MTDataset
+
+# Loaded-data slots: attribute holding the data and attribute holding its file name.
+LOAD_SLOT_ATTRS = {
+    "grid": ("cache_dataset", "loaded_grid_name"),
+    "obs": ("obs_data", "loaded_obs_dat_name"),
+    "mod": ("model_data", "loaded_model_dat_name"),
+}
+
+
+class LoadTicket(NamedTuple):
+    """Taken when a load starts; decides at commit whether its result is still wanted."""
+
+    generation: int
+    seq: int
+
+
+# «При загрузке модели удалять наблюденные и модельные данные».
+REMOVE_DATA_NEVER = "never"
+REMOVE_DATA_IF_OTHER_SIZE = "other_size"
+REMOVE_DATA_ALWAYS = "always"
+
+
+class CommitResult(NamedTuple):
+    committed: set[str]
+    # Data slots emptied by the model load (remove_data option).
+    removed: list[str]
+    # A model was committed and has another size than the previous one (or is the first).
+    grid_resized: bool
 
 
 class AppRuntime:
@@ -32,7 +63,23 @@ class AppRuntime:
         self.cache_dataset = None
         self.model_data = None
         self.obs_data = None
-        self.inversion_proc = None
+
+        # Loads parse in parallel; commits and state reads go through this lock.
+        self._state_lock = threading.Lock()
+        # Incremented by a clear: loads started before it are discarded.
+        self.generation = 0
+        self._load_seq = 0
+        # Start sequence number of the load that produced each slot's current data.
+        self.slot_load_seq = {slot: 0 for slot in LOAD_SLOT_ATTRS}
+        # File-set panel: per-slot file description, grid size signatures.
+        self.slot_file_info = {slot: None for slot in LOAD_SLOT_ATTRS}
+        self._grid_signature = None
+        # Signature of the grid each data slot belongs to (see commit_loaded_slots).
+        self._data_grid_signature = {slot: None for slot in DATA_SLOTS}
+        self.data_from_other_grid: list[str] = []
+        # Counts models of another size than the previous one: grid-dependent
+        # settings (clipping, camera, axis ticks, 2D max depth) follow it.
+        self.grid_size_version = 0
 
         self.field_options: List[Dict[str, str]] = []
         self.clean_values = np.array([1.0, 10000.0], dtype=float)
@@ -413,60 +460,164 @@ class AppRuntime:
         return f"Пунктов МТЗ: {len(station_data.stations)}"
 
     def get_runtime_state(self) -> Dict[str, Any]:
-        return {
-            "cache_dataset": self.cache_dataset,
-            "model_data": self.model_data,
-            "obs_data": self.obs_data,
-            "inversion_proc": self.inversion_proc,
-            "file_loaded": self.file_loaded,
-            "error_message": self.error_message,
-            "loaded_grid_name": self.loaded_grid_name,
-            "loaded_model_dat_name": self.loaded_model_dat_name,
-            "loaded_obs_dat_name": self.loaded_obs_dat_name,
-        }
+        with self._state_lock:
+            return {
+                "cache_dataset": self.cache_dataset,
+                "model_data": self.model_data,
+                "obs_data": self.obs_data,
+                "file_loaded": self.file_loaded,
+                "error_message": self.error_message,
+                "loaded_grid_name": self.loaded_grid_name,
+                "loaded_model_dat_name": self.loaded_model_dat_name,
+                "loaded_obs_dat_name": self.loaded_obs_dat_name,
+                "data_version": self._data_version(),
+                "file_info": dict(self.slot_file_info),
+                "data_from_other_grid": list(self.data_from_other_grid),
+                "grid_size_version": self.grid_size_version,
+            }
+
+    def _data_version(self) -> Dict[str, int]:
+        # Slot stamps change exactly when a slot is committed, so they serve as counters.
+        return {"generation": self.generation, **self.slot_load_seq}
 
     def clear_loaded_state(self) -> None:
-        self.cache_dataset = None
-        self.model_data = None
-        self.obs_data = None
-        self.inversion_proc = None
-        self.file_loaded = False
-        self.error_message = None
-        self.loaded_grid_name = None
-        self.loaded_model_dat_name = None
-        self.loaded_obs_dat_name = None
-        self.refresh_visualization_cache_state()
-        self._sync_vtk_render_runtime()
-        self._sync_sections_plotting_runtime()
+        with self._state_lock:
+            self.generation += 1
+            self.cache_dataset = None
+            self.model_data = None
+            self.obs_data = None
+            self.file_loaded = False
+            self.error_message = None
+            self.loaded_grid_name = None
+            self.loaded_model_dat_name = None
+            self.loaded_obs_dat_name = None
+            self.slot_file_info = {slot: None for slot in LOAD_SLOT_ATTRS}
+            self._grid_signature = None
+            self._data_grid_signature = {slot: None for slot in DATA_SLOTS}
+            self.data_from_other_grid = []
+            self.refresh_visualization_cache_state()
+            self._sync_vtk_render_runtime()
+            self._sync_sections_plotting_runtime()
 
-    def set_runtime_state(self, **updates) -> None:
-        for key, value in updates.items():
-            if key == "cache_dataset":
-                self.cache_dataset = value
-            elif key == "model_data":
-                self.model_data = value
-            elif key == "obs_data":
-                self.obs_data = value
-            elif key == "inversion_proc":
-                self.inversion_proc = value
-            elif key == "file_loaded":
-                self.file_loaded = value
-            elif key == "error_message":
-                self.error_message = value
-            elif key == "loaded_grid_name":
-                self.loaded_grid_name = value
-            elif key == "loaded_model_dat_name":
-                self.loaded_model_dat_name = value
-            elif key == "loaded_obs_dat_name":
-                self.loaded_obs_dat_name = value
+    def begin_load(self) -> LoadTicket:
+        with self._state_lock:
+            self._load_seq += 1
+            return LoadTicket(self.generation, self._load_seq)
+
+    def commit_loaded_slots(
+        self,
+        ticket: LoadTicket,
+        loaded: Dict[str, tuple[Any, str]],
+        file_info: Dict[str, dict] | None = None,
+        remove_data: str = REMOVE_DATA_NEVER,
+    ) -> CommitResult:
+        """Write only the loaded slots (``{slot: (data, file_name)}``) into the current state.
+
+        A slot is skipped when a clear happened after ``ticket`` was taken or when a
+        later-started load already filled it. ``file_info`` (``{slot: dict}``) describes
+        the files for the file-set panel. ``remove_data`` applies to a committed model:
+        obs/mod loaded before this load started are removed (timing rule), data loaded
+        while it was parsing belong to the new model.
+        """
+        with self._state_lock:
+            if ticket.generation != self.generation:
+                return CommitResult(set(), [], False)
+            committed = {
+                slot for slot in loaded if ticket.seq > self.slot_load_seq[slot]
+            }
+            grid_resized = False
+            removed: list[str] = []
+            if "grid" in committed:
+                previous = self._grid_signature
+                new_signature = grid_size_signature(loaded["grid"][0])
+                grid_resized = previous is None or not same_grid_size(previous, new_signature)
+                if grid_resized:
+                    self.grid_size_version += 1
+                # First model of a session: nothing to compare, nothing removed.
+                if previous is not None and (
+                    remove_data == REMOVE_DATA_ALWAYS
+                    or (remove_data == REMOVE_DATA_IF_OTHER_SIZE and grid_resized)
+                ):
+                    removed = self._remove_data_loaded_before(ticket, committed)
+            for slot in committed:
+                data_attr, name_attr = LOAD_SLOT_ATTRS[slot]
+                data, file_name = loaded[slot]
+                setattr(self, data_attr, data)
+                setattr(self, name_attr, file_name)
+                self.slot_load_seq[slot] = ticket.seq
+                self.slot_file_info[slot] = (file_info or {}).get(slot)
+            self._update_data_grid_signatures(ticket, committed)
+
+            # FEMTIC CSV sites have no coordinates of their own: re-derive them from
+            # the current obs into a new dataset (readers keep a consistent old one).
+            if (
+                (committed | set(removed)) & {"obs", "mod"}
+                and self.model_data is not None
+                and self.model_data.metadata.get("source_format") == "FEMTIC_result_csv"
+            ):
+                self.model_data = with_coordinates_by_name(self.model_data, self.obs_data)
+            if "grid" in committed:
+                self.file_loaded = self.cache_dataset is not None
+                self.error_message = None
+                self.refresh_visualization_cache_state()
+            return CommitResult(committed, removed, grid_resized)
+
+    def _remove_data_loaded_before(self, ticket: LoadTicket, committed: set[str]) -> list[str]:
+        """Empty obs/mod slots filled before ``ticket``; call under ``_state_lock``."""
+        removed = []
+        for slot in DATA_SLOTS:
+            data_attr, name_attr = LOAD_SLOT_ATTRS[slot]
+            if (
+                slot in committed
+                or getattr(self, data_attr) is None
+                or self.slot_load_seq[slot] > ticket.seq
+            ):
+                continue
+            setattr(self, data_attr, None)
+            setattr(self, name_attr, None)
+            self.slot_file_info[slot] = None
+            self._data_grid_signature[slot] = None
+            # Changes the slot counter and refuses loads of this slot started earlier.
+            self.slot_load_seq[slot] = ticket.seq
+            removed.append(slot)
+        return removed
+
+    def _update_data_grid_signatures(self, ticket: LoadTicket, committed: set[str]) -> None:
+        """Track which grid obs/mod belong to; call under ``_state_lock``.
+
+        Data belong to the grid that was current when they were committed. A new grid
+        also takes over data loaded while it was parsing (timing rule) and data loaded
+        before any grid (first model of a session).
+        """
+        if "grid" in committed:
+            self._grid_signature = grid_size_signature(self.cache_dataset)
+            for slot in DATA_SLOTS:
+                if slot not in committed and (
+                    self._data_grid_signature[slot] is None
+                    or self.slot_load_seq[slot] > ticket.seq
+                ):
+                    self._data_grid_signature[slot] = self._grid_signature
+        for slot in committed & set(DATA_SLOTS):
+            self._data_grid_signature[slot] = self._grid_signature
+
+        current = self._grid_signature
+        self.data_from_other_grid = [
+            slot
+            for slot in DATA_SLOTS
+            if getattr(self, LOAD_SLOT_ATTRS[slot][0]) is not None
+            and current is not None
+            and self._data_grid_signature[slot] is not None
+            and not same_grid_size(self._data_grid_signature[slot], current)
+        ]
 
     def get_visualization_meta(
         self,
     ) -> tuple[list[dict[str, str]], int, int, int, np.ndarray]:
-        return (
-            self.field_options,
-            self.max_x,
-            self.max_y,
-            self.max_z,
-            self.clean_values,
-        )
+        with self._state_lock:
+            return (
+                self.field_options,
+                self.max_x,
+                self.max_y,
+                self.max_z,
+                self.clean_values,
+            )

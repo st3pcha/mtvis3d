@@ -101,8 +101,11 @@ def build_pseudo_section_tab_layout():
                 size="sm",
                 fullWidth=True,
             ),
-            # Button clicks with the size of the figure panel (clientside).
+            dmc.Text(id="pseudo-build-note", size="sm", c="dimmed", mt=-8),
+            # Build triggers with the size of the figure panel (clientside).
             dcc.Store(id="pseudo-section-request"),
+            # {"shown": None | "drawn" | "auto", "stale": bool}.
+            dcc.Store(id="pseudo-build-state"),
             _section_title(
                 "Невязка",
                 "Графики nRMS — нижний ряд рисунка: нормированная невязка "

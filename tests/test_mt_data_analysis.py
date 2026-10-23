@@ -58,6 +58,25 @@ Timer: '                NLCG Iteration'\t\t Elapsed Time: 00:57:18:398193344
     assert np.isclose(rows[1]["alpha"], 35.22554)
 
 
+def test_parse_modular_nlcg_log_accepts_spaces_after_equals():
+    text = """
+  STARTLS: f= 1.489560E+01 m2= 2.803830E-04 rms=   3.859119 lambda= 1.000000E+01 alpha= 1.249854E+01
+Completed NLCG iteration     1
+     with: f= 8.686514E+00 m2= 6.976297E-03 rms=   2.935430 lambda= 1.000000E+01 alpha= 2.565429E+01
+Completed NLCG iteration     2
+     with: f= 6.220331E+00 m2= 1.244196E-02 rms=   2.468990 lambda= 1.000000E+01 alpha= 8.923348E+01
+"""
+
+    rows = parse_modular_nlcg_log(text)
+
+    assert [row["iteration"] for row in rows] == [1, 2]
+    assert np.isclose(rows[0]["f"], 8.686514)
+    assert np.isclose(rows[0]["m2"], 6.976297e-3)
+    assert np.isclose(rows[0]["rms"], 2.935430)
+    assert np.isclose(rows[1]["lambda"], 10.0)
+    assert np.isclose(rows[1]["alpha"], 89.23348)
+
+
 def test_parse_femtic_cnv_reads_convergence_table():
     text = """
      Iter#  Retrial#          Alpha           Damp      Roughness         Misfit            RMS        ObjFunc

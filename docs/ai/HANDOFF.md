@@ -26,6 +26,290 @@
 - Not run: browser checks, makeDHexaMesh or inversion. Large unsupported regions
   have estimated terrain; existing FEMTIC negative-elevation restriction remains.
 
+## Checkpoint 2026-10-12 - 2D slice size limits with a warning; pixel colorbar; zoom keeps clicks
+
+- Branch `vis-upload-buttons`, uncommitted, on top of d1762af. Behaviour and texts
+  agreed with the user.
+- Blank graph cause: at «Растяжение по вертикали» 0.1 the plot shrank to 60 px; the
+  colorbar (fraction 0.6 = 36 px) was shorter than its pads + title, Plotly 3.4.0
+  threw "Something went wrong with axis scaling"; it draws the colorbar with the
+  previous plot size, so every later figure threw too.
+- Fix: colorbar `lenmode="pixels"` (`sections_plotting.py`, first draw 60 % of
+  500 px); `assets/slice_figure_fit.js` sets it to «Длина шкалы, %» of the section
+  side, kept in 80-600 px (no warning, help text says so). The earlier workaround
+  (minPlotSize, refit after page errors) is removed.
+- Section >= 80 px on each side: a too flat / narrow section is drawn with another
+  stretch (`xaxis.scaleratio` relayout), orange note `slice-fit-note` under the
+  build button: «Разрез слишком плоский|узкий: нарисован с растяжением по вертикали
+  X вместо Y (высота|ширина разреза — не меньше 80 px).» With an empty height the
+  section always fits the panel; a set «Высота разреза» is always kept (field min
+  50 -> 80). `meta.sliceFit` now has `stretch` and `colorbarLength`.
+- Short bar: labels thinned in the browser (first, last, those one label apart);
+  vertical bar: legend lifted above the section top when the centred bar would
+  reach it. Refits: up to 10, stop on a repeated target (from narrow to flat Plotly
+  squeezes the plot to 64 px and each refit gains ~16 px).
+- Accepted / residual: scale on top + 80 px section -> legend and bar overlap in
+  the header (user: leave); set height + small stretch -> wide figure (user: leave);
+  Plotly ignores 1 px autosize changes -> plot can stay 1 px short (few px gap at
+  very flat stretch); older x-tick oscillation (stretch 1, short deep profile:
+  frame ~50 px taller than the section); font 36 + stretch 30 may stop early.
+- Profile: a map zoom / pan (relayout without shapes) no longer rewrites the store
+  (PreventUpdate): its answer carried the request's points and dropped station clicks
+  made meanwhile (seen: zoom + 3 fast clicks -> 2). Also no 3D re-render on zoom.
+- Browser (port 8061, SUNG, profile 1.2 km, 1280x720): 0.1 + depth 1 -> section
+  507x79, drawn 0.16, note; bar 10 % / 100 % / font 36 -> no errors, labels apart;
+  stretch 30 / 100 -> 80 px wide, drawn 1.3; height 200 + stretch 5 -> 80x200,
+  drawn 0.49; height 1000 + bar 100 % -> 600 px; scale on top, empty stretch,
+  cleared profile (note hidden) ok; 0 page errors. Zoom + 3 fast clicks -> 3
+  vertices (earlier run). Tests `test_map_zoom_keeps_profile_store`, updated
+  `test_sections_plotting.py` (pixel bar, meta).
+- Harness: with the Browser pane hidden, patch `requestAnimationFrame` to a timer
+  in the page and emit `plotly_click` on the map to add stations.
+- Final browser check before merge (all checklist items pass). Known, left by the user:
+  real station clicks < ~0.12 s apart still lose vertices (the clientside callback reads
+  `clickData` when it runs; two clicks before it runs merge into one); vtk.js
+  `getViewMatrix` console errors after «Очистить данные» + a new load (the empty scene
+  unmounts the slots; sending `_scene_slots` placeholders instead was tried and is worse:
+  `mapScalars` errors from the reused surface PolyData); depth ticks overlap on an
+  80 px section (`nticks=10`); font 36 + flat section -> 7 px colour bar.
+
+## Checkpoint 2026-10-11 - Fast station clicks keep every vertex; module logger
+
+- Branch `vis-upload-buttons`, uncommitted, on top of the stage 6 changes.
+- Cause: each click POSTed `update_active_profile_store` with the store as State; the
+  Dash 4.0.0 renderer drops a pending request of the same callback when it is
+  triggered again (`eDuplicates` in `dash_renderer`), so with clicks faster than the
+  server answered only the first and last vertex were kept.
+- Fix (`visualization_callbacks.py`): a clientside callback appends the clicked station
+  to `active-profile-store` (allow_duplicate output; the server callback stays the
+  one plain writer for undo / clear / corridor / drawn line). It keeps the store's
+  corridor width, `"edit": "click"`, and ignores a repeated click on the last vertex
+  (no store write). Residual, older: a server answer (undo / width / zoom) still in
+  flight carries the old points and can drop a click made meanwhile.
+- `logger = logging.getLogger(__name__)` at module level (pyflakes: undefined name in
+  `_bounds_for_cell_clip`).
+- Tests: `test_station_clicks_append_in_browser`,
+  `test_profile_undo_marks_click_pause_and_drawn_line_does_not`.
+- Browser (port 8061, SUNG by path): 4 clicks at 300 ms -> 4 vertices; 6 more at
+  100 ms + a repeat -> 10; undo -> 9; width 3 -> click keeps 3; clear -> empty; 2D
+  rebuilt after the pause; no console or server errors.
+
+## Checkpoint 2026-10-11 - Data loading stage 6: auto-build of 2D slice and pseudosections
+
+- Branch `vis-upload-buttons`, uncommitted, on top of 7fddcf9. Texts and interaction
+  agreed with the user; details in the spec, "Stage 6 as implemented".
+- Choices: builds run at once even when the tab is hidden; short hint «Нарисуйте профиль
+  на вкладке «Визуализация»»; note under the «Построить …» button; switching a tick on
+  rebuilds a stale figure; overlapping-load status notes are kept (`LoadStatusBatch`).
+- Files: `analysis_callbacks.py` (`auto_build_action`, 2D / pseudo callbacks, profile
+  request + pseudo request clientside, lazy curves), `visualization_callbacks.py`
+  (`"edit": "click"` in the profile store, `LoadStatusBatch`), `main_layout.py` (ticks,
+  `profile-build-request`, `observed-curves-outdated`), `slice_tab_layout.py` /
+  `pseudo_section_tab_layout.py` (notes, build-state stores).
+- Tests: new `tests/test_auto_build.py` (decision table); `test_visualization_loading.py`
+  (status note of an overlapping load, batch, click marker).
+- Browser check (user's request; port 8061, ModEM SUNG by path from
+  `mtvis3d_12.06.26/temp/SUNG_test_data`, viewport emulated 1280x720): hint in both tabs
+  without a profile; drawn line -> one background 2D build; station clicks -> build after
+  the pause; map zoom -> nothing (bug found and fixed: the dedupe key compared point
+  dicts whose key order differs between click and relayout writes; now values only);
+  tick off -> figure kept + note, tick on -> rebuild; pseudo button size = panel
+  (861x654) and a background build on a fresh page (estimate) gave the same size; mod
+  reload -> 2D + pseudo rebuilt, hidden curves only marked outdated, one 3D render;
+  curves build on opening, reopen = empty response; clear profile -> hint; button without
+  profile -> automatic profile, kept on a setting change; «Очистить данные» -> both
+  cleared, button -> «Загрузите model/obs данные». No app console or server errors.
+- Test-harness pitfall: while the Browser pane is hidden the page does not paint, so
+  requestAnimationFrame / ResizeObserver / Plotly sizing stall (a background 2D figure
+  looked stuck at 700x450). Emulate a viewport (resize_window) and take a screenshot to
+  let frames run; then the existing `slice_figure_fit.js` fits it (no JS change needed).
+- Seen, not fixed (older behaviour): station clicks faster than ~0.3 s lose vertices
+  (the renderer drops the pending request of the same callback); with a busy server
+  (3D re-render per click) clicks ~0.9 s apart can give one extra 2D build.
+- Next: commit when the user asks.
+
+## Checkpoint 2026-10-11 - One-click app reset; full browser test of stages 4-5
+
+- Branch `vis-upload-buttons`, uncommitted. «Сбросить данные и настройки» resets on one
+  click: `reset_application` listens to `app-reset-button.n_clicks`; the clientside
+  two-click callback, store `app-reset-request` and `APP_RESET_CONFIRM_LABEL` removed.
+  Test `test_reset_application_clears_and_reloads` triggers the button.
+- Validation: full suite 789 passed + 1 known failure (dhexa relief); encoding scan clean.
+- Browser (port 8061, SUNG + Shillong ver2 by path): load options, L1 overlap, file
+  panel + red warnings, resets (nothing / limits / all, group A kept for same size),
+  3D auto limits, invalid pair, typed limits across loads, one render per load, camera
+  refit (desktop width), «Очистить данные», profile rules, 2D / pseudo / curves / nRMS,
+  one-click reset: all passed.
+- Observations (not fixed): a status note from one slot is overwritten by a later
+  slot's response in overlapping loads; interim 3D renders during overlapping loads (or
+  right after page start) can use the previous colour range for a moment, because the
+  server state already holds the new model; one double parse of Shillong seen once,
+  not reproduced; vtk.js `getViewMatrix` console errors in `resetCamera` seen once, not
+  reproduced; a narrow 3D area crops the model sides (vtk.js fits vertically); hidden
+  km clip fields keep showing old text after a ModEM load (store values are None).
+- Next: user decides on commit; stage 6 (auto-build) after that.
+
+## Checkpoint 2026-10-11 - Stage 5 follow-ups: one 3D render per load, group B reset to ""
+
+- Branch `vis-upload-buttons`, still uncommitted (on top of the stage 5 changes).
+- Double 3D render, cause: the Dash 4.0.0 renderer names an `allow_duplicate` output
+  `prop@hash`, so a callback with that prop as an input does not wait for the writer
+  (`getReadyCallbacks`). Load -> `sync_clip_km_block` (km clip fields, on every grid
+  size change) and load -> `reset_settings_to_defaults` -> `sync_color_range` reached
+  `update_visualization` after it had already run.
+- Fix: plain outputs in `sync_clip_km_block` (km fields) and in the reset callback
+  except `SHARED_OUTPUT_IDS` (5 ids that other callbacks also write). Load-slot
+  outputs keep `allow_duplicate` (L1 unchanged). Rule: a prop may have one plain
+  writer; tests `test_each_output_has_at_most_one_plain_writer`,
+  `test_reset_outputs_are_plain_unless_shared`.
+- Group B: `_reset_value(prop, default)` sends "" for every `value` field with a None
+  default (11 group B ids + limits). Consumers already took "" as empty, except the
+  profile station cut tolerance in `update_visualization` (now `not in (None, "")`).
+- Browser (port 8061, render count from the server log). Before: SUNG 2, Shillong 2,
+  SUNG + reset limits 2 (first with the old typed limits). Same-size reload 1.
+  After: 1 in every case (also "all settings" + size change, clip to core).
+  Camera refit works. The 11 fields show empty after «Все настройки». No errors.
+- Validation: full suite 789 passed, 1 known failure (dhexa relief); encoding scan clean.
+- Next: user's manual check, commit when asked, then stage 6.
+
+## Checkpoint 2026-10-11 - Data loading stage 5: 3D colour limits empty = auto
+
+- Branch `vis-upload-buttons` (uncommitted, on top of ee18151). Interaction and texts
+  agreed with the user (placeholders «авто» / «авто: 3»; no other new text). Details in
+  the spec, "Stage 5 as implemented".
+- `value-min` / `value-max`: start empty; new store `color-auto-range` (model's rounded
+  range) from the load callback (every model) and «Очистить данные» (None).
+  `colorbar_callbacks.sync_color_range` = fields + store -> hidden slider (effective
+  range) + placeholders; helpers `effective_color_range`, `auto_placeholders`. Typed
+  values are no longer rounded or rewritten. Invalid pair keeps the last range.
+- `LIMIT_SETTING_IDS` + `value-min`, `value-max`. Stage-4 stopgap removed (load
+  callback 24 outputs).
+- Tests: new `tests/test_color_range_auto.py`; `test_visualization_loading.py` and
+  `test_settings_reset.py` updated.
+- User report «остается, но не срабатывает» -> checked in the built-in browser (server
+  on port 8061, `.claude/launch.json` config `mtvis-stage5`, loads by path, typing via
+  input events): typed limits survive ver2 -> SUNG -> ver1 and the 3D log shows the
+  right range. Real bug: a NumberInput set to None by a callback keeps its old text
+  (reset to auto looked like a kept value). Fix: the reset sends "" to limit fields.
+  Rechecked: «Пределы шкал» empties both fields visibly, 3D uses the auto range.
+- Open (fixed in the checkpoint above): group B fields with empty defaults reset to
+  None; double 3D render per load.
+- Next: user's manual browser check, then stage 6.
+
+## Checkpoint 2026-10-11 - Data loading stage 4: load options, settings groups, clear/reset
+
+- Branch `vis-upload-buttons` (uncommitted, on top of e2525d0). Texts agreed with the
+  user; top-right button named «Сбросить данные и настройки» (user's choice). Details
+  in the spec, "Stage 4 as implemented".
+- Runtime: `commit_loaded_slots(..., remove_data=)` -> `CommitResult`;
+  `grid_size_version`. Layout: `vis-load-remove-data`, `vis-load-reset-settings`,
+  stores `loaded-grid-size-version`, `settings-reset-request`, `app-reset-request`,
+  button `app-reset-button`, «Очистить данные». New module
+  `mtvis/callbacks/settings_reset_callbacks.py` (registered in `app.py`).
+- Load callback: 27 outputs (lost the group B outputs; + grid size store, profile,
+  log upload, reset request). Profile removal moved from `update_active_profile_store`
+  to the load / clear callbacks. 3D profile cut needs a drawn profile.
+- Tests: `tests/test_visualization_loading.py` (removal by size / never / always,
+  timing rule, profile kept/removed, log, group A outputs, camera refit, station
+  selection by name, reset request, clear, reset, profile cut),
+  `tests/test_settings_reset.py` (defaults from the built layout, scopes).
+- Browser (user's report + check in the built-in browser): after a removal the same
+  data file could not be uploaded again (Dash calls back only when upload `contents`
+  change). Fix: the load callback empties the used upload (30 outputs now). Checked in
+  the browser on a second server: same files load after removal and after «Очистить
+  данные»; two-click reset reverts after 3 s and reloads on the second click;
+  «Все настройки» resets; no console or server errors. Files were fed by synthetic
+  drag-and-drop on the inner drop zone, models by path.
+- L1 bug (user, Shillong ver1: model upload, obs + 25 CSVs during parse -> only the
+  colour bar): the renderer dropped the model response of the shared load callback.
+  Fix: one load callback per slot (`slot_inputs` loop, all outputs allow_duplicate).
+  Checked in the browser on a second server: model, obs, mod all applied, camera refit,
+  km clip and colour range set; same-file re-upload still works. Load options moved to
+  the top of «Дополнительно» (radio group + segmented control, user's request).
+  Full suite 779 passed, 1 known failure (DHexa relief).
+- Next: user's manual acceptance, then stage 5 (3D colour range auto state).
+
+## Checkpoint 2026-10-11 - Data loading stage 3: file-set panel and red warnings
+
+- Branch `vis-upload-buttons` (uncommitted). New `mtvis/loaded_file_set.py`: panel
+  rows («Модель» / «Наблюденные данные» / «Модельные данные»: name, folder for path
+  loads, what was read, size, «оси: X — ...», file modification date) and red
+  warnings (data from a model of another size, stations outside the model XY,
+  station pairs by XY, periods, FEMTIC CSV sites without coordinates, X direction,
+  `iterN` / `NLCG_NNN` numbers). Texts and rules agreed with the user; details in the
+  spec, "Stage 3 as implemented".
+- `vis-file-set-panel` replaces the four `model-*-info` outputs of the load
+  callback (29 outputs now); `vis-load-status` shows only errors/notes. New States:
+  upload `last_modified`. `AppRuntime`: `slot_file_info`, grid signatures,
+  `data_from_other_grid` (in `get_runtime_state`). `_format_model_dims_info` and its
+  test removed; `build_app_layout` lost `loaded_grid_name`, `cache_dataset`,
+  `error_message`.
+- Tests: `tests/test_loaded_file_set.py` (same size, grid ownership incl. timing
+  rule, every warning, Russian plurals, panel rows, upload size), load probe checks
+  the panel. Full suite 759 passed, 1 known failure (DHexa relief). Probe on real
+  files: Shillong vtk + observe.dat + CSVs - no warnings; ModEM SUNG model with
+  Shillong data kept - «... остались от модели другого размера» + 26/119 outside.
+- Manual browser check by the user (2026-10-11): all OK, including L1 (Sung tetra
+  model upload, observe.dat uploaded while it parses: panel and 3D show both). The
+  feared drop of the older load response (`eDuplicates`) did not show up. Next:
+  stage 4.
+
+## Checkpoint 2026-10-06 - Data loading stage 2: version store, clip-km id, FEMTIC coordinates
+
+- Branch `vis-upload-buttons` (uncommitted). `dcc.Store("loaded-data-version")`
+  `{generation, grid, obs, mod}` written by the load and clear callbacks
+  (values from `get_runtime_state()["data_version"]`). Every callback that
+  listened to `vis-load-status.children` / `model-file-info.children` now
+  listens to the store (`_VTK_CAMERA_REFIT_TRIGGER_PROPS` too, so obs-only
+  loads still refit the camera - stage 4 changes that). Pseudosections and
+  NLCG log: store Input, `no_update` when it is the only trigger
+  (`_triggered_only_by_data_version`).
+- `clip-km-dataset-id` = `[generation, grid]` instead of `id()`.
+- S6: `with_coordinates_by_name` (new dataset, NaN for unmatched sites)
+  replaces the in-place `merge_coordinates_by_name`; applied at every obs/mod
+  commit in `AppRuntime.commit_loaded_slots`. Probe on Shillong (observe.dat
+  with half the sites + result CSVs): nRMS and curves build, pseudosections
+  give the existing «Не удалось сопоставить по координатам ... (60)» error.
+- Tests: `test_visualization_loading.py` (+ version counters, CSV
+  coordinates after an obs swap, version in the load response),
+  `test_femtic_csv_loader.py`, `test_rho_z_export.py` (one input fewer).
+  Full suite 750 passed, 1 known failure (DHexa relief).
+- Not checked in the live browser. Next: stage 3 (file-set panel, red
+  warnings).
+
+## Checkpoint 2026-10-06 - Data loading stage 1: safe commit (no visible change)
+
+- Branch `vis-upload-buttons` (uncommitted). `AppRuntime`: `_state_lock`,
+  `generation` (incremented by `clear_loaded_state`), `begin_load()` ->
+  `LoadTicket`, `commit_loaded_slots()` writes only the loaded slots and
+  skips results of loads started before a clear or before a newer load of the
+  same slot; FEMTIC CSV coordinate merge and grid meta refresh happen at
+  commit. `get_runtime_state` / `get_visualization_meta` read under the lock.
+  `set_runtime_state` and `inversion_proc` removed (also
+  `inversion_analysis_cls` / `refresh_visualization_cache_state` parameters
+  of `register_visualization_callbacks`).
+- `load_visualization_inputs_callback` parses into `loaded_slots`, commits;
+  a fully discarded load -> PreventUpdate; grid-reset outputs only when the
+  grid slot was committed.
+- Tests: `tests/test_visualization_loading.py` (runtime commit rules + Flask
+  test-client probe: obs uploaded while the grid parses survives; grid load
+  started before a clear is discarded). Full suite: 748 passed, 1 known
+  failure (DHexa relief). Run pytest with `--basetemp` in a writable folder
+  (default `pytest-of-Nemo` temp is access-denied here).
+- Not checked in the live browser. Next: stage 2 (version store, clip-km id,
+  FEMTIC coordinates S6).
+
+## Checkpoint 2026-10-05 - Data loading / project switching: design agreed
+
+- Analysis only, no code changed. Agreed design and stage plan in
+  `docs/ai/FEATURE_SPEC_DATA_LOADING.md` (load options, settings groups,
+  empty = auto colour limits, red warnings, profile rules, auto-build ticks,
+  «Очистить данные» / «Сбросить приложение», safety rules S1-S7).
+- Confirmed in-process: overlapping loads lose a slot (lost update); a new
+  grid keeps the previous project's obs/mod data.
+- Next: stage 1 (safe commit, generation number, slot counters, remove
+  `inversion_proc`), no visible change.
+
 ## Checkpoint 2026-10-05 - Pseudosections tab: pixel layout, new settings
 
 - Branch `vis-upload-buttons` (uncommitted). Tab layout moved to

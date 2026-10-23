@@ -3,9 +3,16 @@ import dash_mantine_components as dmc
 from dash_iconify import DashIconify
 import dash_vtk
 import numpy as np
+from mtvis.app_runtime import (
+    REMOVE_DATA_ALWAYS,
+    REMOVE_DATA_IF_OTHER_SIZE,
+    REMOVE_DATA_NEVER,
+)
+from mtvis.callbacks.settings_reset_callbacks import RESET_ALL, RESET_LIMITS, RESET_NOTHING
 from mtvis.color_scales import DEFAULT_SCALE, SCALE_OPTIONS, default_nodes
 from mtvis.plotly_views import COLORBAR_EDITOR_CONFIG
 from mtvis.error_policy import ERROR_COMPONENTS
+from mtvis.loaded_file_set import build_file_set_panel
 from mtvis.vtk_render import FACING_AXES_DEFAULT_PERCENTS
 
 
@@ -59,6 +66,8 @@ _INFO_BOX_STYLE = {
 # Graphite accent of the visualization sidebar (checked checkboxes); section icons
 # are a quieter grey. Buttons and the focus ring: mtvis/assets/visualization_tab.css.
 _VIS_ACCENT = "#3d4650"
+# Reset in the tab row: one click clears the data and reloads the page.
+APP_RESET_LABEL = "Сбросить данные и настройки"
 _VIS_ICON = "#6b7280"
 _UPLOAD_WRAPPER_STYLE = {
     "width": "100%",
@@ -230,14 +239,14 @@ def build_app_layout(
     clean_values,
     slice_tab_layout,
     profile_station_info_text,
-    loaded_grid_name,
-    cache_dataset,
-    error_message,
     create_empty_edi_map_figure,
     make_padding_block_editor_rows,
     create_empty_mesh_slice_figure,
     labels=None,
     pseudo_section_tab_layout=None,
+    nrms_tab_layout=None,
+    observed_curves_tab_layout=None,
+    convergence_tab_layout=None,
 ):
     labels = labels or {}
 
@@ -732,40 +741,30 @@ def build_app_layout(
                         ],
                     ),
                 ),
+                # Loaded files and red warnings; refilled by the load callback.
                 html.Div(
-                    [
-                        html.Div(
-                            f"Файл модели: {loaded_grid_name}"
-                            if loaded_grid_name
-                            else "Файл модели: не загружен",
-                            id="model-file-info",
-                        ),
-                        html.Div(
-                            f"Ячеек: {cache_dataset.GetNumberOfCells() if cache_dataset else 0}",
-                            id="model-cells-info",
-                        ),
-                        html.Div(
-                            f"Размеры модели: {max_x + 1}×{max_y + 1}×{max_z + 1}",
-                            id="model-dims-info",
-                        ),
-                        html.Div(
-                            error_message or "",
-                            id="model-error-info",
-                            style={"color": "#b91c1c"},
-                        ),
-                    ],
+                    build_file_set_panel(None),
+                    id="vis-file-set-panel",
                     style=_INFO_BOX_STYLE,
                 ),
-                # The load callback fills it with a box styled like the one above.
+                # Load errors and notes; the load callback fills it with a box styled like the one above.
                 html.Div(id="vis-load-status"),
+                dcc.Store(id="settings-reset-request"),
                 dmc.Button(
-                    "Очистить все данные",
+                    "Очистить данные",
                     id="vis-clear-loaded-data",
                     fullWidth=True,
                     variant="default",
                     className="vis-load-btn vis-load-btn--neutral",
                 ),
                 dcc.Location(id="vis-reset-location", refresh=True),
+                # Loaded-data counters; dependent views listen to this, not to status text.
+                dcc.Store(
+                    id="loaded-data-version",
+                    data={"generation": 0, "grid": 0, "obs": 0, "mod": 0},
+                ),
+                # Changes only for a model of another size: grid-dependent settings follow it.
+                dcc.Store(id="loaded-grid-size-version", data=0),
                 dmc.Group(
                     [
                         _checkbox("vis-load-method", "path", "Загрузка по пути к файлу"),
@@ -860,7 +859,8 @@ def build_app_layout(
                         dmc.NumberInput(
                             id="value-min",
                             label="Минимум, Ом·м",
-                            value=np.min(clean_values),
+                            value=None,
+                            placeholder="авто",
                             decimalScale=2,
                             step=1,
                             debounce=500,
@@ -870,7 +870,8 @@ def build_app_layout(
                         dmc.NumberInput(
                             id="value-max",
                             label="Максимум, Ом·м",
-                            value=np.max(clean_values),
+                            value=None,
+                            placeholder="авто",
                             decimalScale=2,
                             step=1,
                             debounce=500,
@@ -924,7 +925,8 @@ def build_app_layout(
                         ),
                     ]
                 ),
-                # Hidden range holder: callbacks keep the colour range in it.
+                # Hidden range holder: the effective 3D range (typed bounds, empty =
+                # the current model's auto range from color-auto-range).
                 html.Div(
                     dmc.RangeSlider(
                         id="color-range-slider",
@@ -934,6 +936,7 @@ def build_app_layout(
                     ),
                     style={"display": "none"},
                 ),
+                dcc.Store(id="color-auto-range"),
                 dmc.NumberInput(
                     id="high-resistivity-threshold",
                     label=_label("hide_high_resistivity_cells", "Скрывать ячейки с ρ ≥"),
@@ -1259,6 +1262,49 @@ def build_app_layout(
             "Дополнительно",
             "tabler:adjustments-horizontal",
             [
+                # Load options: always start from the defaults, never reset by settings resets.
+                # All choices stay visible (no pop-up lists): one click selects.
+                html.Div(
+                    [
+                        _field_caption("При загрузке модели удалять наблюденные и модельные данные"),
+                        dmc.RadioGroup(
+                            dmc.Stack(
+                                [
+                                    dmc.Radio(
+                                        value=value,
+                                        label=label,
+                                        size="xs",
+                                        color=_VIS_ACCENT,
+                                        styles={"label": {"fontSize": "var(--mantine-font-size-sm)"}},
+                                    )
+                                    for value, label in (
+                                        (REMOVE_DATA_NEVER, "Не удалять"),
+                                        (REMOVE_DATA_IF_OTHER_SIZE, "Если модель другого размера"),
+                                        (REMOVE_DATA_ALWAYS, "Всегда"),
+                                    )
+                                ],
+                                gap=6,
+                            ),
+                            id="vis-load-remove-data",
+                            value=REMOVE_DATA_IF_OTHER_SIZE,
+                        ),
+                    ]
+                ),
+                html.Div(
+                    [
+                        _field_caption("При загрузке модели сбрасывать"),
+                        dmc.SegmentedControl(
+                            id="vis-load-reset-settings",
+                            value=RESET_NOTHING,
+                            data=[
+                                {"label": "Ничего", "value": RESET_NOTHING},
+                                {"label": "Пределы шкал", "value": RESET_LIMITS},
+                                {"label": "Все настройки", "value": RESET_ALL},
+                            ],
+                            fullWidth=True,
+                        ),
+                    ]
+                ),
                 html.Div(
                     [
                         _field_caption("Направление оси X в файлах"),
@@ -1332,7 +1378,7 @@ def build_app_layout(
                     "МТЗ — каждый щелчок добавляет вершину ломаной, — или нарисуйте "
                     "линию вручную инструментом «Draw open path» на панели над картой. "
                     "Пункты МТЗ, попадающие в коридор заданной ширины, проецируются "
-                    "на профиль. Профиль используется во вкладках «2D срезы» и "
+                    "на профиль. Профиль используется во вкладках «2D-срезы» и "
                     "«Псевдоразрезы», а также для обрезки 3D-модели.",
                     size="xs",
                     c="dimmed",
@@ -1384,6 +1430,17 @@ def build_app_layout(
                     ],
                     gap="xs",
                     align="flex-end",
+                ),
+                # Not touched by the settings reset (see settings_reset_callbacks).
+                dmc.Group(
+                    [
+                        _checkbox(
+                            "slice-auto-build", "on", "Строить 2D-срез автоматически", checked=True
+                        ),
+                        _checkbox("pseudo-auto-build", "on", "Строить псевдоразрезы автоматически"),
+                    ],
+                    gap="lg",
+                    mt="xs",
                 ),
                 html.Div(
                     id="profile-selection-status",
@@ -1480,6 +1537,8 @@ def build_app_layout(
                     id="active-profile-store",
                     data={"points": [], "corridor_width_km": 5.0},
                 ),
+                # active-profile-store after the click pause (written clientside, set_props).
+                dcc.Store(id="profile-build-request"),
                 dcc.Store(id="vtk-camera-refit-request"),
                 dcc.Store(id="vtk-native-axes-styled"),
                 dmc.Tabs(
@@ -1489,954 +1548,41 @@ def build_app_layout(
                         dmc.TabsList(
                             [
                                 dmc.TabsTab("Построение модели", value="model-building"),
-                                dmc.TabsTab("Визуализация", value="visualization"),
-                                dmc.TabsTab("Набл./мод. данные", value="observed-curves"),
-                                dmc.TabsTab("nRMS", value="nrms"),
-                                dmc.TabsTab("2D срезы", value="2d-slices"),
+                                dmc.TabsTab("3D-визуализация", value="visualization"),
+                                dmc.TabsTab("2D-срезы", value="2d-slices"),
+                                dmc.TabsTab("Набл./мод. кривые", value="observed-curves"),
                                 dmc.TabsTab("Псевдоразрезы", value="pseudo-section"),
+                                dmc.TabsTab("Анализ невязок", value="nrms"),
+                                dmc.TabsTab("Сходимость", value="convergence"),
+                                html.Div(
+                                    dmc.Button(
+                                        APP_RESET_LABEL,
+                                        id="app-reset-button",
+                                        variant="default",
+                                        size="xs",
+                                        className="vis-secondary-btn",
+                                    ),
+                                    style={
+                                        "marginLeft": "auto",
+                                        "display": "flex",
+                                        "alignItems": "center",
+                                        "paddingRight": "8px",
+                                    },
+                                ),
                             ]
                         ),
                         _visualization_panel(),
                         dmc.TabsPanel(
                             value="observed-curves",
-                            children=[
-                                dcc.Store(
-                                    id="observed-curves-layout-settings-store",
-                                    data={
-                                        "single": {"figure_width": 100, "subplot_height": 320},
-                                        "compare": {"figure_width": 100, "subplot_height": 260},
-                                        "grid": {"figure_width": 100, "subplot_height": 260},
-                                    },
-                                ),
-                                html.Div(
-                                    [
-                                        dmc.Text("Данные", size="sm", style={"fontWeight": 600, "marginBottom": "6px"}),
-                                        dmc.Group(
-                                            [
-                                                dmc.Checkbox(
-                                                    id="observed-curves-show-observed",
-                                                    label="Наблюденные",
-                                                    checked=True,
-                                                    size="sm",
-                                                ),
-                                                dmc.Checkbox(
-                                                    id="observed-curves-show-modelled",
-                                                    label="Модельные",
-                                                    checked=True,
-                                                    size="sm",
-                                                ),
-                                            ],
-                                            gap="md",
-                                            style={"marginBottom": "10px"},
-                                        ),
-                                        dmc.Text(
-                                            "Выбор типа визуализации",
-                                            size="sm",
-                                            style={"fontWeight": 600, "marginBottom": "6px"},
-                                        ),
-                                        dmc.SegmentedControl(
-                                            id="observed-curves-view-mode",
-                                            value="grid",
-                                            data=[
-                                                {"value": "single", "label": "Один пикет"},
-                                                {"value": "compare", "label": "Выбор пикетов"},
-                                                {"value": "grid", "label": "Все пикеты"},
-                                            ],
-                                            size="sm",
-                                            style={"marginBottom": "10px"},
-                                        ),
-                                        dmc.Grid(
-                                            gutter="xs",
-                                            children=[
-                                                dmc.GridCol(
-                                                    dmc.Select(
-                                                        id="observed-curves-station-select",
-                                                        label="Выбор пикета",
-                                                        data=[],
-                                                        value=None,
-                                                        searchable=True,
-                                                        clearable=False,
-                                                        size="sm",
-                                                    ),
-                                                    id="observed-curves-station-select-col",
-                                                    span={"base": 12, "md": 3},
-                                                ),
-                                                dmc.GridCol(
-                                                    dmc.MultiSelect(
-                                                        id="observed-curves-station-multiselect",
-                                                        label="Выбор пикетов",
-                                                        data=[],
-                                                        value=[],
-                                                        searchable=True,
-                                                        clearable=True,
-                                                        size="sm",
-                                                    ),
-                                                    id="observed-curves-station-multiselect-col",
-                                                    span={"base": 12, "md": 4},
-                                                ),
-                                                dmc.GridCol(
-                                                    dmc.NumberInput(
-                                                        id="observed-curves-columns",
-                                                        label="Кол. столбов",
-                                                        value=3,
-                                                        min=1,
-                                                        max=8,
-                                                        step=1,
-                                                        allowDecimal=False,
-                                                        size="sm",
-                                                    ),
-                                                    id="observed-curves-columns-col",
-                                                    span={"base": 6, "md": 2},
-                                                ),
-                                                dmc.GridCol(
-                                                    dmc.NumberInput(
-                                                        id="observed-curves-stations-per-page",
-                                                        label="Кол. пикетов на стр.",
-                                                        value=12,
-                                                        min=1,
-                                                        max=80,
-                                                        step=1,
-                                                        allowDecimal=False,
-                                                        size="sm",
-                                                    ),
-                                                    id="observed-curves-stations-per-page-col",
-                                                    span={"base": 6, "md": 2},
-                                                ),
-                                                dmc.GridCol(
-                                                    dmc.NumberInput(
-                                                        id="observed-curves-page",
-                                                        label="Выбор страницы",
-                                                        value=1,
-                                                        min=1,
-                                                        max=1,
-                                                        step=1,
-                                                        allowDecimal=False,
-                                                        size="sm",
-                                                    ),
-                                                    id="observed-curves-page-col",
-                                                    span={"base": 6, "md": 2},
-                                                ),
-                                            ],
-                                            style={"marginBottom": "10px"},
-                                        ),
-                                        dmc.Text(
-                                            "Настройки визуализации",
-                                            size="sm",
-                                            style={"fontWeight": 600, "marginBottom": "6px"},
-                                        ),
-                                        dmc.Grid(
-                                            gutter="xs",
-                                            children=[
-                                                dmc.GridCol(
-                                                    dmc.Chip(
-                                                        "Дов. интервалы",
-                                                        id="observed-curves-show-ci",
-                                                        checked=True,
-                                                        size="sm",
-                                                        variant="light",
-                                                    ),
-                                                    span={"base": 6, "md": 2},
-                                                ),
-                                                dmc.GridCol(
-                                                    dmc.NumberInput(
-                                                        id="observed-curves-figure-width",
-                                                        label="Ширина рисунка, %",
-                                                        value=100,
-                                                        min=30,
-                                                        max=100,
-                                                        step=5,
-                                                        allowDecimal=False,
-                                                        size="sm",
-                                                    ),
-                                                    span={"base": 6, "md": 2},
-                                                ),
-                                                dmc.GridCol(
-                                                    dmc.NumberInput(
-                                                        id="observed-curves-subplot-height",
-                                                        label="Высота панели, px",
-                                                        value=260,
-                                                        min=120,
-                                                        max=700,
-                                                        step=20,
-                                                        allowDecimal=False,
-                                                        size="sm",
-                                                    ),
-                                                    span={"base": 6, "md": 2},
-                                                ),
-                                                dmc.GridCol(
-                                                    dmc.NumberInput(
-                                                        id="observed-curves-font-size",
-                                                        label="Размер шрифта",
-                                                        value=14,
-                                                        min=8,
-                                                        max=32,
-                                                        step=1,
-                                                        allowDecimal=False,
-                                                        size="sm",
-                                                    ),
-                                                    span={"base": 6, "md": 2},
-                                                ),
-                                                dmc.GridCol(
-                                                    dmc.NumberInput(
-                                                        id="observed-curves-line-width",
-                                                        label="Толщина линии",
-                                                        value=2,
-                                                        min=0.5,
-                                                        max=8,
-                                                        step=0.5,
-                                                        allowDecimal=True,
-                                                        decimalScale=1,
-                                                        size="sm",
-                                                    ),
-                                                    span={"base": 6, "md": 2},
-                                                ),
-                                                dmc.GridCol(
-                                                    dmc.NumberInput(
-                                                        id="observed-curves-marker-size",
-                                                        label="Размер маркера",
-                                                        value=6,
-                                                        min=1,
-                                                        max=18,
-                                                        step=1,
-                                                        allowDecimal=False,
-                                                        size="sm",
-                                                    ),
-                                                    span={"base": 6, "md": 2},
-                                                ),
-                                                dmc.GridCol(
-                                                    html.Div(
-                                                        [
-                                                            dmc.Text(
-                                                                "Формат экспоненты",
-                                                                size="xs",
-                                                                style={"fontWeight": 600, "marginBottom": "4px"},
-                                                            ),
-                                                            dmc.SegmentedControl(
-                                                                id="observed-curves-exponent-format",
-                                                                value="power",
-                                                                data=[
-                                                                    {"value": "none", "label": "none"},
-                                                                    {"value": "E", "label": "E"},
-                                                                    {"value": "power", "label": "power"},
-                                                                    {"value": "SI", "label": "SI"},
-                                                                    {"value": "B", "label": "B"},
-                                                                ],
-                                                                size="sm",
-                                                            ),
-                                                        ]
-                                                    ),
-                                                    span={"base": 12, "md": 4},
-                                                ),
-                                            ],
-                                            style={"marginBottom": "10px"},
-                                        ),
-                                        html.Div(
-                                            id="observed-curves-scale-section",
-                                            children=[
-                                                dmc.Text("Масштаб", size="sm", style={"fontWeight": 600, "marginBottom": "6px"}),
-                                                html.Div(
-                                                    [
-                                                        html.Div(
-                                                            [
-                                                                dmc.Chip(
-                                                                    "Общий диапазон периодов",
-                                                                    id="observed-curves-common-period-range",
-                                                                    checked=True,
-                                                                    size="sm",
-                                                                    variant="light",
-                                                                ),
-                                                                html.Div(
-                                                                    [
-                                                                        html.Div(
-                                                                            dmc.NumberInput(
-                                                                                id="observed-curves-period-min",
-                                                                                label="T min, с",
-                                                                                value=None,
-                                                                                min=0,
-                                                                                step=0.1,
-                                                                                allowDecimal=True,
-                                                                                size="sm",
-                                                                            ),
-                                                                            id="observed-curves-period-min-col",
-                                                                        ),
-                                                                        html.Div(
-                                                                            dmc.NumberInput(
-                                                                                id="observed-curves-period-max",
-                                                                                label="T max, с",
-                                                                                value=None,
-                                                                                min=0,
-                                                                                step=0.1,
-                                                                                allowDecimal=True,
-                                                                                size="sm",
-                                                                            ),
-                                                                            id="observed-curves-period-max-col",
-                                                                        ),
-                                                                    ],
-                                                                    style={"display": "flex", "gap": "10px"},
-                                                                ),
-                                                            ],
-                                                            id="observed-curves-common-period-range-col",
-                                                        ),
-                                                        html.Div(
-                                                            [
-                                                                html.Div(
-                                                                    [
-                                                                        dmc.Chip(
-                                                                            "Общий диапазон верт. шкал",
-                                                                            id="observed-curves-common-y-range",
-                                                                            checked=True,
-                                                                            size="sm",
-                                                                            variant="light",
-                                                                        ),
-                                                                        html.Div(
-                                                                            dmc.Checkbox(
-                                                                                id="observed-curves-y-range-include-ci",
-                                                                                label="с учетом дов. интервалов",
-                                                                                checked=True,
-                                                                                size="sm",
-                                                                            ),
-                                                                            id="observed-curves-y-range-include-ci-col",
-                                                                        ),
-                                                                    ],
-                                                                    style={"display": "flex", "alignItems": "center", "gap": "12px"},
-                                                                ),
-                                                                html.Div(
-                                                                    [
-                                                                        html.Div(
-                                                                            dmc.NumberInput(
-                                                                                id="observed-curves-rho-min",
-                                                                                label="Rho_a min, Ом·м",
-                                                                                value=None,
-                                                                                min=0,
-                                                                                step=1,
-                                                                                allowDecimal=True,
-                                                                                size="sm",
-                                                                            ),
-                                                                            id="observed-curves-rho-min-col",
-                                                                        ),
-                                                                        html.Div(
-                                                                            dmc.NumberInput(
-                                                                                id="observed-curves-rho-max",
-                                                                                label="Rho_a max, Ом·м",
-                                                                                value=None,
-                                                                                min=0,
-                                                                                step=1,
-                                                                                allowDecimal=True,
-                                                                                size="sm",
-                                                                            ),
-                                                                            id="observed-curves-rho-max-col",
-                                                                        ),
-                                                                        html.Div(
-                                                                            dmc.NumberInput(
-                                                                                id="observed-curves-zmag-min",
-                                                                                label="|Z| min, [mV/km]/[nT]",
-                                                                                value=None,
-                                                                                min=0,
-                                                                                step=0.1,
-                                                                                allowDecimal=True,
-                                                                                size="sm",
-                                                                            ),
-                                                                            id="observed-curves-zmag-min-col",
-                                                                        ),
-                                                                        html.Div(
-                                                                            dmc.NumberInput(
-                                                                                id="observed-curves-zmag-max",
-                                                                                label="|Z| max, [mV/km]/[nT]",
-                                                                                value=None,
-                                                                                min=0,
-                                                                                step=0.1,
-                                                                                allowDecimal=True,
-                                                                                size="sm",
-                                                                            ),
-                                                                            id="observed-curves-zmag-max-col",
-                                                                        ),
-                                                                        html.Div(
-                                                                            dmc.NumberInput(
-                                                                                id="observed-curves-phase-min",
-                                                                                label="φ min, °",
-                                                                                value=None,
-                                                                                step=1,
-                                                                                allowDecimal=True,
-                                                                                size="sm",
-                                                                            ),
-                                                                            id="observed-curves-phase-min-col",
-                                                                        ),
-                                                                        html.Div(
-                                                                            dmc.NumberInput(
-                                                                                id="observed-curves-phase-max",
-                                                                                label="φ max, °",
-                                                                                value=None,
-                                                                                step=1,
-                                                                                allowDecimal=True,
-                                                                                size="sm",
-                                                                            ),
-                                                                            id="observed-curves-phase-max-col",
-                                                                        ),
-                                                                        html.Div(
-                                                                            dmc.NumberInput(
-                                                                                id="observed-curves-reim-min",
-                                                                                label="Re/Im min",
-                                                                                value=None,
-                                                                                step=0.1,
-                                                                                allowDecimal=True,
-                                                                                size="sm",
-                                                                            ),
-                                                                            id="observed-curves-reim-min-col",
-                                                                        ),
-                                                                        html.Div(
-                                                                            dmc.NumberInput(
-                                                                                id="observed-curves-reim-max",
-                                                                                label="Re/Im max",
-                                                                                value=None,
-                                                                                step=0.1,
-                                                                                allowDecimal=True,
-                                                                                size="sm",
-                                                                            ),
-                                                                            id="observed-curves-reim-max-col",
-                                                                        ),
-                                                                    ],
-                                                                    style={
-                                                                        "display": "flex",
-                                                                        "flexWrap": "wrap",
-                                                                        "gap": "10px",
-                                                                    },
-                                                                ),
-                                                            ],
-                                                            id="observed-curves-common-y-range-col",
-                                                        ),
-                                                    ],
-                                                    style={
-                                                        "display": "flex",
-                                                        "alignItems": "flex-start",
-                                                        "gap": "18px",
-                                                        "flexWrap": "wrap",
-                                                    },
-                                                ),
-                                            ],
-                                            style={"marginBottom": "10px"},
-                                        ),
-                                        dmc.Text(
-                                            "Выбор компонент",
-                                            size="sm",
-                                            style={"fontWeight": 600, "marginBottom": "6px"},
-                                        ),
-                                        dmc.SegmentedControl(
-                                            id="observed-curves-component-preset",
-                                            value="rho_xy_yx_phase_xy_yx",
-                                            data=[
-                                                {"value": "rho_xy_yx_phase_xy_yx", "label": "Rhoxy+Rhoyx+PhaseZxy+PhaseZyx"},
-                                                {"value": "rho_xy_phase_xy", "label": "Rhoxy+PhaseZxy"},
-                                                {"value": "rho_yx_phase_yx", "label": "Rhoyx+PhaseZyx"},
-                                                {"value": "tx_ty_real_imag", "label": "Tx+Ty(Re+Im)"},
-                                                {"value": "tx_real_imag", "label": "Tx(Re+Im)"},
-                                                {"value": "ty_real_imag", "label": "Ty(Re+Im)"},
-                                                {"value": "zxx_abs_phase", "label": "|Zxx|+PhaseZxx"},
-                                                {"value": "zyy_abs_phase", "label": "|Zyy|+PhaseZyy"},
-                                            ],
-                                            size="sm",
-                                            style={"marginBottom": "10px", "overflowX": "auto"},
-                                        ),
-                                    ],
-                                    style={
-                                        "border": "1px solid #e5e7eb",
-                                        "borderRadius": "6px",
-                                        "padding": "12px",
-                                        "marginBottom": "12px",
-                                    },
-                                ),
-                                html.Div(
-                                    id="observed-curves-section",
-                                    style={
-                                        "width": "100%",
-                                        "min-height": "600px",
-                                        "border": "1px dashed #ccc" if True else None,
-                                    },
-                                ),
-                            ],
+                            children=observed_curves_tab_layout,
                         ),
                         dmc.TabsPanel(
                             value="nrms",
-                            children=[
-                                html.Div(
-                                    [
-                                        dmc.Stack(
-                                            gap="xs",
-                                            children=[
-                                                dmc.Grid(
-                                                    gutter="xs",
-                                                    children=[
-                                                        dmc.GridCol(
-                                                            dmc.MultiSelect(
-                                                                id="inversion-rms-panels",
-                                                                label="Панели",
-                                                                value=["map", "period", "station"],
-                                                                data=[
-                                                                    {"value": "map", "label": "Карта"},
-                                                                    {"value": "period", "label": "nRMS по периодам"},
-                                                                    {"value": "station", "label": "nRMS по станциям"},
-                                                                ],
-                                                                size="sm",
-                                                            ),
-                                                            span={"base": 12, "md": 3},
-                                                        ),
-                                                    ],
-                                                ),
-                                                dmc.Grid(
-                                                    gutter="xs",
-                                                    children=[
-                                                        dmc.GridCol(
-                                                            dmc.NumberInput(
-                                                                id="inversion-rms-min",
-                                                                label="nRMS min",
-                                                                value=0,
-                                                                min=0,
-                                                                max=1000,
-                                                                step=0.5,
-                                                                allowDecimal=True,
-                                                                decimalScale=2,
-                                                                size="sm",
-                                                            ),
-                                                            span={"base": 6, "md": 1},
-                                                        ),
-                                                        dmc.GridCol(
-                                                            dmc.NumberInput(
-                                                                id="inversion-rms-max",
-                                                                label="nRMS max",
-                                                                value=5,
-                                                                min=0.1,
-                                                                max=1000,
-                                                                step=0.5,
-                                                                allowDecimal=True,
-                                                                decimalScale=2,
-                                                                size="sm",
-                                                            ),
-                                                            span={"base": 6, "md": 1},
-                                                        ),
-                                                        dmc.GridCol(
-                                                            dmc.Select(
-                                                                id="inversion-rms-colorscale",
-                                                                label="Цветовая шкала",
-                                                                value="RdYlGn_r",
-                                                                data=[
-                                                                    {"value": "Jet", "label": "Jet"},
-                                                                    {"value": "Turbo", "label": "Turbo"},
-                                                                    {"value": "Rainbow", "label": "Rainbow"},
-                                                                    {"value": "RdBu_r", "label": "RdBu_r"},
-                                                                    {"value": "Reds", "label": "Reds"},
-                                                                    {"value": "RdYlGn_r", "label": "RdYlGn_r"},
-                                                                    {"value": "Spectral_r", "label": "Spectral_r"},
-                                                                    {"value": "balance", "label": "balance"},
-                                                                    {"value": "curl", "label": "curl"},
-                                                                    {"value": "Portland", "label": "Portland"},
-                                                                ],
-                                                                size="sm",
-                                                            ),
-                                                            span={"base": 12, "md": 1},
-                                                        ),
-                                                    ],
-                                                ),
-                                                dmc.Grid(
-                                                    gutter="xs",
-                                                    children=[
-                                                        dmc.GridCol(
-                                                            dmc.NumberInput(
-                                                                id="inversion-rms-figure-width",
-                                                                label="Ширина рисунка, %",
-                                                                value=100,
-                                                                min=20,
-                                                                max=100,
-                                                                step=5,
-                                                                size="sm",
-                                                            ),
-                                                            span={"base": 6, "md": 1},
-                                                        ),
-                                                        dmc.GridCol(
-                                                            dmc.NumberInput(
-                                                                id="inversion-rms-figure-height",
-                                                                label="Высота рисунка, px",
-                                                                value=860,
-                                                                min=320,
-                                                                max=4000,
-                                                                step=20,
-                                                                size="sm",
-                                                            ),
-                                                            span={"base": 6, "md": 1},
-                                                        ),
-                                                        dmc.GridCol(
-                                                            dmc.NumberInput(
-                                                                id="inversion-rms-map-symbol-size",
-                                                                label="Размер символа",
-                                                                value=8,
-                                                                min=2,
-                                                                max=60,
-                                                                step=1,
-                                                                size="sm",
-                                                            ),
-                                                            span={"base": 6, "md": 1},
-                                                        ),
-                                                        dmc.GridCol(
-                                                            dmc.NumberInput(
-                                                                id="inversion-rms-map-symbol-spacing",
-                                                                label="Расстояние между символами",
-                                                                value=1.0,
-                                                                min=0,
-                                                                max=10,
-                                                                step=0.1,
-                                                                allowDecimal=True,
-                                                                decimalScale=2,
-                                                                size="sm",
-                                                            ),
-                                                            span={"base": 6, "md": 2},
-                                                        ),
-                                                    ],
-                                                ),
-                                                dmc.Grid(
-                                                    gutter="xs",
-                                                    children=[
-                                                        dmc.GridCol(
-                                                            html.Div(
-                                                                [
-                                                                    dmc.Text("Формат экспоненты", size="sm", style={"fontWeight": 600}),
-                                                                    dmc.SegmentedControl(
-                                                                        id="inversion-rms-exponent-format",
-                                                                        value="power",
-                                                                        data=[
-                                                                            {"value": "none", "label": "none"},
-                                                                            {"value": "E", "label": "E"},
-                                                                            {"value": "power", "label": "power"},
-                                                                            {"value": "SI", "label": "SI"},
-                                                                            {"value": "B", "label": "B"},
-                                                                        ],
-                                                                        size="sm",
-                                                                    ),
-                                                                ]
-                                                            ),
-                                                            span={"base": 12, "md": 2},
-                                                        ),
-                                                        dmc.GridCol(
-                                                            html.Div(
-                                                                [
-                                                                    dmc.Text("nRMS по периодам", size="sm", style={"fontWeight": 600}),
-                                                                    dmc.SegmentedControl(
-                                                                        id="inversion-rms-period-aggregation",
-                                                                        value="decade",
-                                                                        data=[
-                                                                            {"value": "decade", "label": "Среднее по декадам"},
-                                                                            {"value": "period", "label": "Каждый период"},
-                                                                        ],
-                                                                        size="sm",
-                                                                    ),
-                                                                ]
-                                                            ),
-                                                            span={"base": 12, "md": 2},
-                                                        ),
-                                                        dmc.GridCol(
-                                                            html.Div(
-                                                                [
-                                                                    dmc.Text("nRMS summary по станциям", size="sm", style={"fontWeight": 600}),
-                                                                    dmc.SegmentedControl(
-                                                                        id="inversion-rms-summary-mode",
-                                                                        value="summary",
-                                                                        data=[
-                                                                            {"value": "summary", "label": "TF summary"},
-                                                                            {"value": "components", "label": "Компоненты"},
-                                                                        ],
-                                                                        size="sm",
-                                                                    ),
-                                                                ]
-                                                            ),
-                                                            span={"base": 12, "md": 2},
-                                                        ),
-                                                    ],
-                                                ),
-                                                dmc.Grid(
-                                                    gutter="xs",
-                                                    align="end",
-                                                    children=[
-                                                        dmc.GridCol(
-                                                            html.Div(
-                                                                [
-                                                                    dmc.Text("Карта nRMS", size="sm", style={"fontWeight": 600}),
-                                                                    dmc.SegmentedControl(
-                                                                        id="inversion-rms-map-period-mode",
-                                                                        value="all",
-                                                                        data=[
-                                                                            {"value": "all", "label": "Все периоды"},
-                                                                            {"value": "decade", "label": "По декадам"},
-                                                                            {"value": "period", "label": "Один период"},
-                                                                        ],
-                                                                        size="sm",
-                                                                    ),
-                                                                ]
-                                                            ),
-                                                            span={"base": 12, "md": 2.2},
-                                                        ),
-                                                        dmc.GridCol(
-                                                            dmc.Checkbox(
-                                                                id="inversion-rms-show-station-labels",
-                                                                label="Подписи станций",
-                                                                checked=False,
-                                                                size="sm",
-                                                                style={"marginBottom": "8px"},
-                                                            ),
-                                                            span={"base": 12, "md": 3},
-                                                        ),
-                                                    ],
-                                                ),
-                                                dmc.Grid(
-                                                    gutter="xs",
-                                                    children=[
-                                                        dmc.GridCol(
-                                                            dmc.Select(
-                                                                id="inversion-rms-map-period",
-                                                                label="Период, с",
-                                                                data=[],
-                                                                value=None,
-                                                                size="sm",
-                                                            ),
-                                                            id="inversion-rms-map-period-col",
-                                                            style={"display": "none"},
-                                                            span={"base": 6, "md": 2},
-                                                        ),
-                                                        dmc.GridCol(
-                                                            dmc.NumberInput(
-                                                                id="inversion-rms-map-period-index",
-                                                                label="Номер периода",
-                                                                value=1,
-                                                                min=1,
-                                                                max=1,
-                                                                step=1,
-                                                                size="sm",
-                                                            ),
-                                                            id="inversion-rms-map-period-index-col",
-                                                            style={"display": "none"},
-                                                            span={"base": 6, "md": 2},
-                                                        ),
-                                                    ],
-                                                ),
-                                                dmc.Grid(
-                                                    gutter="xs",
-                                                    children=[
-                                                        dmc.GridCol(
-                                                            dmc.Select(
-                                                                id="inversion-rms-map-render-mode",
-                                                                label="Тип карты nRMS",
-                                                                value="offset_symbols",
-                                                                data=[
-                                                                    {"value": "offset_symbols", "label": "Компоненты рядом"},
-                                                                    {"value": "component_bubbles", "label": "Компонента кругами"},
-                                                                    {"value": "component_bubble_maps", "label": "Карты по компонентам"},
-                                                                ],
-                                                                size="sm",
-                                                            ),
-                                                            span={"base": 12, "md": 2},
-                                                        ),
-                                                        dmc.GridCol(
-                                                            dmc.Select(
-                                                                id="inversion-rms-map-component",
-                                                                label="Компонента карты",
-                                                                value="Zxy",
-                                                                data=[
-                                                                    {"value": "Zxx", "label": "Zxx"},
-                                                                    {"value": "Zxy", "label": "Zxy"},
-                                                                    {"value": "Zyx", "label": "Zyx"},
-                                                                    {"value": "Zyy", "label": "Zyy"},
-                                                                    {"value": "Tx", "label": "Tx"},
-                                                                    {"value": "Ty", "label": "Ty"},
-                                                                ],
-                                                                size="sm",
-                                                            ),
-                                                            span={"base": 12, "md": 2},
-                                                        ),
-                                                        dmc.GridCol(
-                                                            dmc.NumberInput(
-                                                                id="inversion-rms-map-bubble-radius",
-                                                                label="Радиус круга",
-                                                                value=12,
-                                                                min=2,
-                                                                max=120,
-                                                                step=1,
-                                                                size="sm",
-                                                            ),
-                                                            span={"base": 6, "md": 1},
-                                                        ),
-                                                        dmc.GridCol(
-                                                            dmc.NumberInput(
-                                                                id="inversion-rms-map-bubble-opacity",
-                                                                label="Прозрачность",
-                                                                value=1,
-                                                                min=0.05,
-                                                                max=1,
-                                                                step=0.05,
-                                                                allowDecimal=True,
-                                                                decimalScale=2,
-                                                                size="sm",
-                                                            ),
-                                                            span={"base": 6, "md": 1},
-                                                        ),
-                                                        dmc.GridCol(
-                                                            dmc.NumberInput(
-                                                                id="inversion-rms-map-bubble-line-width",
-                                                                label="Контур",
-                                                                value=0.7,
-                                                                min=0,
-                                                                max=10,
-                                                                step=0.1,
-                                                                allowDecimal=True,
-                                                                decimalScale=2,
-                                                                size="sm",
-                                                            ),
-                                                            span={"base": 6, "md": 1},
-                                                        ),
-                                                    ],
-                                                ),
-                                            ],
-                                        ),
-                                    ],
-                                    style={
-                                        "border": "1px solid #e5e7eb",
-                                        "borderRadius": "6px",
-                                        "padding": "12px",
-                                        "marginTop": "12px",
-                                        "marginBottom": "12px",
-                                    },
-                                ),
-                                html.Div(id="rms-analysis-message", style={"width": "100%"}),
-                                dcc.Graph(
-                                    id="inversion-rms-graph",
-                                    figure={},
-                                    responsive=True,
-                                    style={"display": "none"},
-                                    config={
-                                        "toImageButtonOptions": {
-                                            "format": "png",
-                                            "filename": "mt_inversion_rms",
-                                            "width": None,
-                                            "height": None,
-                                            "scale": 4,
-                                        },
-                                    },
-                                ),
-                                html.Div(
-                                    [
-                                        dcc.Graph(
-                                            id="inversion-rms-map-graph",
-                                            figure={},
-                                            responsive=True,
-                                            style={"display": "none"},
-                                            config={
-                                                "toImageButtonOptions": {
-                                                    "format": "png",
-                                                    "filename": "mt_inversion_rms_map",
-                                                    "width": None,
-                                                    "height": None,
-                                                    "scale": 4,
-                                                },
-                                            },
-                                        ),
-                                        dcc.Graph(
-                                            id="inversion-rms-side-graph",
-                                            figure={},
-                                            responsive=True,
-                                            style={"display": "none"},
-                                            config={
-                                                "toImageButtonOptions": {
-                                                    "format": "png",
-                                                    "filename": "mt_inversion_rms_panels",
-                                                    "width": None,
-                                                    "height": None,
-                                                    "scale": 4,
-                                                },
-                                            },
-                                        ),
-                                    ],
-                                    id="inversion-rms-split-graphs",
-                                    style={"display": "none"},
-                                ),
-                                html.Div(
-                                    [
-                                        dmc.Text("Файлы сходимости ModEM/FEMTIC", size="sm", style={"fontWeight": 600}),
-                                        dcc.Upload(
-                                            id="nlcg-log-upload",
-                                            multiple=True,
-                                            accept=".log,.LOG,.txt,.TXT,.cnv,.CNV",
-                                            children=dmc.Button(
-                                                "Импортировать .log / .cnv",
-                                                variant="outline",
-                                                size="sm",
-                                                style={"marginTop": "8px"},
-                                            ),
-                                            style={
-                                                "width": "fit-content",
-                                                "border": "none",
-                                                "background": "transparent",
-                                                "padding": "0",
-                                            },
-                                        ),
-                                        dmc.Grid(
-                                            gutter="xs",
-                                            style={"marginTop": "10px"},
-                                            children=[
-                                                dmc.GridCol(
-                                                    dmc.NumberInput(
-                                                        id="nlcg-log-figure-width",
-                                                        label="Ширина рисунка, %",
-                                                        value=100,
-                                                        min=20,
-                                                        max=100,
-                                                        step=5,
-                                                        size="sm",
-                                                    ),
-                                                    span={"base": 6, "md": 2},
-                                                ),
-                                                dmc.GridCol(
-                                                    dmc.NumberInput(
-                                                        id="nlcg-log-figure-height",
-                                                        label="Высота рисунка, px",
-                                                        value=780,
-                                                        min=280,
-                                                        max=3000,
-                                                        step=20,
-                                                        size="sm",
-                                                    ),
-                                                    span={"base": 6, "md": 2},
-                                                ),
-                                                dmc.GridCol(
-                                                    dmc.Checkbox(
-                                                        id="nlcg-log-show-only-nrms",
-                                                        label="показывать только nRMS",
-                                                        checked=False,
-                                                        size="sm",
-                                                        style={"marginTop": "28px"},
-                                                    ),
-                                                    span={"base": 12, "md": 3},
-                                                ),
-                                                dmc.GridCol(
-                                                    dmc.Checkbox(
-                                                        id="nlcg-log-label-by-alpha",
-                                                        label=_label(
-                                                            "nlcg_label_by_alpha",
-                                                            "Legend by \u03b1 for FEMTIC .cnv",
-                                                        ),
-                                                        checked=False,
-                                                        size="sm",
-                                                        style={"marginTop": "28px"},
-                                                    ),
-                                                    span={"base": 12, "md": 3},
-                                                ),
-                                            ],
-                                        ),
-                                    ],
-                                    style={
-                                        "border": "1px solid #e5e7eb",
-                                        "borderRadius": "6px",
-                                        "padding": "12px",
-                                        "marginTop": "12px",
-                                        "marginBottom": "12px",
-                                    },
-                                ),
-                                html.Div(id="nlcg-log-section", style={"width": "100%"}),
-                            ],
+                            children=nrms_tab_layout,
+                        ),
+                        dmc.TabsPanel(
+                            value="convergence",
+                            children=convergence_tab_layout,
                         ),
                         dmc.TabsPanel(
                             value="2d-slices",
@@ -2566,7 +1712,7 @@ def build_app_layout(
                                                                 figure=create_empty_edi_map_figure("Загрузите .edi файлы для отображения положения станций", map_style="carto-voyager",
                                                                 ),
                                                                 style={"width": "100%", "height": "360px"},
-                                                                config={"displaylogo": False, "toImageButtonOptions": {"format": "png", "filename": "MT_locations_map", "scale": 6}},
+                                                                config={"displaylogo": False, "modeBarButtonsToRemove": ["select2d", "lasso2d"], "toImageButtonOptions": {"format": "png", "filename": "MT_locations_map", "scale": 6}},
                                                             ),
                                                         ],
                                                     ),
