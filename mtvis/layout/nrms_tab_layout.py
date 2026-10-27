@@ -407,6 +407,277 @@ def _convergence_settings():
                     [("none", "нет"), ("E", "E"), ("power", "10ⁿ"), ("SI", "SI"), ("B", "B")],
                 ),
             ),
+            _misfit_history_settings(),
+        ],
+    )
+
+
+def _optional_bounds(prefix, label, step, decimals):
+    """«от / до» pair; empty input means no limit."""
+    decimal_kwargs = {"allowDecimal": True} if decimals else {"allowDecimal": False}
+    return (
+        label,
+        [
+            dmc.NumberInput(id=f"{prefix}-{bound}", value=None, min=0, step=step, w="100%", **decimal_kwargs)
+            for bound in ("min", "max")
+        ],
+    )
+
+
+def _misfit_history_settings():
+    advanced = dmc.Accordion(
+        value=None,
+        variant="contained",
+        children=dmc.AccordionItem(
+            value="advanced",
+            children=[
+                dmc.AccordionControl("Дополнительно"),
+                dmc.AccordionPanel(
+                    dmc.Stack(
+                        gap=10,
+                        children=[
+                            dmc.Text(
+                                "Ранги legacy-норм по убыванию: Q67 = w[int(0.33·N+0.5)], Q75 = w[int(0.25·N+0.5)]",
+                                size="xs",
+                                c="dimmed",
+                            ),
+                            dmc.Grid(
+                                [
+                                    dmc.GridCol(
+                                        _number("misfit-history-q67-fraction", "Доля для Q67", 0.33, 0.01, 0.99, 0.01, decimals=True),
+                                        span=6,
+                                    ),
+                                    dmc.GridCol(
+                                        _number("misfit-history-q75-fraction", "Доля для Q75", 0.25, 0.01, 0.99, 0.01, decimals=True),
+                                        span=6,
+                                    ),
+                                    dmc.GridCol(
+                                        dmc.NumberInput(
+                                            id="misfit-history-period-rtol",
+                                            label="Допуск периода (отн.)",
+                                            value=5.5e-6,
+                                            min=0,
+                                            step=1e-6,
+                                            allowDecimal=True,
+                                            decimalScale=10,
+                                            w="100%",
+                                        ),
+                                        span=6,
+                                    ),
+                                    dmc.GridCol(
+                                        dmc.NumberInput(
+                                            id="misfit-history-log-tolerance",
+                                            label="Допуск RMS к журналу",
+                                            value=1e-5,
+                                            min=0,
+                                            step=1e-6,
+                                            allowDecimal=True,
+                                            decimalScale=10,
+                                            w="100%",
+                                        ),
+                                        span=6,
+                                    ),
+                                ],
+                                gutter="md",
+                            ),
+                        ],
+                    )
+                ),
+            ],
+        ),
+    )
+    return dmc.Stack(
+        gap=14,
+        children=[
+            dmc.Divider(),
+            _section_title("Невязки по итерациям"),
+            dcc.Upload(
+                id="misfit-history-upload",
+                multiple=True,
+                accept=".dat,.DAT,.csv,.CSV",
+                children=dmc.Button(
+                    "Импортировать отклики .dat / .csv",
+                    variant="outline",
+                    size="sm",
+                    fullWidth=True,
+                ),
+            ),
+            dmc.Text(
+                "ModEM: отклики *_NNN.dat всех итераций, наблюдения — загруженный obs.dat. "
+                "FEMTIC: result_*_iterN.csv, наблюдения и ошибки — из тех же файлов.",
+                size="xs",
+                c="dimmed",
+            ),
+            _captioned(
+                "Величина",
+                _segmented(
+                    "misfit-history-quantity",
+                    "RMS",
+                    [("RMS", "|Δ|/σ"), ("MSF", "|Δ| (MSF) и σ (ERR)")],
+                ),
+            ),
+            _captioned(
+                "Представление",
+                _segmented("misfit-history-mode", "norms", [("norms", "Все нормы"), ("groups", "Одна норма, группы")]),
+            ),
+            dmc.Select(
+                id="misfit-history-grouping",
+                label="Группировка панелей",
+                value="component_part",
+                data=[
+                    {"value": "component_part", "label": "По компонентам, Re и Im отдельно"},
+                    {"value": "component", "label": "По компонентам (Re + Im)"},
+                    {"value": "main_additional", "label": "Главные / Дополнительные / W"},
+                    {"value": "type", "label": "По типу данных (Z, W, M)"},
+                    {"value": "part", "label": "Re / Im"},
+                    {"value": "single", "label": "Общий график"},
+                    {"value": "decade", "label": "По декадам периодов"},
+                ],
+                clearable=False,
+                allowDeselect=False,
+            ),
+            html.Div(
+                id="misfit-history-norms-settings",
+                children=dmc.Stack(
+                    gap=10,
+                    children=[
+                        dmc.CheckboxGroup(
+                            id="misfit-history-statistics",
+                            label="Нормы",
+                            value=["Q25", "Q33", "MED", "Q67", "Q75", "L2"],
+                            children=dmc.Group(
+                                [
+                                    dmc.Checkbox(label=name, value=name)
+                                    for name in ("Q10", "Q25", "Q33", "MED", "Q67", "Q75", "Q90", "L2")
+                                ],
+                                gap="sm",
+                            ),
+                        ),
+                        _captioned(
+                            "Вид",
+                            _segmented(
+                                "misfit-history-view",
+                                "bands",
+                                [("bands", "Полосы"), ("lines", "Линии")],
+                            ),
+                        ),
+                        dmc.Text(
+                            "Полосы: Q10–Q90, Q25–Q75, Q33–Q67 при обеих отмеченных границах; MED и L2 — линии. "
+                            "Компоненты группы объединяются в одну выборку.",
+                            size="xs",
+                            c="dimmed",
+                        ),
+                    ],
+                ),
+            ),
+            html.Div(
+                id="misfit-history-groups-settings",
+                style=_HIDDEN,
+                children=dmc.Stack(
+                    gap=10,
+                    children=[
+                        dmc.Select(
+                            id="misfit-history-norm",
+                            label="Норма",
+                            value="L2",
+                            data=["Q10", "Q25", "Q33", "MED", "Q67", "Q75", "Q90", "L2"],
+                            clearable=False,
+                            allowDeselect=False,
+                        ),
+                        _captioned(
+                            "Внутри группы",
+                            _segmented(
+                                "misfit-history-combine",
+                                "separate",
+                                [("separate", "Отдельные линии"), ("combine", "Объединить")],
+                            ),
+                        ),
+                    ],
+                ),
+            ),
+            dmc.Group(
+                [
+                    dmc.Checkbox(id="misfit-history-overall", label="OVERALL", checked=True),
+                    dmc.Checkbox(id="misfit-history-shared-y", label="Общая шкала Y", checked=True),
+                    dmc.Checkbox(id="misfit-history-show-n", label="N в заголовках", checked=False),
+                    html.Div(
+                        dmc.Checkbox(id="misfit-history-show-error", label="Линии ERR (σ)", checked=True),
+                        id="misfit-history-show-error-col",
+                        style=_HIDDEN,
+                    ),
+                ],
+                gap="md",
+            ),
+            dmc.MultiSelect(
+                id="misfit-history-components",
+                label="Компоненты (пусто — все)",
+                data=[],
+                value=[],
+                clearable=True,
+            ),
+            dmc.MultiSelect(
+                id="misfit-history-stations",
+                label="Пункты (пусто — все)",
+                data=[],
+                value=[],
+                searchable=True,
+                clearable=True,
+            ),
+            _clip_bounds_grid(
+                "misfit-history-ranges",
+                "Пределы (пусто — без ограничения)",
+                [
+                    _optional_bounds("misfit-history-period", "Период, с", 0.1, True),
+                    _optional_bounds("misfit-history-iteration", "Итерации", 1, False),
+                ],
+            ),
+            dmc.Grid(
+                [
+                    dmc.GridCol(
+                        dmc.NumberInput(
+                            id="misfit-history-final-iteration",
+                            label="Отметка итерации",
+                            value=None,
+                            min=0,
+                            step=1,
+                            allowDecimal=False,
+                            w="100%",
+                        ),
+                        span=6,
+                    ),
+                    dmc.GridCol(_number("misfit-history-columns", "Столбцов", 4, 1, 6, 1), span=6),
+                    dmc.GridCol(
+                        _number("misfit-history-vertical-gap", "Промежуток по вертикали, px", 95, 20, 300, 5),
+                        span=6,
+                    ),
+                    dmc.GridCol(
+                        _number("misfit-history-horizontal-gap", "Промежуток по горизонтали, %", 8, 1, 30, 1),
+                        span=6,
+                    ),
+                    dmc.GridCol(
+                        _number("misfit-history-row-height", "Высота строки, px", 250, 150, 1000, 10),
+                        span=6,
+                    ),
+                    dmc.GridCol(
+                        _number("misfit-history-line-width", "Толщина линии", 2, 0.5, 8, 0.5, decimals=True),
+                        span=6,
+                    ),
+                    dmc.GridCol(
+                        _number("misfit-history-marker-size", "Размер маркера (0 — нет)", 3, 0, 18, 1),
+                        span=6,
+                    ),
+                ],
+                gutter="md",
+            ),
+            dmc.Checkbox(id="misfit-history-log-y", label="Логарифмическая ось Y", checked=True),
+            dmc.Button(
+                "Сохранить таблицу CSV",
+                id="misfit-history-csv-button",
+                variant="default",
+                size="xs",
+                leftSection=DashIconify(icon="tabler:table-down", width=16),
+            ),
+            advanced,
         ],
     )
 
@@ -450,6 +721,16 @@ def build_convergence_tab_layout():
                 config=_png_config("convergence_history"),
             ),
             _png_export_row("nlcg-log"),
+            html.Div(id="misfit-history-section", style={"width": "100%", "marginTop": "16px"}),
+            dcc.Graph(
+                id="misfit-history-graph",
+                figure={},
+                responsive=True,
+                style=_HIDDEN,
+                config=_png_config("misfit_history"),
+            ),
+            _png_export_row("misfit-history"),
+            dcc.Download(id="misfit-history-download"),
         ],
     )
     return _figures_and_settings_row("convergence-tab", figure, _convergence_settings())
