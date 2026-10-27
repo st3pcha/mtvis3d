@@ -57,6 +57,10 @@ LIMIT_SETTING_IDS = (
     "observed-curves-arrow-max",
     "inversion-rms-min",
     "inversion-rms-max",
+    "misfit-history-period-min",
+    "misfit-history-period-max",
+    "misfit-history-iteration-min",
+    "misfit-history-iteration-max",
 )
 
 # Group B: display preferences of 3D, 2D slices, pseudosections, curves and nRMS.
@@ -196,6 +200,29 @@ DISPLAY_SETTING_IDS = (
     "nlcg-log-marker-size",
     "nlcg-log-exponent-format",
     "nlcg-log-png-scale",
+    "misfit-history-quantity",
+    "misfit-history-mode",
+    "misfit-history-statistics",
+    "misfit-history-view",
+    "misfit-history-norm",
+    "misfit-history-grouping",
+    "misfit-history-combine",
+    "misfit-history-overall",
+    "misfit-history-shared-y",
+    "misfit-history-line-width",
+    "misfit-history-marker-size",
+    "misfit-history-columns",
+    "misfit-history-vertical-gap",
+    "misfit-history-horizontal-gap",
+    "misfit-history-show-n",
+    "misfit-history-show-error",
+    "misfit-history-row-height",
+    "misfit-history-log-y",
+    "misfit-history-q67-fraction",
+    "misfit-history-q75-fraction",
+    "misfit-history-period-rtol",
+    "misfit-history-log-tolerance",
+    "misfit-history-png-scale",
 )
 
 # Reset ids that other callbacks also write. Only these get allow_duplicate: Dash
