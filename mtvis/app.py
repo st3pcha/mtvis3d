@@ -225,6 +225,7 @@ register_visualization_callbacks(
     clear_loaded_state=runtime.clear_loaded_state,
     begin_load=runtime.begin_load,
     commit_loaded_slots=runtime.commit_loaded_slots,
+    commit_station_metadata=runtime.commit_station_metadata,
     get_visualization_meta=runtime.get_visualization_meta,
     get_profile_station_info_text=runtime.get_profile_station_info_text,
     decode_uploaded_text=runtime.decode_uploaded_text,

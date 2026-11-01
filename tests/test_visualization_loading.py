@@ -14,7 +14,7 @@ from mtvis.app_runtime import (
     REMOVE_DATA_NEVER,
     AppRuntime,
 )
-from mtvis.callbacks.analysis_callbacks import _values_kept_by_label
+from mtvis.callbacks.analysis_callbacks import _values_kept_by_identity
 from mtvis.callbacks.visualization_callbacks import (
     LoadStatusBatch,
     _data_removal_status,
@@ -186,6 +186,7 @@ class _LoadApp:
             clear_loaded_state=self.runtime.clear_loaded_state,
             begin_load=self.runtime.begin_load,
             commit_loaded_slots=self.runtime.commit_loaded_slots,
+            commit_station_metadata=self.runtime.commit_station_metadata,
             get_visualization_meta=self.runtime.get_visualization_meta,
             get_profile_station_info_text=self.runtime.get_profile_station_info_text,
             decode_uploaded_text=self.runtime.decode_uploaded_text,
@@ -490,12 +491,12 @@ def test_camera_refits_only_for_grid_size_change():
     assert _should_refit_vtk_camera({"loaded-data-version.data", "loaded-grid-size-version.data"})
 
 
-def test_curves_station_selection_kept_by_name():
-    old = [{"value": "0", "label": "A"}, {"value": "1", "label": "B"}]
-    new = [{"value": "0", "label": "B"}, {"value": "1", "label": "C"}]
-    assert _values_kept_by_label(old, ["1"], new) == ["0"]
-    assert _values_kept_by_label(old, ["0"], new) == []
-    assert _values_kept_by_label(None, [None], new) == []
+def test_curves_station_selection_kept_by_original_identity():
+    old = {"0": "A", "1": "B"}
+    new = {"0": "B", "1": "C"}
+    assert _values_kept_by_identity(old, ["1"], new) == ["0"]
+    assert _values_kept_by_identity(old, ["0"], new) == []
+    assert _values_kept_by_identity(None, [None], new) == []
 
 
 def test_model_load_requests_settings_reset_and_obs_load_does_not():

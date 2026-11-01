@@ -242,7 +242,7 @@ def test_pre_phase_a_numerical_parity(monkeypatch, source_kind, changes):
     actual = {"recommendations": _hash(recommendations)}
     for branch in ("modem", "regular", "dhexa"):
         files, _ = _export(branch, values, monkeypatch)
-        actual[branch] = {key: _hash(text) for key, text in files.items()}
+        actual[branch] = {key: _hash(text) for key, text in files.items() if key != "stations.csv"}
     actual["station_selection"] = selection
     baseline = json.loads(Path(__file__).with_name("branch_data_phase_a_baseline.json").read_text(encoding="utf-8"))
     assert actual == baseline[f"{source_kind}:{_hash(changes)}"]

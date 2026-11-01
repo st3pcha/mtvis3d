@@ -190,7 +190,7 @@ _UPLOAD_ICONS = {
 }
 
 
-def _upload_button(component_id, label, extensions, accept, multiple, tone):
+def _upload_button(component_id, label, extensions, accept, multiple, tone, compact=False):
     return dcc.Upload(
         id=component_id,
         multiple=multiple,
@@ -198,7 +198,8 @@ def _upload_button(component_id, label, extensions, accept, multiple, tone):
         children=dmc.Button(
             label,
             leftSection=DashIconify(
-                icon=_UPLOAD_ICONS[tone], width=16, className="vis-load-icon"
+                icon="lucide:tags" if compact else _UPLOAD_ICONS[tone],
+                width=16, className="vis-load-icon"
             ),
             rightSection=html.Span(
                 [html.Span(ext.strip()) for ext in extensions.split("·")],
@@ -208,7 +209,7 @@ def _upload_button(component_id, label, extensions, accept, multiple, tone):
             fullWidth=True,
             justify="space-between",
             # Colours: mtvis/assets/visualization_tab.css
-            className=f"vis-load-btn vis-load-btn--{tone}",
+            className=f"vis-load-btn vis-load-btn--{tone}" + (" vis-load-btn--compact" if compact else ""),
         ),
         style=_UPLOAD_WRAPPER_STYLE,
     )
@@ -741,6 +742,16 @@ def build_app_layout(
                         ],
                     ),
                 ),
+                html.Div(
+                    _upload_button(
+                        "vis-station-names-upload", "Имена пунктов МТЗ", ".csv", ".csv,.CSV",
+                        multiple=False, tone="observed", compact=True,
+                    ),
+                    id="vis-station-names-block",
+                    style={"display": "none"},
+                ),
+                dcc.Store(id="station-labels-version", data=0),
+                dcc.Store(id="observed-curves-station-identities", data={}),
                 # Loaded files and red warnings; refilled by the load callback.
                 html.Div(
                     build_file_set_panel(None),

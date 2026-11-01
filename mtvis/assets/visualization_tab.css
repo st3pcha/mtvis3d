@@ -96,6 +96,19 @@
   white-space: nowrap;
 }
 
+.vis-load-btn.vis-load-btn--compact {
+  --vis-fill: #fafbf7;
+  --vis-edge: #edf0e6;
+  --vis-mark: #87917b;
+  --vis-fill-hover: #f3f5ee;
+  height: 30px;
+  font-size: 12px;
+}
+
+.vis-load-btn--compact .vis-load-formats {
+  font-size: 9px;
+}
+
 .vis-load-btn--neutral {
   --vis-mark: #9ca3af;
   color: #4b5563 !important;
