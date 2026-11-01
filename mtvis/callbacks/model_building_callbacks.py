@@ -30,7 +30,7 @@ from mtvis.dhexa_planner import (
     plan_dhexa_mesh,
     plan_obs_site_template,
 )
-from mtvis.femtic_export import build_femtic_obs_site
+from mtvis.femtic_export import build_femtic_obs_site, build_femtic_stations_csv
 from mtvis.error_policy import component_error_input_ids, component_error_overrides
 
 
@@ -5347,8 +5347,9 @@ def register_model_building_callbacks(
         if not stations:
             raise ValueError("Failed to assemble FEMTIC observe.dat: no stations")
 
+        source_projection = None
         if active_source_kind == "edi":
-            _populate_projected_station_xy(source_dataset)
+            source_projection = _populate_projected_station_xy(source_dataset)
 
         source_wave_sign_default = _default_wave_sign_for_source(active_source_kind)
         meta = source_dataset.metadata if isinstance(source_dataset.metadata, dict) else {}
@@ -5507,6 +5508,7 @@ def register_model_building_callbacks(
         owner_element_mode = -1
         observe_result = build_femtic_observe_data_from_stations(
             stations=prepared_dataset.stations,
+            station_provenance=prepared_modem_result["station_provenance"],
             include_impedance=include_impedance,
             include_tipper=(include_tipper or include_impedance),
             owner_element_mode=owner_element_mode,
@@ -5547,6 +5549,10 @@ def register_model_building_callbacks(
             "obs_site.dat": obs_site_result["text"],
             "observe.dat": observe_result["text"],
             "control.dat": control_result["text"],
+            "stations.csv": build_femtic_stations_csv(
+                observe_result["station_registry"],
+                source_coordinates_projected=(source_projection or {}).get("method") == "utm",
+            ),
         }
         if meshgen_result.get("topography_text") is not None:
             input_files["topo.xyz"] = meshgen_result["topography_text"]

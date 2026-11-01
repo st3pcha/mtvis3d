@@ -21,6 +21,7 @@ from mtvis.mt_data_structures import (
     StationData,
     apparent_resistivity_from_component,
 )
+from mtvis.femtic_station_metadata import StationNames
 from mtvis.profile_direction import COMPASS_POINTS_RU, profile_end_labels
 from mtvis.profile_slice_geometry import (
     build_unstructured_canonical_profile_slice as _build_unstructured_canonical_profile_slice,
@@ -45,6 +46,7 @@ from mtvis.vtk_render import (
 cache_dataset = None
 model_data = None
 obs_data = None
+STATION_NAMES = StationNames()
 LABELS = {}
 JET_COLORMAP = None
 RDBL_COLORMAP = None
@@ -1328,6 +1330,9 @@ def _add_profile_station_markers(
             showlegend=True,
         )
     )
+    STATION_NAMES.bind_figure(
+        fig, ["data", len(fig.data) - 1, "customdata"], ordered_profile_stations,
+    )
 
 
 def _project_point_to_polyline(
@@ -1756,6 +1761,7 @@ def configure_runtime(
     cache_dataset_value=None,
     model_data_value=None,
     obs_data_value=None,
+    station_names=None,
     labels=None,
     jet_colormap=None,
     rdbl_colormap=None,
@@ -1766,6 +1772,7 @@ def configure_runtime(
     global cache_dataset
     global model_data
     global obs_data
+    global STATION_NAMES
     global LABELS
     global JET_COLORMAP
     global RDBL_COLORMAP
@@ -1785,6 +1792,7 @@ def configure_runtime(
     cache_dataset = cache_dataset_value
     model_data = model_data_value
     obs_data = obs_data_value
+    STATION_NAMES = station_names if station_names is not None else StationNames()
     if labels is not None:
         LABELS = labels
     if jet_colormap is not None:
@@ -3136,6 +3144,7 @@ def create_profile_heatmap_plotly(
         height = _optional_clamped_float(section_height, SLICE_SECTION_HEIGHT_RANGE)
         fig.update_layout(
             meta={
+                **dict(fig.layout.meta or {}),
                 # stretch: requested V:H (None = fill the panel); the browser may
                 # draw another one to keep the section >= 80 px on each side.
                 "sliceFit": {
@@ -4230,6 +4239,11 @@ def create_multiple_pseudo_sections_plotly(
                 row=row,
                 col=col,
             )
+            STATION_NAMES.bind_figure(
+                fig, ["data", len(fig.data) - 1, "customdata"],
+                [station for station in (ordered_obs_stations or ordered_model_stations)
+                 if station is not None],
+            )
 
         legend_y = -(x_axis_h + round(0.5 * f)) / plot_h
         fig.update_layout(
@@ -4663,7 +4677,7 @@ def _observed_station_gaps(font_size: float, tick_font_size: float) -> tuple[int
 
 
 def _station_caption(station: Any, index: int) -> str:
-    station_name = str(getattr(station, "name", "")).strip()
+    station_name = STATION_NAMES.label(station).strip()
     return station_name if station_name else f"{LABELS.get('site', 'Site')} {index + 1}"
 
 
@@ -5545,6 +5559,11 @@ def create_obs_curves_sections_plotly(
                     col=col,
                 )
 
+                STATION_NAMES.bind_figure(
+                    fig, ["layout", "annotations", len(fig.layout.annotations) - 1, "text"],
+                    [primary_station], scalar=True,
+                )
+
             arrow_sources = []
             if obs_station is not None and show_observed:
                 arrow_sources.append((obs_station, "obs", False))
@@ -5759,8 +5778,15 @@ def create_obs_curves_sections_plotly(
             title=dict(text=""),
             showlegend=False,
             # assets/angle_ticks.js refits the phase tick step on zoom.
-            meta={"observed_curves_title": title, "angle_axes": angle_axes},
+            meta={**dict(fig.layout.meta or {}), "observed_curves_title": title, "angle_axes": angle_axes},
         )
+        if view_mode == "single":
+            station = selected_stations_for_view[0]
+            STATION_NAMES.bind_figure(
+                fig, ["layout", "meta", "observed_curves_title"], [station], scalar=True,
+            )
+            fig.layout.meta["station_title_key"] = STATION_NAMES.key(station)
+            fig.layout.meta["station_title_fallback"] = str(station.name)
         return fig
 
     except Exception as e:
@@ -6073,6 +6099,7 @@ def create_inversion_rms_plotly(
             all_periods=all_periods,
             period_component_values=period_component_values,
             station_labels=station_labels,
+            stations=ordered_obs_stations,
             station_component_values=station_component_values,
             station_z_values=station_z_values,
             station_t_values=station_t_values,
@@ -6264,6 +6291,10 @@ def create_inversion_rms_plotly(
             row=row,
             col=col,
         )
+        STATION_NAMES.bind_figure(
+            fig, ["data", len(fig.data) - 1, "text"],
+            [station for station, keep in zip(ordered_obs_stations, finite_mask) if keep],
+        )
         if map_render_mode != "offset_symbols":
             xref, yref = _subplot_domain_refs(fig, row, col)
             fig.add_annotation(
@@ -6285,9 +6316,10 @@ def create_inversion_rms_plotly(
             )
 
     if show_station_labels:
-        for coord, station_label in zip(
+        for coord, station_label, station in zip(
             coords[visible_station_mask],
             np.asarray(station_labels, dtype=object)[visible_station_mask],
+            [station for station, keep in zip(ordered_obs_stations, visible_station_mask) if keep],
         ):
             fig.add_annotation(
                 x=float(coord[0]),
@@ -6300,6 +6332,10 @@ def create_inversion_rms_plotly(
                 font=dict(size=max(font_size - 3, 6)),
                 row=1,
                 col=1,
+            )
+            STATION_NAMES.bind_figure(
+                fig, ["layout", "annotations", len(fig.layout.annotations) - 1, "text"],
+                [station], scalar=True,
             )
 
     # One map: equal scale shrinks the box instead of widening the ranges,
@@ -6398,6 +6434,7 @@ def create_inversion_rms_plotly(
         ),
         margin=margin,
         meta={
+            **dict(fig.layout.meta or {}),
             "rmsMapSize": {
                 "a": float(size_slope),
                 "b": float(margin["t"] + margin["b"] - size_slope * (margin["l"] + margin["r"])),
@@ -6413,6 +6450,7 @@ def _create_inversion_rms_charts(
     all_periods: list[float],
     period_component_values: dict[str, dict[float, list[float]]],
     station_labels: list[str],
+    stations: list[StationData],
     station_component_values: dict[str, list[float]],
     station_z_values: list[float],
     station_t_values: list[float],
@@ -6487,6 +6525,9 @@ def _create_inversion_rms_charts(
 
     if "station" in positions:
         station_row, station_col = positions["station"]
+        categories = [str(station.name) for station in stations]
+        if len(set(categories)) != len(categories):
+            categories = [f"station-{index}" for index in range(len(stations))]
         station_legend_items: list[tuple[str, str]] = []
         if station_summary_mode == "components":
             series = [(label, station_component_values[label], color) for _, label, color in _RMS_COMPONENTS]
@@ -6498,8 +6539,10 @@ def _create_inversion_rms_charts(
         for name, values, color in series:
             fig.add_trace(
                 go.Bar(
-                    x=station_labels,
+                    x=categories,
                     y=values,
+                    customdata=station_labels,
+                    hovertemplate="%{customdata}<br>nRMS=%{y:.3g}<extra>%{fullData.name}</extra>",
                     name=f"nRMS {name}" if station_summary_mode == "components" else name,
                     marker_color=color,
                     showlegend=False,
@@ -6507,8 +6550,17 @@ def _create_inversion_rms_charts(
                 row=station_row,
                 col=station_col,
             )
+            STATION_NAMES.bind_figure(
+                fig, ["data", len(fig.data) - 1, "customdata"], stations,
+            )
             station_legend_items.append((name, color))
-        fig.update_xaxes(title=LABELS.get("site", "Site"), tickangle=45, row=station_row, col=station_col)
+        fig.update_xaxes(
+            title=LABELS.get("site", "Site"), tickangle=45, type="category",
+            tickmode="array", tickvals=categories, ticktext=station_labels,
+            row=station_row, col=station_col,
+        )
+        axis_key = "xaxis" + (fig.data[-1].xaxis or "x")[1:]
+        STATION_NAMES.bind_figure(fig, ["layout", axis_key, "ticktext"], stations)
         _add_subplot_legend_annotation(fig, station_row, station_col, station_legend_items, font_size=font_size)
 
     fig.update_xaxes(ticks="outside", automargin=True, title_font_size=font_size + 1, **axis_style)
@@ -7384,7 +7436,7 @@ def export_vertical_profile_at_station(station, step_format=True):
             lines.append(f"{rho:.6f}\t{z:.6f}")
 
     message = (
-        f"Rho(Z) под пунктом МТЗ {station.name}: ячейка ({x_centers[x_idx]:.3f}, "
+        f"Rho(Z) под пунктом МТЗ {STATION_NAMES.label(station)}: ячейка ({x_centers[x_idx]:.3f}, "
         f"{y_centers[y_idx]:.3f}) км, слоев {len(rho_profile)}"
     )
     logger.info(message)

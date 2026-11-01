@@ -353,6 +353,30 @@ def build_file_set_panel(state: dict[str, Any] | None) -> list:
         if children:
             children.append(html.Div(style=_SEPARATOR_STYLE))
         children.extend(_slot_row(slot, state))
+        if slot == "obs":
+            metadata = state.get("station_metadata")
+            count = len(metadata.records) if metadata else 0
+            observed = state.get("obs_data")
+            is_femtic = observed is not None and observed.metadata.get("source_format") == "FEMTIC_observe"
+            if not is_femtic and not state.get("station_metadata_error"):
+                continue
+            named_points = len({row["station_index"] for row in metadata.records.values()
+                                if row["site_name"]}) if metadata else 0
+            summary = (
+                f"{_count(named_points, 'пункт', 'пункта', 'пунктов')}, применены"
+                if named_points else ("нет подтверждённых имён" if count else "не загружены")
+            )
+            if named_points and observed is not None and named_points < len(observed.stations):
+                summary += f" (из {len(observed.stations)})"
+            children.append(html.Div(f"Имена пунктов МТЗ — {summary}", style=_MUTED_STYLE))
+            issues = list(metadata.issues) if metadata else []
+            if state.get("station_metadata_error"):
+                issues.insert(0, state["station_metadata_error"])
+            if issues:
+                children.append(html.Div(
+                    "; ".join(issues[:3]) + (f"; ещё {len(issues) - 3}" if len(issues) > 3 else ""),
+                    title="\n".join(issues), style={**_WARNING_STYLE, "overflowWrap": "anywhere"},
+                ))
     warnings = file_set_warnings(state)
     if warnings:
         children.append(html.Div(style=_SEPARATOR_STYLE))

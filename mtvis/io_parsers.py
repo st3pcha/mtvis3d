@@ -3664,6 +3664,74 @@ def _selected_modem_dat_blocks(
     return blocks
 
 
+def _validate_modem_station_groups(
+    provenance: Dict[str, List[StationData]],
+    block_rows: Dict[str, List[Dict[str, Any]]],
+) -> None:
+    """Prove that name-based reader grouping cannot mix physical sites or data."""
+    for key, sources in provenance.items():
+        if len(sources) < 2:
+            continue
+
+        def conflict(reason: str) -> None:
+            details = "; ".join(
+                f"{s.source_name or '<unknown source>'!r} (site={s.name!r}, "
+                f"x={s.x!r}, y={s.y!r}, z={s.z!r}, lat={s.lat!r}, lon={s.lon!r})"
+                for s in sources
+            )
+            raise ValueError(f"Ambiguous ModEM station key {key!r}: {reason}; {details}")
+
+        coordinates = [(s.x, s.y, s.z, s.lat, s.lon) for s in sources]
+        if not all(np.all(np.isfinite(c)) for c in coordinates):
+            conflict("cannot confirm coordinates for merging")
+        if any(c != coordinates[0] for c in coordinates[1:]):
+            conflict("different source coordinates")
+        if any(Path(s.source_name or "").suffix.lower() == ".edi" for s in sources):
+            # The EDI loader also uses zero for a missing individual lat/lon.
+            if not all(-90 <= s.lat <= 90 and -180 <= s.lon <= 180
+                       and s.lat != 0 and s.lon != 0 for s in sources):
+                conflict("cannot confirm EDI geography for merging")
+
+        original_observations = {}
+        for source in sources:
+            for frequency in source.frequencies:
+                for component in Component:
+                    data = frequency.get_component(component)
+                    if data is None or not np.isfinite(data.real) or not np.isfinite(data.imag):
+                        continue
+                    observation = (data.real, data.imag, data.error if np.isfinite(data.error) else None)
+                    observation_key = (frequency.period, component.value)
+                    if (observation_key in original_observations
+                            and original_observations[observation_key] != observation):
+                        conflict(f"conflicting source observations at {observation_key!r}")
+                    original_observations[observation_key] = observation
+
+        # Follow the reader's period grouping and actual serialized values/errors.
+        periods: List[Tuple[float, Dict[str, tuple]]] = []
+        serialized_coordinates = None
+        for rows in block_rows.values():
+            for row in rows:
+                if row["modem_key"] != key:
+                    continue
+                parsed = _parse_modem_transfer_function_parts(
+                    row["serialized_text"].split(), units="m",
+                )
+                coords = tuple(parsed[name] for name in ("x", "y", "z", "lat", "lon"))
+                if serialized_coordinates is not None and coords != serialized_coordinates:
+                    conflict("different serialized coordinates")
+                serialized_coordinates = coords
+                period = parsed["period"]
+                observations = next((items for p, items in periods if abs(p - period) < 1e-10), None)
+                if observations is None:
+                    observations = {}
+                    periods.append((period, observations))
+                component = parsed["component_str"]
+                observation = tuple(parsed[name] for name in ("real_val", "imag_val", "error_val"))
+                if component in observations and observations[component] != observation:
+                    conflict(f"conflicting serialized {component} observations at period {period!r}")
+                observations[component] = observation
+
+
 def build_modem_data_from_stations(
     stations: List[StationData],
     use_edi_periods: bool = True,
@@ -4249,6 +4317,7 @@ def build_modem_data_from_stations(
                         continue
 
                     row = {
+                        "source_station": station,
                         "period": float(period_value),
                         "station": station.name,
                         "lat": float(station.lat),
@@ -4306,6 +4375,7 @@ def build_modem_data_from_stations(
     metadata_comment = _format_modem_model_metadata_comment(model_metadata)
     text_lines: List[str] = [metadata_comment] if metadata_comment else []
 
+    station_provenance: Dict[str, List[StationData]] = {}
     for block in non_empty_blocks:
         rows = block_rows[block["name"]]
         periods_used = sorted({float(row["period"]) for row in rows})
@@ -4337,6 +4407,14 @@ def build_modem_data_from_stations(
         text_lines.append(f"> {len(periods_used)} {len(stations_used)}")
 
         for row in rows:
+            name = str(row["station"])
+            if len(name.split()) != 1 or name.splitlines() != [name]:
+                source = row["source_station"]
+                raise ValueError(
+                    f"Invalid ModEM station key from {name!r}: expected one token; "
+                    f"source={source.source_name!r}, x={source.x!r}, y={source.y!r}, "
+                    f"lat={source.lat!r}, lon={source.lon!r}"
+                )
             if block["kind"] == "magnetic":
                 text_lines.append(
                     f"{row['period']:<12.5e} "
@@ -4372,6 +4450,13 @@ def build_modem_data_from_stations(
                     f"{float(row['error']):> 14.6e}"
                 )
 
+            row["serialized_text"] = text_lines[-1]
+            row["modem_key"] = text_lines[-1].split()[1]
+            sources = station_provenance.setdefault(row["modem_key"], [])
+            if not any(source is row["source_station"] for source in sources):
+                sources.append(row["source_station"])
+
+    _validate_modem_station_groups(station_provenance, block_rows)
     text = "\n".join(text_lines) + "\n"
     warning_parts: List[str] = []
     if projection.get("warning"):
@@ -4423,6 +4508,7 @@ def build_modem_data_from_stations(
         "centered_station_count": int(centered_station_count),
         "projected_station_count": int(projected_station_count),
         "water_station_names": sorted(water_station_names),
+        "station_provenance": station_provenance,
     }
 
 

@@ -136,6 +136,7 @@ def load_femtic_obs_content(
         mt_site_ids: set[int] = set()
         vtf_site_ids: set[int] = set()
         vtf_site_ids_by_coord: Dict[Tuple[float, float], int] = {}
+        station_records = []
         index = 0
         n_lines = len(lines)
         while index < n_lines:
@@ -195,6 +196,14 @@ def load_femtic_obs_content(
                     )
                     stations[key] = station
 
+                station_records.append({
+                    "femtic_id": site_id,
+                    "station_type": block_type,
+                    "ref_id": int(site_parts[1]),
+                    "model_x_km": float(site_parts[-2]),
+                    "model_y_km": float(site_parts[-1]),
+                    "coordinate_key": key,
+                })
                 _ingest_rows(
                     station=station,
                     rows=data_rows,
@@ -214,6 +223,12 @@ def load_femtic_obs_content(
                 station.name = mt_name
 
         dataset = MTDataset(stations=list(stations.values()))
+        station_indices = {id(station): index for index, station in enumerate(dataset.stations)}
+        dataset.metadata["femtic_station_records"] = [
+            {**{name: value for name, value in record.items() if name != "coordinate_key"},
+             "station_index": station_indices[id(stations[record["coordinate_key"]])]}
+            for record in station_records
+        ]
         # VTF id -> station name: lets result CSVs (ids only) put tipper on the
         # same stations (see femtic_csv_loader.with_coordinates_by_name).
         dataset.metadata["femtic_vtf_site_names"] = {
