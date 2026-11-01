@@ -7,6 +7,7 @@ import dash_mantine_components as dmc
 from dash import Input, Output, State, ctx, dcc, html, no_update
 
 from mtvis.callbacks.visualization_callbacks import _coerce_active_profile, _pick_profile_dataset
+from mtvis.femtic_station_metadata import StationNames, station_label_patch
 from mtvis.layout.nrms_tab_layout import CONVERGENCE_HINT
 from mtvis.layout.pseudo_section_tab_layout import _SETTINGS_PANEL_WIDTH
 from mtvis.misfit_history import (
@@ -184,15 +185,13 @@ def auto_build_action(
     return "build" if shown else "keep"
 
 
-def _values_kept_by_label(previous_options, previous_values, options) -> list[str]:
-    """Option values of ``options`` whose labels were selected among ``previous_options``."""
-    previous_labels = {
-        option["value"]: option["label"] for option in previous_options or []
-    }
-    value_by_label = {option["label"]: option["value"] for option in options}
+def _values_kept_by_identity(previous_keys, previous_values, keys) -> list[str]:
+    """Keep stations by their original identities, independently of visible text."""
+    previous_keys = previous_keys or {}
+    value_by_key = {key: value for value, key in keys.items()}
     kept = []
     for value in previous_values or []:
-        new_value = value_by_label.get(previous_labels.get(value))
+        new_value = value_by_key.get(previous_keys.get(value))
         if new_value is not None and new_value not in kept:
             kept.append(new_value)
     return kept
@@ -364,6 +363,11 @@ def register_analysis_callbacks(
             [
                 html.Div(
                     title,
+                    **{
+                        "data-station-key": meta.get("station_title_key"),
+                        "data-station-source": meta.get("station_label_source"),
+                        "data-station-fallback": meta.get("station_title_fallback", title),
+                    },
                     style={
                         "fontSize": "17px",
                         "lineHeight": "22px",
@@ -480,11 +484,13 @@ def register_analysis_callbacks(
             Input("profile-heatmap-graph", "relayoutData", allow_optional=True),
             Input("loaded-data-version", "data"),
             Input("slice-auto-build", "value"),
+            Input("station-labels-version", "data"),
         ],
         State("active-profile-store", "data"),
         State("slice-build-state", "data"),
         State("profile-heatmap-viewport", "data"),
         State("slice-auto-color-range", "data"),
+        State("profile-heatmap-container", "children"),
     )
     def create_heatmap_callback(
         n_clicks,
@@ -511,13 +517,20 @@ def register_analysis_callbacks(
         relayout_data,
         _data_version,
         auto_build,
+        _labels_version,
         active_profile,
         build_state,
         stored_viewport,
         stored_auto_range,
+        current_children,
     ):
         unchanged = (no_update, no_update, no_update)
         keep = (no_update, no_update, *unchanged, no_update, no_update)
+        if set(ctx.triggered_prop_ids) == {"station-labels-version.data"}:
+            return (
+                station_label_patch(current_children, get_runtime_state()["station_names"]),
+                *keep[1:],
+            )
 
         # Resizes (the figure fit, the window) send relayoutData without axis
         # ranges: nothing to redraw, and the last zoom must stay in effect.
@@ -783,10 +796,12 @@ def register_analysis_callbacks(
             Input("pseudo-phase-invert", "checked"),
             Input("pseudo-residual-colorscale", "value"),
             Input("pseudo-residual-invert", "checked"),
+            Input("station-labels-version", "data"),
         ],
         State("active-profile-store", "data"),
         State("pseudo-auto-build", "value"),
         State("pseudo-build-state", "data"),
+        State("pseudo-section-container", "children"),
     )
     def create_pseudo_section_callback(
         request,
@@ -816,10 +831,17 @@ def register_analysis_callbacks(
         phase_invert,
         residual_scale,
         residual_invert,
+        _labels_version,
         active_profile,
         auto_build,
         build_state,
+        current_children,
     ):
+        if set(ctx.triggered_prop_ids) == {"station-labels-version.data"}:
+            return (
+                station_label_patch(current_children, get_runtime_state()["station_names"]),
+                no_update, no_update,
+            )
         request = request if isinstance(request, dict) else {}
         # Profile, data and tick changes come through the request (with the panel size).
         reasons = (
@@ -1136,6 +1158,7 @@ def register_analysis_callbacks(
             Input("observed-curves-arrow-period-step", "value"),
             Input("loaded-data-version", "data"),
             Input("profile-stations-info", "children"),
+            Input("station-labels-version", "data"),
             *[Input(component_id, prop) for component_id, prop in _OBSERVED_PANEL_INPUTS],
             # Bounds of the «Масштаб» rows: min, max (|W| has max only).
             *[
@@ -1145,6 +1168,7 @@ def register_analysis_callbacks(
             ],
         ],
         State("observed-curves-outdated", "data"),
+        State("observed-curves-section", "children"),
     )
     def create_obs_curves_section_callback(
         active_tab,
@@ -1173,13 +1197,19 @@ def register_analysis_callbacks(
         arrow_period_step,
         data_version,
         profile_stations_info,
+        _labels_version,
         *values,
     ):
         del data_version, profile_stations_info
+        if set(ctx.triggered_prop_ids) == {"station-labels-version.data"}:
+            return (
+                station_label_patch(values[-1], get_runtime_state()["station_names"]),
+                no_update,
+            )
         panel_count = len(_OBSERVED_PANEL_INPUTS)
         panel_selection = observed_panel_selection(*values[:panel_count])
-        bounds = iter(values[panel_count:-1])
-        outdated = values[-1]
+        bounds = iter(values[panel_count:-2])
+        outdated = values[-2]
         y_manual_ranges = {
             scale_key: (None if row == "arrow" else next(bounds), next(bounds))
             for row, scale_key in _OBSERVED_SCALE_ROWS.items()
@@ -1281,23 +1311,26 @@ def register_analysis_callbacks(
             Output("observed-curves-station-select", "value"),
             Output("observed-curves-station-multiselect", "data"),
             Output("observed-curves-station-multiselect", "value"),
+            Output("observed-curves-station-identities", "data"),
         ],
         [
             Input("loaded-data-version", "data"),
             Input("profile-stations-info", "children"),
+            Input("station-labels-version", "data"),
         ],
         [
-            State("observed-curves-station-select", "data"),
             State("observed-curves-station-select", "value"),
             State("observed-curves-station-multiselect", "value"),
+            State("observed-curves-station-identities", "data"),
         ],
     )
     def refresh_observed_station_options(
         data_version,
         profile_stations_info,
-        previous_options,
+        _labels_version,
         previous_value,
         previous_values,
+        previous_keys,
     ):
         del data_version, profile_stations_info
 
@@ -1310,25 +1343,31 @@ def register_analysis_callbacks(
             else model_data
         )
         if primary_data is None or not getattr(primary_data, "stations", None):
-            return [], None, [], []
+            return [], None, [], [], {}
 
+        names = state.get("station_names", StationNames())
+        labels = names.option_labels(primary_data.stations)
+        keys = {str(index): names.key(station) or str(station.name)
+                for index, station in enumerate(primary_data.stations)}
         options = []
         for index, station in enumerate(primary_data.stations):
             station_name = str(getattr(station, "name", "")).strip()
-            label = station_name if station_name else f"Пикет {index + 1}"
+            label = labels[index] or station_name or f"Пикет {index + 1}"
             options.append({"value": str(index), "label": label})
         default_value = options[0]["value"] if options else None
         default_values = [option["value"] for option in options[: min(3, len(options))]]
-        # Values are station indices: keep the selection by station name.
+        # Values remain indices; a separate map survives label changes and reordering.
         kept_value = next(
-            iter(_values_kept_by_label(previous_options, [previous_value], options)), None
+            iter(_values_kept_by_identity(previous_keys, [previous_value], keys)), None
         )
-        kept_values = _values_kept_by_label(previous_options, previous_values, options)
+        kept_values = _values_kept_by_identity(previous_keys, previous_values, keys)
+        label_only = set(ctx.triggered_prop_ids) == {"station-labels-version.data"}
         return (
             options,
-            kept_value if kept_value is not None else default_value,
+            no_update if label_only else (kept_value if kept_value is not None else default_value),
             options,
-            kept_values or default_values,
+            no_update if label_only else (kept_values or default_values),
+            keys,
         )
 
     @app.callback(
@@ -1483,6 +1522,7 @@ def register_analysis_callbacks(
             Input("inversion-rms-map-bubble-line-width", "value"),
             Input("inversion-rms-font-family", "value"),
             Input("inversion-rms-font-size", "value"),
+            Input("station-labels-version", "data"),
         ],
         [
             State("inversion-rms-map-graph", "figure"),
@@ -1514,9 +1554,16 @@ def register_analysis_callbacks(
         map_bubble_line_width,
         font_family,
         font_size,
+        _labels_version,
         current_map_fig,
         current_side_fig,
     ):
+        if set(ctx.triggered_prop_ids) == {"station-labels-version.data"}:
+            names = get_runtime_state()["station_names"]
+            return (
+                no_update, station_label_patch(current_map_fig, names), no_update,
+                station_label_patch(current_side_fig, names), no_update, no_update, no_update,
+            )
         hidden = {"display": "none"}
         cleared = ("", {}, hidden, {}, hidden, hidden, hidden)
         has_existing_figure = any(
@@ -2012,11 +2059,14 @@ def register_analysis_callbacks(
         Output("export-depth-station", "data"),
         Output("export-depth-station", "value"),
         Input("loaded-data-version", "data"),
+        Input("station-labels-version", "data"),
         State("export-depth-station", "value"),
     )
-    def populate_export_depth_stations(_data_version, current):
-        names = [str(station.name) for station in _export_depth_stations()]
-        options = [{"value": name, "label": name} for name in dict.fromkeys(names)]
+    def populate_export_depth_stations(_data_version, _labels_version, current):
+        stations = _export_depth_stations()
+        names = [str(station.name) for station in stations]
+        labels = get_runtime_state().get("station_names", StationNames()).option_labels(stations)
+        options = list({name: {"value": name, "label": label} for name, label in zip(names, labels)}.values())
         if current in names:
             return options, current
         return options, (names[0] if names else None)

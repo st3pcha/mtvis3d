@@ -16,6 +16,7 @@ from mtvis import callbacks_utils
 from mtvis.app_runtime import REMOVE_DATA_ALWAYS, REMOVE_DATA_IF_OTHER_SIZE
 from mtvis.callbacks.settings_reset_callbacks import RESET_ALL, RESET_LIMITS, RESET_NOTHING
 from mtvis.loaded_file_set import build_file_set_panel
+from mtvis.femtic_station_metadata import StationNames, read_femtic_stations_csv, station_label_patch
 from mtvis.profile_direction import estimate_profile_direction
 from mtvis.sections_plotting import count_stations_in_profile_corridor
 from mtvis.vtk_render import (
@@ -78,6 +79,9 @@ def _coerce_active_profile(active_profile: dict | None) -> dict:
             "y": y_value,
             "name": str(raw_name) if raw_name else "",
         }
+        if isinstance(raw_point, dict) and raw_point.get("station_key"):
+            point_payload["station_key"] = str(raw_point["station_key"])
+            point_payload["station_source"] = raw_point.get("station_source")
         if normalized_points:
             prev_point = normalized_points[-1]
             if np.isclose(point_payload["x"], prev_point["x"], rtol=0.0, atol=1e-9) and np.isclose(
@@ -472,13 +476,17 @@ def _extract_profile_points_from_relayout(relayout_data: dict | None) -> list[di
     return _extract_shape_points(indexed_shapes[last_index])
 
 
-def _build_profile_selection_figure(model_data, obs_data, active_profile: dict | None) -> go.Figure:
+def _build_profile_selection_figure(
+    model_data, obs_data, active_profile: dict | None, station_names=None,
+) -> go.Figure:
+    station_names = station_names if station_names is not None else StationNames()
     dataset = _pick_profile_dataset(model_data, obs_data)
     if dataset is None or not getattr(dataset, "stations", None):
         return _build_empty_profile_selection_figure("Загрузите model.dat или obs.dat")
 
     coords = []
     names = []
+    stations = []
     for station in dataset.stations:
         try:
             east_value = float(station.x)
@@ -489,6 +497,7 @@ def _build_profile_selection_figure(model_data, obs_data, active_profile: dict |
             continue
         coords.append((east_value, north_value))
         names.append(str(station.name))
+        stations.append(station)
 
     if not coords:
         return _build_empty_profile_selection_figure("Нет корректных координат пунктов МТЗ")
@@ -503,17 +512,20 @@ def _build_profile_selection_figure(model_data, obs_data, active_profile: dict |
             x=coords_array[:, 0],
             y=coords_array[:, 1],
             customdata=[
-                [name, float(coord[0]), float(coord[1])]
-                for name, coord in zip(names, coords_array)
+                [name, float(coord[0]), float(coord[1]), station_names.label(station),
+                 station_names.key(station), station_names.source]
+                for name, coord, station in zip(names, coords_array, stations)
             ],
             mode="markers",
             marker=dict(size=9, color="#1f2937", line=dict(width=1, color="white")),
             name="Пикеты",
-            hovertemplate="<b>%{customdata[0]}</b><br>"
+            hovertemplate="<b>%{customdata[3]}</b><br>"
             + "<b>Восток:</b> %{x:.2f} км<br>"
             + "<b>Север:</b> %{y:.2f} км<extra></extra>",
         )
     )
+    for index, station in enumerate(stations):
+        station_names.bind_figure(fig, ["data", 0, "customdata", index, 3], [station], scalar=True)
 
     if len(profile_points) >= 1:
         profile_points_array = np.asarray(
@@ -560,6 +572,14 @@ def _build_profile_selection_figure(model_data, obs_data, active_profile: dict |
                 + "<b>Восток:</b> %{x:.2f} км<br>"
                 + "<b>Север:</b> %{y:.2f} км<extra></extra>",
             )
+        )
+        station_names.bind_keys(
+            fig, ["data", len(fig.data) - 1, "text"],
+            [point.get("station_key") if point.get("station_source") == station_names.source else None
+             for point in profile_points],
+            [point.get("name") or str(index + 1) for index, point in enumerate(profile_points)],
+            prefixes=[f"{index + 1}: " if point.get("name") else ""
+                      for index, point in enumerate(profile_points)],
         )
 
     fig.update_layout(
@@ -933,6 +953,7 @@ def register_visualization_callbacks(
     clear_loaded_state,
     begin_load,
     commit_loaded_slots,
+    commit_station_metadata,
     get_visualization_meta,
     get_profile_station_info_text,
     decode_uploaded_text,
@@ -955,6 +976,15 @@ def register_visualization_callbacks(
         return {"display": "block"}, {"display": "none"}
 
     @app.callback(
+        Output("vis-station-names-block", "style"),
+        Input("loaded-data-version", "data"),
+    )
+    def toggle_station_names_upload(_data_version):
+        observed = get_runtime_state()["obs_data"]
+        femtic = observed is not None and observed.metadata.get("source_format") == "FEMTIC_observe"
+        return {} if femtic else {"display": "none"}
+
+    @app.callback(
         Output("loaded-data-version", "data", allow_duplicate=True),
         Output("vis-file-set-panel", "children", allow_duplicate=True),
         Output("vis-load-status", "children", allow_duplicate=True),
@@ -967,7 +997,8 @@ def register_visualization_callbacks(
         Output("color-auto-range", "data", allow_duplicate=True),
         *[
             Output(upload_id, "contents", allow_duplicate=True)
-            for upload_id in ("vis-grid-upload", "vis-obs-dat-upload", "vis-model-dat-upload")
+            for upload_id in ("vis-grid-upload", "vis-obs-dat-upload", "vis-model-dat-upload",
+                              "vis-station-names-upload")
         ],
         Input("vis-clear-loaded-data", "n_clicks"),
         State("active-profile-store", "data"),
@@ -995,7 +1026,56 @@ def register_visualization_callbacks(
             None,
             None,
             None,
+            None,
         )
+
+    @app.callback(
+        Output("vis-file-set-panel", "children", allow_duplicate=True),
+        Output("vis-station-names-upload", "contents", allow_duplicate=True),
+        Output("station-labels-version", "data"),
+        Input("vis-station-names-upload", "contents"),
+        State("vis-station-names-upload", "filename"),
+        prevent_initial_call=True,
+    )
+    def load_station_names(contents, filename):
+        if not contents:
+            raise dash.exceptions.PreventUpdate
+        ticket = begin_load()
+        observed = get_runtime_state()["obs_data"]
+        metadata, error = None, None
+        try:
+            text = base64.b64decode(contents.split(",", 1)[1], validate=True).decode("utf-8-sig")
+            metadata = read_femtic_stations_csv(text, observed, filename or "stations.csv")
+        except (ValueError, IndexError, UnicodeError) as failure:
+            error = f"Имена пунктов МТЗ: {failure}"
+        if not commit_station_metadata(ticket, observed, metadata, error):
+            return no_update, None, no_update
+        state = get_runtime_state()
+        return build_file_set_panel(state), None, state["station_labels_revision"]
+
+    @app.callback(
+        Output("vis-file-set-panel", "children", allow_duplicate=True),
+        Output("vis-station-names-upload", "contents", allow_duplicate=True),
+        Output("station-labels-version", "data"),
+        Input("vis-station-names-upload", "contents"),
+        State("vis-station-names-upload", "filename"),
+        prevent_initial_call=True,
+    )
+    def load_station_names(contents, filename):
+        if not contents:
+            raise dash.exceptions.PreventUpdate
+        ticket = begin_load()
+        observed = get_runtime_state()["obs_data"]
+        metadata, error = None, None
+        try:
+            text = base64.b64decode(contents.split(",", 1)[1], validate=True).decode("utf-8-sig")
+            metadata = read_femtic_stations_csv(text, observed, filename or "stations.csv")
+        except (ValueError, IndexError, UnicodeError) as failure:
+            error = f"Имена пунктов МТЗ: {failure}"
+        if not commit_station_metadata(ticket, observed, metadata, error):
+            return no_update, None, no_update
+        state = get_runtime_state()
+        return build_file_set_panel(state), None, state["station_labels_revision"]
 
     @app.callback(
         Output("vis-reset-location", "search"),
@@ -1215,6 +1295,8 @@ def register_visualization_callbacks(
             status_messages: List[str] = []
             loaded_slots = {}
             file_infos = {}
+            station_metadata = None
+            station_metadata_error = None
 
             grid_text = None
             file_name = None
@@ -1377,6 +1459,7 @@ def register_visualization_callbacks(
                         )
 
             obs_dat_text = None
+            obs_file = None
             if obs_dat_upload_triggered and obs_dat_contents:
                 obs_dat_text = decode_uploaded_text(obs_dat_contents)
                 file_name = obs_dat_filename or "obs.dat"
@@ -1415,10 +1498,20 @@ def register_visualization_callbacks(
                     raise ValueError(f"Не удалось прочитать obs .dat: {file_name}")
                 loaded_slots["obs"] = (new_obs_data, file_name)
                 file_infos["obs"] = {**obs_info, "axis_order": file_axis_order}
+                if obs_file is not None and new_obs_data.metadata.get("source_format") == "FEMTIC_observe":
+                    sidecar = obs_file.with_name("stations.csv")
+                    try:
+                        if sidecar.is_file():
+                            station_metadata = read_femtic_stations_csv(
+                                sidecar.read_text(encoding="utf-8-sig"), new_obs_data, sidecar.name,
+                            )
+                    except (OSError, UnicodeError, ValueError) as error:
+                        station_metadata_error = f"Имена пунктов МТЗ: {error}"
 
             remove_data = remove_data or REMOVE_DATA_IF_OTHER_SIZE
             commit_result = commit_loaded_slots(
-                load_ticket, loaded_slots, file_infos, remove_data=remove_data
+                load_ticket, loaded_slots, file_infos, remove_data=remove_data,
+                station_metadata=station_metadata, station_metadata_error=station_metadata_error,
             )
             committed_slots = commit_result.committed
             if loaded_slots and not committed_slots:
@@ -1598,7 +1691,8 @@ def register_visualization_callbacks(
                 : __DEFAULT_WIDTH__;
             // "edit": the 2D slice / pseudosections wait for the click pause.
             return {
-                points: points.concat([{name: String(custom[0]), x: x, y: y}]),
+                points: points.concat([{name: String(custom[0]), x: x, y: y,
+                    station_key: custom[4] || null, station_source: custom[5] || null}]),
                 corridor_width_km: width,
                 edit: "click",
             };
@@ -1665,15 +1759,20 @@ def register_visualization_callbacks(
 
     @app.callback(
         [Output("profile-selection-graph", "figure"), Output("profile-selection-status", "children")],
-        [Input("loaded-data-version", "data"), Input("active-profile-store", "data")],
+        [Input("loaded-data-version", "data"), Input("active-profile-store", "data"),
+         Input("station-labels-version", "data")],
+        State("profile-selection-graph", "figure"),
     )
-    def update_profile_selection_view(_data_version, active_profile):
+    def update_profile_selection_view(_data_version, active_profile, _labels_version, current_figure):
         del _data_version
         state = get_runtime_state()
+        station_names = state.get("station_names", StationNames())
+        if set(ctx.triggered_prop_ids) == {"station-labels-version.data"}:
+            return station_label_patch(current_figure, station_names), no_update
         model_data = state["model_data"]
         obs_data = state["obs_data"]
         profile_state = _coerce_active_profile(active_profile)
-        figure = _build_profile_selection_figure(model_data, obs_data, profile_state)
+        figure = _build_profile_selection_figure(model_data, obs_data, profile_state, station_names)
 
         dataset = _pick_profile_dataset(model_data, obs_data)
         if dataset is None or not getattr(dataset, "stations", None):

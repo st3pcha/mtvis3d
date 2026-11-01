@@ -7,6 +7,7 @@ from typing import Any, Dict, List, NamedTuple
 import numpy as np
 
 from mtvis.femtic_csv_loader import with_coordinates_by_name
+from mtvis.femtic_station_metadata import StationMetadata, StationNames
 from mtvis.loaded_file_set import DATA_SLOTS, grid_size_signature, same_grid_size
 from mtvis.mt_data_structures import MTDataset
 
@@ -63,6 +64,11 @@ class AppRuntime:
         self.cache_dataset = None
         self.model_data = None
         self.obs_data = None
+        self.station_metadata = None
+        self.station_metadata_error = None
+        self._station_metadata_seq = 0
+        self.station_names = StationNames()
+        self.station_labels_revision = 0
 
         # Loads parse in parallel; commits and state reads go through this lock.
         self._state_lock = threading.Lock()
@@ -307,6 +313,7 @@ class AppRuntime:
             cache_dataset_value=self.cache_dataset,
             model_data_value=self.model_data,
             obs_data_value=self.obs_data,
+            station_names=self.station_names,
             labels=self.labels,
             jet_colormap=self.jet_colormap,
             rdbl_colormap=self.rdbl_colormap,
@@ -465,6 +472,10 @@ class AppRuntime:
                 "cache_dataset": self.cache_dataset,
                 "model_data": self.model_data,
                 "obs_data": self.obs_data,
+                "station_metadata": self.station_metadata,
+                "station_metadata_error": self.station_metadata_error,
+                "station_names": self.station_names,
+                "station_labels_revision": self.station_labels_revision,
                 "file_loaded": self.file_loaded,
                 "error_message": self.error_message,
                 "loaded_grid_name": self.loaded_grid_name,
@@ -486,6 +497,10 @@ class AppRuntime:
             self.cache_dataset = None
             self.model_data = None
             self.obs_data = None
+            self.station_metadata = None
+            self.station_metadata_error = None
+            self.station_names = StationNames()
+            self.station_labels_revision += 1
             self.file_loaded = False
             self.error_message = None
             self.loaded_grid_name = None
@@ -510,6 +525,8 @@ class AppRuntime:
         loaded: Dict[str, tuple[Any, str]],
         file_info: Dict[str, dict] | None = None,
         remove_data: str = REMOVE_DATA_NEVER,
+        station_metadata: StationMetadata | None = None,
+        station_metadata_error: str | None = None,
     ) -> CommitResult:
         """Write only the loaded slots (``{slot: (data, file_name)}``) into the current state.
 
@@ -546,6 +563,10 @@ class AppRuntime:
                 setattr(self, name_attr, file_name)
                 self.slot_load_seq[slot] = ticket.seq
                 self.slot_file_info[slot] = (file_info or {}).get(slot)
+            if "obs" in committed or "obs" in removed:
+                self.station_metadata = station_metadata if "obs" in committed else None
+                self.station_metadata_error = station_metadata_error if "obs" in committed else None
+                self._station_metadata_seq = ticket.seq
             self._update_data_grid_signatures(ticket, committed)
 
             # FEMTIC CSV sites have no coordinates of their own: re-derive them from
@@ -556,11 +577,34 @@ class AppRuntime:
                 and self.model_data.metadata.get("source_format") == "FEMTIC_result_csv"
             ):
                 self.model_data = with_coordinates_by_name(self.model_data, self.obs_data)
+            if (committed | set(removed)) & {"obs", "mod"}:
+                self.station_names = StationNames.from_datasets(
+                    self.obs_data, self.model_data,
+                    f"{self.generation}:{self.slot_load_seq['obs']}",
+                ).with_metadata(self.station_metadata)
+                self.station_labels_revision += 1
             if "grid" in committed:
                 self.file_loaded = self.cache_dataset is not None
                 self.error_message = None
                 self.refresh_visualization_cache_state()
             return CommitResult(committed, removed, grid_resized)
+
+    def commit_station_metadata(
+        self, ticket: LoadTicket, observed: MTDataset | None,
+        metadata: StationMetadata | None, error: str | None = None,
+    ) -> bool:
+        """Bind a CSV result to the exact observation load it was validated against."""
+        with self._state_lock:
+            if (ticket.generation != self.generation or observed is not self.obs_data
+                    or ticket.seq <= self._station_metadata_seq
+                    or ticket.seq < self.slot_load_seq["obs"]):
+                return False
+            self.station_metadata = metadata
+            self.station_metadata_error = error
+            self._station_metadata_seq = ticket.seq
+            self.station_names = self.station_names.with_metadata(metadata)
+            self.station_labels_revision += 1
+            return True
 
     def _remove_data_loaded_before(self, ticket: LoadTicket, committed: set[str]) -> list[str]:
         """Empty obs/mod slots filled before ``ticket``; call under ``_state_lock``."""

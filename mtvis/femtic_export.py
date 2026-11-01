@@ -1,5 +1,8 @@
 from __future__ import annotations
+import csv
+import io
 import os
+from pathlib import Path
 import subprocess
 from typing import Any, Dict
 
@@ -479,6 +482,7 @@ def build_femtic_observe_data_from_stations(
     source_wave_sign_impedance: str = "+",
     source_wave_sign_tipper: str = "+",
     impedance_units_internal: str = DEFAULT_FEMTIC_IMPEDANCE_UNITS_INTERNAL,
+    station_provenance: dict[str, list[StationData]] | None = None,
 ) -> Dict[str, Any]:
     if not stations:
         raise ValueError("No stations available for observe.dat generation")
@@ -644,6 +648,7 @@ def build_femtic_observe_data_from_stations(
                 {
                     "station_id": station_id,
                     "ref_id": ref_id,
+                    "station": payload["station"],
                     "owner_type": owner_type_for_mt if write_owner_per_station else None,
                     "x_km": payload["x_km"],
                     "y_km": payload["y_km"],
@@ -660,6 +665,7 @@ def build_femtic_observe_data_from_stations(
                 {
                     "station_id": station_id,
                     "ref_id": station_id,
+                    "station": payload["station"],
                     "owner_type": owner_type_for_vtf if write_owner_per_station else None,
                     "x_km": payload["x_km"],
                     "y_km": payload["y_km"],
@@ -672,11 +678,23 @@ def build_femtic_observe_data_from_stations(
         raise ValueError("No valid impedance or tipper data for observe.dat generation")
 
     lines: list[str] = []
+    station_registry: list[dict[str, Any]] = []
     section_station_counts: Dict[str, int] = {}
     for header, entries in sections:
         section_station_counts[header] = len(entries)
         lines.append(f"{header}\t{len(entries)}")
         for entry in entries:
+            station = entry["station"]
+            sources = [station] if station_provenance is None else station_provenance[station.name]
+            station_registry.append({
+                "femtic_id": entry["station_id"],
+                "station_type": header,
+                "model_x_km": _format_decimal(entry["x_km"], decimals=6),
+                "model_y_km": _format_decimal(entry["y_km"], decimals=6),
+                "modem_key": station.name,
+                "station": station,
+                "source_stations": sources,
+            })
             lines.append(
                 "\t".join(
                     [
@@ -699,6 +717,7 @@ def build_femtic_observe_data_from_stations(
     return {
         "text": "\n".join(lines) + "\n",
         "section_station_counts": section_station_counts,
+        "station_registry": station_registry,
         "station_indices": [
             payload["key"]
             for payload in station_payloads
@@ -709,6 +728,49 @@ def build_femtic_observe_data_from_stations(
         "masked_impedance_components": masked_impedance_components,
         "masked_tipper_components": masked_tipper_components,
     }
+
+
+def build_femtic_stations_csv(
+    station_registry: list[dict[str, Any]],
+    *,
+    source_coordinates_projected: bool = False,
+) -> str:
+    """Write metadata only for IDs and rounded coordinates actually emitted."""
+    fields = (
+        "femtic_id", "filename", "site_name", "easting", "northing",
+        "latitude", "longitude", "model_x_km", "model_y_km", "station_type",
+    )
+    output = io.StringIO(newline="")
+    writer = csv.DictWriter(output, fieldnames=fields, lineterminator="\n")
+    writer.writeheader()
+    for entry in station_registry:
+        sources = entry["source_stations"]
+        source = sources[0]
+        filenames = {
+            (s.source_name or "") if Path(s.source_name or "").suffix.lower() == ".edi" else ""
+            for s in sources
+        }
+        latitude = _finite_float_or(source.lat, np.nan)
+        longitude = _finite_float_or(source.lon, np.nan)
+        # A zero may be a loader default for a missing individual EDI coordinate.
+        has_latitude = -90 <= latitude <= 90 and latitude != 0
+        has_longitude = -180 <= longitude <= 180 and longitude != 0
+        has_projected = source_coordinates_projected and has_latitude and has_longitude
+        easting = _finite_float_or(source.x, np.nan)
+        northing = _finite_float_or(source.y, np.nan)
+        writer.writerow({
+            "femtic_id": entry["femtic_id"],
+            "station_type": entry["station_type"],
+            "filename": next(iter(filenames)) if len(filenames) == 1 else "",
+            "site_name": entry["modem_key"],
+            "easting": easting if has_projected and np.isfinite(easting) else "",
+            "northing": northing if has_projected and np.isfinite(northing) else "",
+            "latitude": latitude if has_latitude else "",
+            "longitude": longitude if has_longitude else "",
+            "model_x_km": entry["model_x_km"],
+            "model_y_km": entry["model_y_km"],
+        })
+    return output.getvalue()
 
 
 def build_femtic_minimal_obs_site() -> Dict[str, Any]:
