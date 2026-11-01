@@ -12,7 +12,9 @@ import vtk
 from plotly.subplots import make_subplots
 from vtk.util.numpy_support import vtk_to_numpy
 
+from mtvis.misfit_history import component_label
 from mtvis.mt_data_structures import (
+    COMPONENT_DISPLAY_ORDER,
     Component,
     ComponentData,
     MTDataset,
@@ -6821,6 +6823,289 @@ def _iteration_tickvals(first: int, last: int) -> list[int]:
     # Round ticks closer than half a step to the ends would overlap their labels.
     middle = [value for value in range(0, last, step) if first + step / 2 < value < last - step / 2]
     return sorted({first, *middle, last})
+
+
+_MISFIT_STAT_COLORS = {
+    "Q10": "#a16207",
+    "Q25": "#7c3aed",
+    "Q33": "#0891b2",
+    "MED": "#2563eb",
+    "Q67": "#dc2626",
+    "Q75": "#16a34a",
+    "Q90": "#ea580c",
+    "L2": "#111827",
+}
+# Nested bands, outermost first: fills add up, thin edges keep each band readable.
+_MISFIT_BANDS = (
+    ("Q10", "Q90", "rgba(37,99,235,0.10)", "dot"),
+    ("Q25", "Q75", "rgba(37,99,235,0.20)", "solid"),
+    ("Q33", "Q67", "rgba(37,99,235,0.32)", "solid"),
+)
+_MISFIT_BAND_EDGE = "rgba(37,99,235,0.55)"
+_MISFIT_SERIES_COLORS = (
+    "#2563eb",
+    "#dc2626",
+    "#16a34a",
+    "#7c3aed",
+    "#ea580c",
+    "#0891b2",
+    "#be123c",
+    "#4b5563",
+    "#ca8a04",
+    "#0f766e",
+)
+_MISFIT_PART_COLORS = {"Re": "#2563eb", "Im": "#dc2626"}
+_RESIDUAL_HTML = "|d<sub>obs</sub> − d<sub>mod</sub>|"
+
+
+def create_misfit_history_figure(
+    statistics: dict,
+    *,
+    mode: str = "norms",
+    quantity: str = "RMS",
+    selected_statistics: list[str] | None = None,
+    norm: str = "L2",
+    view: str = "lines",
+    show_overall: bool = True,
+    shared_y: bool = True,
+    show_n: bool = False,
+    show_error: bool = True,
+    vertical_gap_px: int | float = 95,
+    horizontal_gap_percent: int | float = 8,
+    log_comparison: dict | None = None,
+    final_iteration: int | float | None = None,
+    columns: int = 4,
+    row_height: int | float = 250,
+    log_y: bool = True,
+    font_family: str | None = None,
+    font_size: int | float = 14,
+    line_width: int | float = 2,
+    marker_size: int | float = 3,
+    exponent_format: str = "power",
+):
+    """Residual norms over iterations.
+
+    ``mode="norms"``: one panel per component part, the selected norms as lines
+    or as Q25–Q75 / Q33–Q67 bands. ``mode="groups"``: one norm, the series of
+    each grouped panel as lines. MSF is drawn solid and ERR dashed in the same colour.
+    """
+    all_stats = ("Q10", "Q25", "Q33", "MED", "Q67", "Q75", "Q90", "L2")
+    stats = [name for name in all_stats if name in (selected_statistics or [])] or ["L2"]
+    norm = norm if norm in all_stats else "L2"
+    panels = list(statistics["panels"])
+    if quantity == "RMS" and show_overall:
+        overall = statistics["overall"]
+        panels.append(
+            {
+                "name": "OVERALL",
+                "title": "OVERALL",
+                "unit": None,
+                "N": overall["N"],
+                "series": [{"name": "OVERALL", "label": "OVERALL", **overall}],
+            }
+        )
+    if not panels:
+        return None
+    columns = min(_coerce_int(columns, 4, 1, 6), len(panels))
+    rows = int(np.ceil(len(panels) / columns))
+    row_height = _coerce_float(row_height, 250.0, 150.0, 1000.0)
+    # Default 95 px between rows leaves room for an «Итерация» title above the next row's title.
+    vertical_gap = _coerce_float(vertical_gap_px, 95.0, 20.0, 300.0)
+    horizontal_gap = _coerce_float(horizontal_gap_percent, 8.0, 1.0, 30.0) / 100.0
+    fig = make_subplots(
+        rows=rows,
+        cols=columns,
+        subplot_titles=[
+            f"{panel['title']} (N={panel['N']})" if show_n else panel["title"] for panel in panels
+        ],
+        vertical_spacing=min(0.3, vertical_gap / (row_height * rows)) if rows > 1 else 0.05,
+        horizontal_spacing=min(horizontal_gap, 0.9 / (columns - 1)) if columns > 1 else 0.05,
+    )
+    x = statistics["iterations"]
+    x_tickvals = _iteration_tickvals(min(x), max(x)) if x else None
+    marker_size = _coerce_float(marker_size, 3.0, 0.0, 18.0)
+    point_mode = "lines+markers" if marker_size > 0 else "lines"
+    legend_seen = set()
+    plotted_by_axis: dict = {}
+
+    def shown(values):
+        return [float(v) if np.isfinite(v) and (not log_y or v > 0) else None for v in values]
+
+    def add(row, col, values, *, name, color, dash="solid", mode=point_mode, legend=True, **kwargs):
+        y = shown(values)
+        plotted_by_axis.setdefault((row, col), []).extend(v for v in y if v is not None)
+        show = legend and name not in legend_seen
+        if show:
+            legend_seen.add(name)
+        fig.add_trace(
+            go.Scatter(
+                x=x,
+                y=y,
+                mode=mode,
+                name=name,
+                legendgroup=name,
+                showlegend=show,
+                line=dict(color=color, dash=dash),
+                **kwargs,
+            ),
+            row=row,
+            col=col,
+        )
+
+    def norm_label(stat):
+        return "L2 (nRMS)" if stat == "L2" and quantity == "RMS" else stat
+
+    quantity_keys = [("RMS", "solid", "")] if quantity == "RMS" else [("MSF", "solid", "MSF "), ("ERR", "dash", "ERR ")]
+    if quantity != "RMS" and not show_error:
+        quantity_keys = quantity_keys[:1]
+    for index, panel in enumerate(panels):
+        row, col = index // columns + 1, index % columns + 1
+        if mode == "norms":
+            item = panel["series"][0]
+            for key, dash, prefix in quantity_keys:
+                if key == "ERR" and len(stats) == 1:
+                    # A single ERR curve per panel: black, apart from the coloured MSF.
+                    add(row, col, item[key][stats[0]], name="ERR", color=_MISFIT_STAT_COLORS["L2"], dash=dash, mode="lines")
+                    continue
+                values = item[key]
+                remaining = list(stats)
+                if view == "bands" and key == "ERR":
+                    # Bands view: ERR only for the norms drawn as lines (MED, L2).
+                    remaining = [stat for stat in stats if stat in ("MED", "L2")] or remaining
+                if view == "bands" and key != "ERR":
+                    for low, high, fill, edge_dash in _MISFIT_BANDS:
+                        if low in remaining and high in remaining:
+                            remaining = [stat for stat in remaining if stat not in (low, high)]
+                            band_name = f"{prefix}{low}–{high}"
+                            add(
+                                row, col, values[low], name=band_name, color=_MISFIT_BAND_EDGE, dash=edge_dash,
+                                mode="lines", legend=False, meta="band",
+                            )
+                            add(
+                                row, col, values[high], name=band_name, color=_MISFIT_BAND_EDGE, dash=edge_dash,
+                                mode="lines", fill="tonexty", fillcolor=fill, meta="band",
+                            )
+                for stat in remaining:
+                    add(
+                        row, col, values[stat], name=f"{prefix}{norm_label(stat)}", color=_MISFIT_STAT_COLORS[stat],
+                        dash=dash, mode="lines" if key == "ERR" else point_mode,
+                    )
+            overall_has_l2 = "L2" in stats
+        else:
+            single_error = sum(item.get("part") != "Im" for item in panel["series"]) == 1
+            for item in panel["series"]:
+                component, part = item.get("component"), item.get("part")
+                if component is None:
+                    # Pooled series: the panel title names it; one legend entry per quantity.
+                    color, line_dash, label = _MISFIT_SERIES_COLORS[0], "solid", norm_label(norm)
+                elif statistics.get("grouping") == "component":
+                    color, line_dash, label = _MISFIT_PART_COLORS[part], "solid", part
+                else:
+                    color = _MISFIT_SERIES_COLORS[COMPONENT_DISPLAY_ORDER.index(component) % len(_MISFIT_SERIES_COLORS)]
+                    line_dash, label = ("dot" if part == "Im" else "solid"), item["label"]
+                for key, dash, prefix in quantity_keys:
+                    if key not in item:
+                        continue
+                    if key == "ERR":
+                        # Re and Im share the observed error: one ERR curve per component.
+                        if part == "Im":
+                            continue
+                        if single_error:
+                            name, error_color = "ERR", _MISFIT_STAT_COLORS["L2"]
+                        else:
+                            name, error_color = f"ERR {component_label(component)}", color
+                        add(row, col, item[key][norm], name=name, color=error_color, dash="dash", mode="lines")
+                        continue
+                    add(
+                        row, col, item[key][norm], name=f"{prefix}{label}", color=color,
+                        dash=line_dash, mode=point_mode,
+                    )
+            overall_has_l2 = norm == "L2"
+        if panel["name"] == "OVERALL" and overall_has_l2 and log_comparison and statistics.get("selection_is_full"):
+            fig.add_trace(
+                go.Scatter(
+                    x=log_comparison["iterations"],
+                    y=log_comparison["log_rms"],
+                    mode="markers",
+                    name="RMS журнала",
+                    marker=dict(color="#94a3b8", symbol="circle-open"),
+                ),
+                row=row,
+                col=col,
+            )
+        if quantity == "RMS":
+            y_title = f"{_RESIDUAL_HTML} / σ" if col == 1 or not shared_y else ""
+        else:
+            measured = f"{_RESIDUAL_HTML} и σ" if show_error else _RESIDUAL_HTML
+            y_title = f"{measured},<br>{panel['unit'] or ''}"
+        fig.update_yaxes(
+            title=y_title,
+            type="log" if log_y else "linear",
+            tickformat="~g",
+            showgrid=True,
+            gridcolor="rgba(120,120,120,0.30)",
+            griddash="dot",
+            showline=True,
+            mirror=True,
+            linecolor="#64748b",
+            row=row,
+            col=col,
+        )
+        fig.update_xaxes(
+            title="Итерация" if index + columns >= len(panels) else "",
+            tickmode="array",
+            tickvals=x_tickvals,
+            tickformat="~g",
+            showgrid=True,
+            gridcolor="rgba(120,120,120,0.30)",
+            griddash="dot",
+            showline=True,
+            mirror=True,
+            linecolor="#64748b",
+            row=row,
+            col=col,
+        )
+        if final_iteration is not None:
+            fig.add_vline(x=final_iteration, line=dict(color="#64748b", dash="dot", width=1), row=row, col=col)
+
+    if shared_y:
+        # One Y range per unit: RMS panels all share one, MSF panels share it by unit.
+        scale_groups: dict = {}
+        for index, panel in enumerate(panels):
+            cell = (index // columns + 1, index % columns + 1)
+            scale_groups.setdefault(panel["unit"] if quantity != "RMS" else "r", []).append(cell)
+        for cells in scale_groups.values():
+            values = [value for cell in cells for value in plotted_by_axis.get(cell, [])]
+            if not values:
+                continue
+            low, high = min(values), max(values)
+            if log_y:
+                low, high = np.log10(low), np.log10(high)
+                pad = max(high - low, 0.1) * 0.05
+                y_range = [low - pad, high + pad]
+            else:
+                y_range = [0.0, high * 1.05 if high > 0 else 1.0]
+            for row, col in cells:
+                fig.update_yaxes(range=y_range, row=row, col=col)
+
+    fig.update_layout(
+        height=int(_coerce_float(row_height, 250.0, 150.0, 1000.0) * rows) + 90,
+        autosize=True,
+        margin=dict(l=100, r=40, t=80, b=60),
+        plot_bgcolor="white",
+        paper_bgcolor="white",
+        legend=dict(orientation="h", yanchor="bottom", y=1.0 + 60 / (_coerce_float(row_height, 250.0, 150.0, 1000.0) * rows), xanchor="left", x=0.0),
+    )
+    _style_convergence_figure(
+        fig,
+        font_family=font_family,
+        font_size=font_size,
+        line_width=line_width,
+        marker_size=max(marker_size, 1.0),
+        exponent_format=exponent_format,
+    )
+    fig.update_traces(line_width=0.8, selector=dict(meta="band"))
+    return fig
 
 
 def export_profile_map_perpendicular(
