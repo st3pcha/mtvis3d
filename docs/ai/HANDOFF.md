@@ -1,5 +1,21 @@
 # HANDOFF
 
+## Checkpoint 2026-10-23 - Automatic FEMTIC station display names
+
+- `StationNames` in `femtic_station_metadata.py` resolves validated `site_name`
+  through original typed records and observed/calculated XY pairs. Raw names,
+  IDs, matching, numerical exports and the EDI preparation label system stay intact.
+- Runtime owns a label revision; existing callbacks patch figure text and HTML
+  captions without invoking plot calculations. Selection uses original identity;
+  nRMS categories and profile vertices keep their internal keys.
+- The compact tags upload is shared by both load methods and visible only for
+  FEMTIC observations. Its label is `Имена пунктов МТЗ`.
+- Validation: 288 focused tests passed; encoding scan and diff check passed.
+  Real SUNG: 36 records / 18 points, no CSV issues; MT104/VTF204 labels verified,
+  repeated uploads leave data/versions unchanged, no VTK calls, source hashes intact.
+- Remaining: manual browser acceptance for CSV refresh, zoom/legend/selection
+  retention, profile clicks and button visibility. No source switch or name editor.
+
 ## Checkpoint 2026-10-12 - Surfer ASCII GRD and shared NoData reconstruction
 
 - `io_parsers.read_topography_xyz_content` detects Surfer ASCII `DSAA` by

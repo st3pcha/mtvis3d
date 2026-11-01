@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from mtvis.app_runtime import AppRuntime
+from mtvis.femtic_station_metadata import StationNames
 
 
 def test_clear_loaded_state_removes_all_dataset_references():
@@ -37,6 +38,10 @@ def test_clear_loaded_state_removes_all_dataset_references():
         "cache_dataset": None,
         "model_data": None,
         "obs_data": None,
+        "station_metadata": None,
+        "station_metadata_error": None,
+        "station_names": StationNames(),
+        "station_labels_revision": 1,
         "file_loaded": False,
         "error_message": None,
         "loaded_grid_name": None,
