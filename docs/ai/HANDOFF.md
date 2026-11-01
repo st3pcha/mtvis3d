@@ -3267,3 +3267,16 @@ Remaining:
 - Dependency upgrades should be tested as one set, including manual VTK model
   load and clip-to-core checks. Do not upgrade Dash independently while
   `dash-vtk 0.0.9` remains the renderer.
+
+## 2026-10-25 — «Сходимость»: невязки по итерациям
+
+- Added legacy MED/Q67/Q75/L2 residual norms over saved iterations (ModEM
+  `*_NNN.dat` + loaded obs, FEMTIC `result_*_iterN.csv`), inverted components
+  only, with advanced «Дополнительно» settings and CSV export.
+- Spec and validation: `docs/ai/FEATURE_SPEC_MISFIT_HISTORY.md`.
+- Changed: `mtvis/misfit_history.py` (new), `sections_plotting.py`,
+  `layout/nrms_tab_layout.py`, `callbacks/analysis_callbacks.py`,
+  `callbacks/visualization_callbacks.py` (clear-data resets the upload),
+  `callbacks/settings_reset_callbacks.py`, `tests/test_misfit_history.py`.
+- Next: real FEMTIC result CSV check; deferred ModEM log parser fix (START,
+  data_misfit); reader support for other inverted data types.

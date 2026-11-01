@@ -1,3 +1,5 @@
+import csv
+import io
 import math
 import re
 
@@ -7,7 +9,21 @@ from dash import Input, Output, State, ctx, dcc, html, no_update
 from mtvis.callbacks.visualization_callbacks import _coerce_active_profile, _pick_profile_dataset
 from mtvis.layout.nrms_tab_layout import CONVERGENCE_HINT
 from mtvis.layout.pseudo_section_tab_layout import _SETTINGS_PANEL_WIDTH
-from mtvis.sections_plotting import _profile_heatmap_viewport_from_relayout, observed_panel_groups
+from mtvis.misfit_history import (
+    DEFAULT_PERIOD_RTOL,
+    DEFAULT_Q67_FRACTION,
+    DEFAULT_Q75_FRACTION,
+    GROUPINGS,
+    compare_with_log,
+    history_from_files,
+    history_statistics,
+    statistics_table_rows,
+)
+from mtvis.sections_plotting import (
+    _profile_heatmap_viewport_from_relayout,
+    create_misfit_history_figure,
+    observed_panel_groups,
+)
 
 PROFILE_HINT = "Нарисуйте профиль на вкладке «3D-визуализация»"
 OBSERVED_CURVES_HINT = "Загрузите наблюденные или модельные данные на вкладке «3D-визуализация»"
@@ -1583,6 +1599,7 @@ def register_analysis_callbacks(
         ("inversion-rms-map", "mt_inversion_rms_map"),
         ("inversion-rms-side", "mt_inversion_rms_panels"),
         ("nlcg-log", "convergence_history"),
+        ("misfit-history", "misfit_history"),
         ("observed-curves", "mt_observed_section"),
     ):
         app.clientside_callback(
@@ -1737,6 +1754,254 @@ def register_analysis_callbacks(
             return summary, fig, graph_style, {}
         except Exception as error:
             return failed(f"❌ Ошибка чтения Modular_NLCG.log: {str(error)}")
+
+    # «Невязки по итерациям»: parsed responses are kept until the files, the
+    # period tolerance or the loaded observations change; filters only re-run norms.
+    misfit_cache = {"key": None, "history": None, "statistics": None}
+
+    def _misfit_history(contents, filenames, period_rtol, data_version):
+        key = (tuple(filenames), tuple(len(item or "") for item in contents), period_rtol, data_version)
+        if misfit_cache["key"] != key:
+            named_texts = [
+                (name or "uploaded", decode_uploaded_text(item)) for item, name in zip(contents, filenames)
+            ]
+            misfit_cache.update(key=None, history=None, statistics=None)
+            history = history_from_files(named_texts, get_runtime_state()["obs_data"], period_rtol=period_rtol)
+            misfit_cache.update(key=key, history=history)
+        return misfit_cache["history"]
+
+    def _convergence_log_rows(contents, filenames):
+        if not contents:
+            return []
+        content_items = contents if isinstance(contents, list) else [contents]
+        name_items = filenames if isinstance(filenames, list) else [filenames]
+        if len(content_items) != 1:
+            return []  # several runs: no single log to compare with
+        text = decode_uploaded_text(content_items[0])
+        if (name_items[0] or "").lower().endswith(".cnv"):
+            return parse_femtic_cnv(text)
+        return parse_modular_nlcg_log(text)
+
+    def _optional_number(value):
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            return None
+        return number if math.isfinite(number) else None
+
+    @app.callback(
+        Output("misfit-history-section", "children"),
+        Output("misfit-history-graph", "figure"),
+        Output("misfit-history-graph", "style"),
+        Output("misfit-history-png-row", "style"),
+        Output("misfit-history-components", "data"),
+        Output("misfit-history-stations", "data"),
+        Input("misfit-history-upload", "contents"),
+        Input("misfit-history-upload", "filename"),
+        Input("misfit-history-quantity", "value"),
+        Input("misfit-history-mode", "value"),
+        Input("misfit-history-statistics", "value"),
+        Input("misfit-history-view", "value"),
+        Input("misfit-history-norm", "value"),
+        Input("misfit-history-grouping", "value"),
+        Input("misfit-history-combine", "value"),
+        Input("misfit-history-overall", "checked"),
+        Input("misfit-history-shared-y", "checked"),
+        Input("misfit-history-show-n", "checked"),
+        Input("misfit-history-show-error", "checked"),
+        Input("misfit-history-vertical-gap", "value"),
+        Input("misfit-history-horizontal-gap", "value"),
+        Input("misfit-history-components", "value"),
+        Input("misfit-history-stations", "value"),
+        Input("misfit-history-period-min", "value"),
+        Input("misfit-history-period-max", "value"),
+        Input("misfit-history-iteration-min", "value"),
+        Input("misfit-history-iteration-max", "value"),
+        Input("misfit-history-final-iteration", "value"),
+        Input("misfit-history-columns", "value"),
+        Input("misfit-history-row-height", "value"),
+        Input("misfit-history-log-y", "checked"),
+        Input("misfit-history-q67-fraction", "value"),
+        Input("misfit-history-q75-fraction", "value"),
+        Input("misfit-history-period-rtol", "value"),
+        Input("misfit-history-log-tolerance", "value"),
+        Input("nlcg-log-upload", "contents"),
+        Input("nlcg-log-upload", "filename"),
+        Input("nlcg-log-figure-width", "value"),
+        Input("nlcg-log-font-family", "value"),
+        Input("nlcg-log-font-size", "value"),
+        Input("misfit-history-line-width", "value"),
+        Input("misfit-history-marker-size", "value"),
+        Input("nlcg-log-exponent-format", "value"),
+        Input("loaded-data-version", "data"),
+    )
+    def create_misfit_history_callback(
+        contents,
+        filenames,
+        quantity,
+        mode,
+        selected_statistics,
+        view,
+        norm,
+        grouping,
+        combine,
+        show_overall,
+        shared_y,
+        show_n,
+        show_error,
+        vertical_gap,
+        horizontal_gap,
+        components,
+        stations,
+        period_min,
+        period_max,
+        iteration_min,
+        iteration_max,
+        final_iteration,
+        columns,
+        row_height,
+        log_y,
+        q67_fraction,
+        q75_fraction,
+        period_rtol,
+        log_tolerance,
+        log_contents,
+        log_filenames,
+        figure_width,
+        font_family,
+        font_size,
+        line_width,
+        marker_size,
+        exponent_format,
+        data_version,
+    ):
+        hidden = {"display": "none"}
+        if not contents:
+            misfit_cache.update(key=None, history=None, statistics=None)
+            return None, {}, hidden, hidden, [], []
+        content_items = contents if isinstance(contents, list) else [contents]
+        name_items = filenames if isinstance(filenames, list) else [filenames]
+        name_items = list(name_items) + [None] * (len(content_items) - len(name_items))
+        rtol = _optional_number(period_rtol)
+        rtol = rtol if rtol is not None and rtol >= 0 else DEFAULT_PERIOD_RTOL
+        try:
+            history = _misfit_history(content_items, name_items, rtol, data_version)
+        except Exception as error:
+            misfit_cache.update(statistics=None)
+            return dmc.Alert(f"❌ Невязки по итерациям: {error}", color="red"), {}, hidden, hidden, [], []
+
+        component_options = [{"value": name, "label": name} for name in history.components]
+        station_options = [{"value": name, "label": name} for name in history.stations]
+
+        def fraction(value, default):
+            number = _optional_number(value)
+            return number if number is not None and 0 < number < 1 else default
+
+        try:
+            statistics = history_statistics(
+                history,
+                components=[name for name in components or [] if name in history.components],
+                stations=[name for name in stations or [] if name in history.stations],
+                period_range=(_optional_number(period_min), _optional_number(period_max)),
+                iteration_range=(_optional_number(iteration_min), _optional_number(iteration_max)),
+                grouping=grouping if grouping in GROUPINGS else "component_part",
+                # «Все нормы» draws one sample per panel: a group is always pooled there.
+                combine=mode != "groups" or combine == "combine",
+                split_units=quantity == "MSF",
+                q67_fraction=fraction(q67_fraction, DEFAULT_Q67_FRACTION),
+                q75_fraction=fraction(q75_fraction, DEFAULT_Q75_FRACTION),
+            )
+        except ValueError as error:
+            misfit_cache.update(statistics=None)
+            return dmc.Alert(f"❌ {error}", color="red"), {}, hidden, hidden, component_options, station_options
+        misfit_cache["statistics"] = statistics
+
+        try:
+            comparison = compare_with_log(statistics, _convergence_log_rows(log_contents, log_filenames))
+        except Exception:
+            comparison = None
+        source_label = "FEMTIC" if history.source_type == "femtic" else "ModEM"
+        lines = [
+            f"{source_label}: итераций {len(history.iterations)} "
+            f"({history.iterations[0]}–{history.iterations[-1]}), "
+            f"комплексных наблюдений {len(history.keys)}, N = {statistics['full_N']}; "
+            f"в выборке N = {statistics['overall']['N']}",
+            *history.notes,
+        ]
+        color = "blue"
+        if comparison is not None:
+            tolerance = _optional_number(log_tolerance)
+            tolerance = tolerance if tolerance is not None and tolerance >= 0 else 1e-5
+            matched = comparison["max_difference"] <= tolerance
+            lines.append(
+                f"Пересчёт RMS и журнал: итераций {comparison['count']}, "
+                f"max |Δ| = {comparison['max_difference']:.3g} "
+                + ("— совпадает" if matched else f"— больше допуска {tolerance:g}")
+            )
+            color = "blue" if matched else "yellow"
+        summary = dmc.Alert(
+            [html.Div(line) for line in lines],
+            color=color,
+            style={"marginBottom": "10px"},
+        )
+        fig = create_misfit_history_figure(
+            statistics,
+            mode="groups" if mode == "groups" else "norms",
+            quantity=quantity or "RMS",
+            selected_statistics=selected_statistics,
+            norm=norm or "L2",
+            view=view or "bands",
+            show_overall=bool(show_overall),
+            shared_y=bool(shared_y),
+            show_n=bool(show_n),
+            show_error=show_error is not False,
+            vertical_gap_px=vertical_gap,
+            horizontal_gap_percent=horizontal_gap,
+            log_comparison=comparison,
+            final_iteration=_optional_number(final_iteration),
+            columns=columns,
+            row_height=row_height,
+            log_y=bool(log_y),
+            font_family=font_family,
+            font_size=font_size,
+            line_width=line_width,
+            marker_size=marker_size,
+            exponent_format=exponent_format,
+        )
+        graph_style = {
+            "width": _percent_width(figure_width),
+            "height": f"{fig.layout.height}px",
+            "marginLeft": "auto",
+            "marginRight": "auto",
+        }
+        return summary, fig, graph_style, {}, component_options, station_options
+
+    @app.callback(
+        Output("misfit-history-norms-settings", "style"),
+        Output("misfit-history-groups-settings", "style"),
+        Output("misfit-history-show-error-col", "style"),
+        Input("misfit-history-mode", "value"),
+        Input("misfit-history-quantity", "value"),
+    )
+    def update_misfit_history_mode_visibility(mode, quantity):
+        return _visible_style(mode != "groups"), _visible_style(mode == "groups"), _visible_style(quantity == "MSF")
+
+    @app.callback(
+        Output("misfit-history-download", "data"),
+        Input("misfit-history-csv-button", "n_clicks"),
+        prevent_initial_call=True,
+    )
+    def download_misfit_history_table(_n_clicks):
+        statistics = misfit_cache.get("statistics")
+        if not statistics:
+            return no_update
+        rows = statistics_table_rows(statistics)
+        buffer = io.StringIO()
+        writer = csv.DictWriter(buffer, fieldnames=list(dict.fromkeys(key for row in rows for key in row)))
+        writer.writeheader()
+        for row in rows:
+            writer.writerow({key: format(value, ".10g") if isinstance(value, float) else value for key, value in row.items()})
+        return dcc.send_string(buffer.getvalue(), "misfit_history.csv")
 
     def _export_depth_stations():
         state = get_runtime_state()

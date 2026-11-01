@@ -962,6 +962,8 @@ def register_visualization_callbacks(
         Output("active-profile-store", "data", allow_duplicate=True),
         Output("nlcg-log-upload", "contents", allow_duplicate=True),
         Output("nlcg-log-upload", "filename", allow_duplicate=True),
+        Output("misfit-history-upload", "contents", allow_duplicate=True),
+        Output("misfit-history-upload", "filename", allow_duplicate=True),
         Output("color-auto-range", "data", allow_duplicate=True),
         *[
             Output(upload_id, "contents", allow_duplicate=True)
@@ -985,6 +987,8 @@ def register_visualization_callbacks(
             html.Div(),
             get_profile_station_info_text(),
             _default_active_profile(corridor_width),
+            None,
+            None,
             None,
             None,
             None,

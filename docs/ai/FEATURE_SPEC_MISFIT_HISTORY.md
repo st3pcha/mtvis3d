@@ -1,0 +1,91 @@
+# FEATURE_SPEC_MISFIT_HISTORY
+
+«Сходимость» → «Невязки по итерациям»: legacy MSF2GMT residual norms over the
+saved responses of every inversion iteration. Ported from the prototype
+`E:\Varentsov\Codes\_INTERFACE\58-3Dinv-error-plot` (`inv3d.py`), whose
+audit tooling (SHA256 manifests, print-precision bounds, `.res` checks,
+dataset-specific error-rule check) was deliberately not carried over.
+
+## Files
+
+- `mtvis/misfit_history.py`: alignment, `legacy_norms`, `history_statistics`,
+  log comparison, CSV rows, `history_from_files` (ModEM / FEMTIC inputs).
+- `mtvis/sections_plotting.py::create_misfit_history_figure`.
+- `mtvis/layout/nrms_tab_layout.py::_misfit_history_settings` and the graph
+  under the convergence graph.
+- `mtvis/callbacks/analysis_callbacks.py::create_misfit_history_callback`,
+  `download_misfit_history_table`; parsed history cached in a closure until
+  files, period tolerance or `loaded-data-version` change.
+- `tests/test_misfit_history.py` (Example 1 regression skipped if absent).
+
+## Inputs
+
+- ModEM: responses `*_NNN.dat` (iteration = `_NNN` before the extension),
+  observations = runtime `obs_data`. Files without `_NNN` are skipped with a note.
+- FEMTIC: `result_*_iterN.csv`; observations and SD from the `_Obs`/`_SD`
+  columns of the first iteration's files.
+- Optional log check: a single `.log` / `.cnv` from the upload above.
+
+## Contract
+
+- Space = the inverted components present in the observations (any of the
+  supported components, no fixed Z / Z+W set). Re and Im separately, each
+  divided by the observed error; response errors ignored.
+- Key = station name, component, period within `period_rtol` (default 5.5e-6).
+  A key is kept only if every iteration has exactly one response; the rest are
+  dropped with a note (fixed selection over iterations).
+- MED / Q67 / Q75 / L2 of MSF = |obs-mod|, ERR = error, RMS = d/e per
+  `<component>_<part>`; OVERALL = norms of the pooled individual r.
+  Q67/Q75 = rank `int(f·N+0.5)` on the descending sort, f = 0.33 / 0.25.
+- Q33 / Q25 = symmetric lower percentiles, ranks `int((1-f)·N+0.5)`.
+- `full_rms` = L2 of all r, no filters: equals ModEM `rms` (2N normalization).
+
+## Display modes
+
+- «Все нормы»: one panel per component part (Z<sub>xy</sub> Re …), any of
+  Q10/Q25/Q33/MED/Q67/Q75/Q90/L2 (Q10/Q90 off by default; ranks 0.90/0.10, not
+  editable). Default view «Полосы»: nested Q10–Q90 (dotted edge), Q25–Q75,
+  Q33–Q67 fills with thin edges, MED/L2 as lines; «Линии» draws every norm.
+- The panel grouping selector is shared by both modes (default: one panel per
+  component part). In «Все нормы» a group is always pooled into one sample,
+  so its bands stay readable.
+- «Одна норма, группы» (L2 by default): panels by grouping — by component
+  (Re + Im, default), main / additional / W (main: Zxy, Zyx, Mxx, Myy), data
+  type (Z, W, M), Re / Im, one common panel, period decades. «Отдельные линии»
+  draws each component part (colour = component, Im dotted); «Объединить»
+  recalculates the norm over the pooled values of the panel.
+- MSF mode: MSF solid, ERR (norm of observed σ) dashed, one ERR curve per
+  component; panels mixing units are split by data type.
+- OVERALL panel (RMS only) and a shared Y scale (per unit in MSF mode) are
+  checkboxes, both on by default. Y label: `|d_obs − d_mod| / σ` or
+  `|d_obs − d_mod|, σ` with the unit; L2 is labelled «L2 (nRMS)» in RMS mode.
+- Own line width / marker size (0 = no markers); row height 250 px; 4 columns;
+  vertical gap in px (95) and horizontal gap in % (8).
+- MSF is in data units (|obs − mod|), not in σ; ERR is the same norm of the
+  observed error σ (the data file's Error column). «Линии ERR (σ)» hides ERR;
+  a panel with a single ERR curve draws it black; in the bands view ERR is
+  drawn for MED and L2 only.
+- Panel titles Re(Z<sub>xy</sub>); N (individual values in the panel sample)
+  only with «N в заголовках» (off by default).
+
+## Validation (2026-10-25, spyder-env)
+
+- Example 1 (85 states, N=2200): RMS 0 = 7.0922867869868, 84 = 1.2709170649328,
+  OVERALL Q67 0 / 84 = 5.3154757319 / 0.9737368767 — identical to the
+  prototype; max |Δ| to the ModEM log = 4.79e-7 over 84 logged iterations.
+- Headless callback: first load 2.4 s, filter change 0.15 s.
+
+## Open
+
+- Derived ρ/φ diagnostics of the prototype dropped by decision (only inverted
+  components). Directly inverted ρ/φ, phase tensor, FEMTIC HTF etc. need reader
+  support first (separate step; parked until real inverted data of those types
+  is available for verification).
+- FEMTIC path tested only with synthetic logic, not with real result CSVs;
+  `.cnv` RMS normalization assumed equal (fixture: Misfit = N·RMS²).
+- ModEM log parser still skips START (iteration 0) and maps `data_misfit = f`;
+  deferred by the user.
+- Browser acceptance of the new controls not done (not requested).
+- Parked: reference lines at the expected norms of ideal Gaussian residuals
+  (Q25 0.32, Q33 0.43, MED 0.67, Q67 0.97, Q75 1.15, L2 1.00).
+- Log Y axis option kept as is (user: skip for now).
