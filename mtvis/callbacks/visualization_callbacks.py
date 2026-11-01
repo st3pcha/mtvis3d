@@ -1054,30 +1054,6 @@ def register_visualization_callbacks(
         return build_file_set_panel(state), None, state["station_labels_revision"]
 
     @app.callback(
-        Output("vis-file-set-panel", "children", allow_duplicate=True),
-        Output("vis-station-names-upload", "contents", allow_duplicate=True),
-        Output("station-labels-version", "data"),
-        Input("vis-station-names-upload", "contents"),
-        State("vis-station-names-upload", "filename"),
-        prevent_initial_call=True,
-    )
-    def load_station_names(contents, filename):
-        if not contents:
-            raise dash.exceptions.PreventUpdate
-        ticket = begin_load()
-        observed = get_runtime_state()["obs_data"]
-        metadata, error = None, None
-        try:
-            text = base64.b64decode(contents.split(",", 1)[1], validate=True).decode("utf-8-sig")
-            metadata = read_femtic_stations_csv(text, observed, filename or "stations.csv")
-        except (ValueError, IndexError, UnicodeError) as failure:
-            error = f"Имена пунктов МТЗ: {failure}"
-        if not commit_station_metadata(ticket, observed, metadata, error):
-            return no_update, None, no_update
-        state = get_runtime_state()
-        return build_file_set_panel(state), None, state["station_labels_revision"]
-
-    @app.callback(
         Output("vis-reset-location", "search"),
         Output("loaded-data-version", "data", allow_duplicate=True),
         Input("app-reset-button", "n_clicks"),

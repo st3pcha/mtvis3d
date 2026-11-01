@@ -240,6 +240,16 @@ class _LoadApp:
         return self.app.server.test_client().post("/_dash-update-component", json=body)
 
 
+def test_callback_dependencies_have_unique_outputs():
+    load_app = _LoadApp()
+    response = load_app.app.server.test_client().get("/_dash-dependencies")
+
+    assert response.status_code == 200
+    outputs = [spec["output"] for spec in response.get_json()]
+    assert len(outputs) == len(set(outputs))
+    assert sum("station-labels-version.data" in output for output in outputs) == 1
+
+
 def _start_grid_upload(load_app):
     responses = []
     thread = threading.Thread(
