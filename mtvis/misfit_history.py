@@ -28,6 +28,10 @@ import numpy as np
 from mtvis.mt_data_structures import COMPONENT_DISPLAY_ORDER, Component, MTDataset
 
 STATISTICS = ("Q10", "Q25", "Q33", "MED", "Q67", "Q75", "Q90", "L2")
+# Only complex Re/Im data are supported. When inverted rho/phase are added,
+# follow legacy MSF2GMT.FOR (DT_MSFE): compare log10(rho) with the error
+# sigma/(ln10 * rho); wrap the phase difference (period 360°, 180° for EF)
+# and cap the phase error at 90°.
 PARTS = ("Re", "Im")
 DEFAULT_Q67_FRACTION = 0.33
 DEFAULT_Q75_FRACTION = 0.25
