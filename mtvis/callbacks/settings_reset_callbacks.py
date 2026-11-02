@@ -217,7 +217,7 @@ DISPLAY_SETTING_IDS = (
     "misfit-history-show-n",
     "misfit-history-show-error",
     "misfit-history-row-height",
-    "misfit-history-log-y",
+    "misfit-history-y-scale",
     "misfit-history-q67-fraction",
     "misfit-history-q75-fraction",
     "misfit-history-period-rtol",
