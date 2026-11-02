@@ -137,3 +137,21 @@ def test_compare_with_log_and_table_rows():
         show_overall=False,
     )
     assert [trace.name for trace in groups.data] == ["Re", "Im"]
+    msf_parts = create_misfit_history_figure(
+        history_statistics(
+            build_history(observed, {1: _dataset({("S1", 1.0, "ZXY"): (0j, 1.0)})}), split_units=True
+        ),
+        mode="groups",
+        quantity="MSF",
+    )
+    error_axes = [trace.yaxis for trace in msf_parts.data if trace.name == "ERR"]
+    assert error_axes == ["y", "y2"]  # the Im panel gets its ERR too
+    assert msf_parts.layout.yaxis.type == "log"
+    w_only = history_statistics(
+        build_history(
+            _dataset({("S1", 1.0, "TX"): (0.1 + 0.1j, 0.05)}), {1: _dataset({("S1", 1.0, "TX"): (0j, 1.0)})}
+        ),
+        split_units=True,
+    )
+    assert create_misfit_history_figure(w_only, quantity="MSF").layout.yaxis.type == "linear"
+    assert create_misfit_history_figure(w_only).layout.yaxis.type == "log"

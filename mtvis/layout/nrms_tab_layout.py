@@ -663,13 +663,25 @@ def _misfit_history_settings():
                         span=6,
                     ),
                     dmc.GridCol(
-                        _number("misfit-history-marker-size", "Размер маркера (0 — нет)", 3, 0, 18, 1),
+                        _number("misfit-history-marker-size", "Маркер (0 — нет)", 0, 0, 18, 1),
                         span=6,
                     ),
                 ],
                 gutter="md",
             ),
-            dmc.Checkbox(id="misfit-history-log-y", label="Логарифмическая ось Y", checked=True),
+            _captioned(
+                "Ось Y",
+                _segmented(
+                    "misfit-history-y-scale",
+                    "auto",
+                    [("auto", "Авто"), ("log", "log"), ("linear", "linear")],
+                ),
+            ),
+            dmc.Text(
+                "Авто: |Δ|/σ и невязки Z — log; невязки W и M — linear.",
+                size="xs",
+                c="dimmed",
+            ),
             dmc.Button(
                 "Сохранить таблицу CSV",
                 id="misfit-history-csv-button",
