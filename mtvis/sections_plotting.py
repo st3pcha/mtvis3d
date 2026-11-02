@@ -12,7 +12,7 @@ import vtk
 from plotly.subplots import make_subplots
 from vtk.util.numpy_support import vtk_to_numpy
 
-from mtvis.misfit_history import component_label
+from mtvis.misfit_history import IMPEDANCE_UNIT, component_label
 from mtvis.mt_data_structures import (
     COMPONENT_DISPLAY_ORDER,
     Component,
@@ -6876,11 +6876,11 @@ def create_misfit_history_figure(
     final_iteration: int | float | None = None,
     columns: int = 4,
     row_height: int | float = 250,
-    log_y: bool = True,
+    y_scale: str = "auto",
     font_family: str | None = None,
     font_size: int | float = 14,
     line_width: int | float = 2,
-    marker_size: int | float = 3,
+    marker_size: int | float = 0,
     exponent_format: str = "power",
 ):
     """Residual norms over iterations.
@@ -6923,10 +6923,22 @@ def create_misfit_history_figure(
     )
     x = statistics["iterations"]
     x_tickvals = _iteration_tickvals(min(x), max(x)) if x else None
-    marker_size = _coerce_float(marker_size, 3.0, 0.0, 18.0)
+    marker_size = _coerce_float(marker_size, 0.0, 0.0, 18.0)
     point_mode = "lines+markers" if marker_size > 0 else "lines"
     legend_seen = set()
     plotted_by_axis: dict = {}
+    log_by_cell: dict = {}
+
+    def panel_is_log(panel):
+        if y_scale in ("log", "linear"):
+            return y_scale == "log"
+        # «Авто»: |Δ|/σ and impedance residuals span decades -> log; tipper and
+        # interstation TF residuals are small bounded numbers -> linear.
+        # Future, once the readers load them: phase (degrees), log10 rho
+        # (decades) and phase tensor residuals -> linear.
+        return quantity == "RMS" or panel["unit"] == IMPEDANCE_UNIT
+
+    log_y = True
 
     def shown(values):
         return [float(v) if np.isfinite(v) and (not log_y or v > 0) else None for v in values]
@@ -6960,6 +6972,8 @@ def create_misfit_history_figure(
         quantity_keys = quantity_keys[:1]
     for index, panel in enumerate(panels):
         row, col = index // columns + 1, index % columns + 1
+        log_y = panel_is_log(panel)
+        log_by_cell[row, col] = log_y
         if mode == "norms":
             item = panel["series"][0]
             for key, dash, prefix in quantity_keys:
@@ -6992,7 +7006,10 @@ def create_misfit_history_figure(
                     )
             overall_has_l2 = "L2" in stats
         else:
-            single_error = sum(item.get("part") != "Im" for item in panel["series"]) == 1
+            # Re and Im share the observed error: one ERR curve per component in a panel.
+            error_components = set(item.get("component") for item in panel["series"])
+            single_error = len(error_components) == 1
+            drawn_errors = set()
             for item in panel["series"]:
                 component, part = item.get("component"), item.get("part")
                 if component is None:
@@ -7007,9 +7024,9 @@ def create_misfit_history_figure(
                     if key not in item:
                         continue
                     if key == "ERR":
-                        # Re and Im share the observed error: one ERR curve per component.
-                        if part == "Im":
+                        if component in drawn_errors:
                             continue
+                        drawn_errors.add(component)
                         if single_error:
                             name, error_color = "ERR", _MISFIT_STAT_COLORS["L2"]
                         else:
@@ -7073,13 +7090,14 @@ def create_misfit_history_figure(
         scale_groups: dict = {}
         for index, panel in enumerate(panels):
             cell = (index // columns + 1, index % columns + 1)
-            scale_groups.setdefault(panel["unit"] if quantity != "RMS" else "r", []).append(cell)
+            scale_key = panel["unit"] if quantity != "RMS" else "r"
+            scale_groups.setdefault((scale_key, log_by_cell[cell]), []).append(cell)
         for cells in scale_groups.values():
             values = [value for cell in cells for value in plotted_by_axis.get(cell, [])]
             if not values:
                 continue
             low, high = min(values), max(values)
-            if log_y:
+            if log_by_cell[cells[0]]:
                 low, high = np.log10(low), np.log10(high)
                 pad = max(high - low, 0.1) * 0.05
                 y_range = [low - pad, high + pad]
