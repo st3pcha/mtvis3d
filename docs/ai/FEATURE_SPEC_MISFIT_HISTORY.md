@@ -55,7 +55,10 @@
 - OVERALL panel (RMS only) and a shared Y scale (per unit in MSF mode) are
   checkboxes, both on by default. Y label: `|d_obs − d_mod| / σ` or
   `|d_obs − d_mod|, σ` with the unit; L2 is labelled «L2 (nRMS)» in RMS mode.
-- Own line width / marker size (0 = no markers); row height 250 px; 4 columns;
+- «Ось Y»: Авто / log / linear. Авто = log for |Δ|/σ and Z residuals, linear
+  for W and M residuals (prototype: log everywhere except phase). Future
+  phase / log10 rho / PT residuals -> linear (comment in `panel_is_log`).
+- Own line width / marker size (default 0 = no markers); row height 250 px; 4 columns;
   vertical gap in px (95) and horizontal gap in % (8).
 - MSF is in data units (|obs − mod|), not in σ; ERR is the same norm of the
   observed error σ (the data file's Error column). «Линии ERR (σ)» hides ERR;
@@ -63,6 +66,18 @@
   drawn for MED and L2 only.
 - Panel titles Re(Z<sub>xy</sub>); N (individual values in the panel sample)
   only with «N в заголовках» (off by default).
+
+## Формулы MSF2GMT и MSF2RMS
+
+`MSF2GMT.FOR`
+(`DT_MSFE`, `QUANTL5`) and `Msf2rms\MSF2RMS.FOR` confirm: D = |obs − mod|,
+E = observed error of the same node, R = D/E; L2 = sqrt(mean(x²)) of each;
+quantiles by `QUANTL5` on each of D, E, R with ranks .25/.33/.67/.75·N+0.5
+(Q75/Q67/Q33/Q25; Q33/Q25 computed but not printed there); global RMS L2 and
+quantiles from the pooled R of all components (MSF/ERR have no global value).
+2D-only: log10 ρ with error σ/(ln10·ρ), phase error capped at 90°, phase
+difference wrapped. `RMED` (sorts into WORK) is from an external library not
+found in `Inv2D`; descending order is inferred from the Q75-at-rank-.25N labels.
 
 ## Open
 
@@ -77,4 +92,3 @@
 - Browser acceptance of the new controls not done (not requested).
 - Parked: reference lines at the expected norms of ideal Gaussian residuals
   (Q25 0.32, Q33 0.43, MED 0.67, Q67 0.97, Q75 1.15, L2 1.00).
-- Log Y axis option kept as is (user: skip for now).
