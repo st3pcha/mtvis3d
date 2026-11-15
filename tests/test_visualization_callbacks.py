@@ -11,6 +11,7 @@ from mtvis.callbacks.visualization_callbacks import (
     _grid_upload_matches_filename,
     _km_clip_bounds,
     _pick_profile_dataset,
+    _resistivity_interval_rows,
     _sites_vtk_download_payload,
     _should_refit_vtk_camera,
     _should_suppress_vtk_trigger_render,
@@ -193,11 +194,24 @@ def test_should_suppress_vtk_trigger_render_for_style_only_controls():
 
 
 def test_should_not_suppress_vtk_trigger_render_for_geometry_controls():
-    assert not _should_suppress_vtk_trigger_render({"hide-high-resistivity-cells-checkbox.value"})
-    assert not _should_suppress_vtk_trigger_render({"high-resistivity-threshold.value"})
+    assert not _should_suppress_vtk_trigger_render({"rho-intervals-store.data"})
     assert not _should_suppress_vtk_trigger_render(
         {"edge-color.value", "clip-x-start.value"}
     )
+
+
+def test_resistivity_interval_rows_reveal_next_row_and_skip_invalid():
+    intervals, visible_rows, invalid = _resistivity_interval_rows(
+        [True, True, False, False, False],
+        ["", 100, None, None, None],
+        [1, 10, None, None, None],
+    )
+    assert intervals == [[None, 1]]
+    assert visible_rows == 3
+    assert invalid == [False, True, False, False, False]
+
+    assert _resistivity_interval_rows([False] * 5, [None] * 5, [None] * 5) == ([], 1, [False] * 5)
+    assert _resistivity_interval_rows([True] * 5, [None] * 5, [None] * 5)[1] == 5
 
 
 def test_camera_refits_only_for_geometry_changes():
