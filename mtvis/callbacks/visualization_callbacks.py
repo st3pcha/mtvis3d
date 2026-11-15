@@ -15,6 +15,7 @@ from dash import Input, Output, State, ctx, html, no_update
 from mtvis import callbacks_utils
 from mtvis.app_runtime import REMOVE_DATA_ALWAYS, REMOVE_DATA_IF_OTHER_SIZE
 from mtvis.callbacks.settings_reset_callbacks import RESET_ALL, RESET_LIMITS, RESET_NOTHING
+from mtvis.layout.main_layout import RHO_INTERVAL_COUNT, _rho_interval_row_style
 from mtvis.loaded_file_set import build_file_set_panel
 from mtvis.femtic_station_metadata import StationNames, read_femtic_stations_csv, station_label_patch
 from mtvis.profile_direction import estimate_profile_direction
@@ -223,8 +224,7 @@ _VTK_CAMERA_REFIT_TRIGGER_PROPS = {
     "clip-z-end.value",
     "clip-to-core-trigger.data",
     "hide-air-cells-checkbox.value",
-    "hide-high-resistivity-cells-checkbox.value",
-    "high-resistivity-threshold.value",
+    "rho-intervals-store.data",
     "use-profile-cut.value",
     "profile-direction.value",
     "invert-profile-cut.value",
@@ -322,6 +322,29 @@ def _is_palette_switch_only(triggered_prop_ids) -> bool:
     # A new palette always resets the node store, which renders the scene with
     # the new nodes; rendering on the palette change alone would draw it twice.
     return set(triggered_prop_ids or []) == {"colormap-dropdown.value"}
+
+
+def _resistivity_interval_rows(enabled_values, min_values, max_values):
+    """Intervals of the ticked valid rows, visible row count and invalid row flags.
+
+    Rows are shown up to the last ticked one plus one empty row; a row with
+    «от» ≥ «до» is flagged and skipped.
+    """
+    intervals = []
+    invalid = []
+    last_enabled = -1
+    for index, (enabled, low, high) in enumerate(zip(enabled_values, min_values, max_values)):
+        # A cleared Mantine NumberInput sends "".
+        low = None if low == "" else low
+        high = None if high == "" else high
+        bad = low is not None and high is not None and float(low) >= float(high)
+        invalid.append(bad)
+        if enabled:
+            last_enabled = index
+            if not bad:
+                intervals.append([low, high])
+    visible_rows = min(last_enabled + 2, len(invalid))
+    return intervals, visible_rows, invalid
 
 
 def _should_refit_vtk_camera(triggered_prop_ids) -> bool:
@@ -2328,6 +2351,37 @@ def register_visualization_callbacks(
         prevent_initial_call=True,
     )
 
+    rho_interval_indices = range(RHO_INTERVAL_COUNT)
+
+    @app.callback(
+        [
+            Output("rho-intervals-store", "data"),
+            *[Output(f"rho-interval-{index}-row", "style") for index in rho_interval_indices],
+            *[Output(f"rho-interval-{index}-max", "error") for index in rho_interval_indices],
+        ],
+        [
+            *[Input(f"rho-interval-{index}-enabled", "value") for index in rho_interval_indices],
+            *[Input(f"rho-interval-{index}-min", "value") for index in rho_interval_indices],
+            *[Input(f"rho-interval-{index}-max", "value") for index in rho_interval_indices],
+        ],
+        State("rho-intervals-store", "data"),
+    )
+    def update_resistivity_intervals(*row_values):
+        *row_values, current_intervals = row_values
+        enabled_values = row_values[:RHO_INTERVAL_COUNT]
+        min_values = row_values[RHO_INTERVAL_COUNT : 2 * RHO_INTERVAL_COUNT]
+        max_values = row_values[2 * RHO_INTERVAL_COUNT :]
+        intervals, visible_rows, invalid = _resistivity_interval_rows(
+            ["show" in (value or []) for value in enabled_values],
+            min_values,
+            max_values,
+        )
+        styles = [_rho_interval_row_style(index < visible_rows) for index in rho_interval_indices]
+        # Edits in unticked rows must not re-render the scene (and refit the camera).
+        store = no_update if intervals == current_intervals else intervals
+        errors = ["до ≤ от" if bad else None for bad in invalid]
+        return [store, *styles, *errors]
+
     @app.callback(
         [
             Output("vtk-viewer", "children"),
@@ -2349,8 +2403,7 @@ def register_visualization_callbacks(
             Input("lighting-ambient", "value"),
             Input("lighting-diffuse", "value"),
             Input("hide-air-cells-checkbox", "value"),
-            Input("hide-high-resistivity-cells-checkbox", "value"),
-            Input("high-resistivity-threshold", "value"),
+            Input("rho-intervals-store", "data"),
             Input("colormap-dropdown", "value"),
             Input("invert-colormap-checkbox", "value"),
             Input("vis-colorscale-stops", "data"),
@@ -2408,8 +2461,7 @@ def register_visualization_callbacks(
         lighting_ambient,
         lighting_diffuse,
         hide_air_cells,
-        hide_high_resistivity_cells,
-        high_resistivity_threshold,
+        resistivity_intervals,
         colormap,
         invert_colormap,
         colormap_nodes,
@@ -2471,7 +2523,6 @@ def register_visualization_callbacks(
         lighting_enabled_bool = "enabled" in (lighting_enabled or [])
         show_axes_bool = normalize_axes_mode(axes_mode) != AXES_MODE_OFF
         hide_air_cells_bool = "hide" in (hide_air_cells or [])
-        hide_high_resistivity_cells_bool = "hide" in (hide_high_resistivity_cells or [])
         invert_colormap_bool = "show" in (invert_colormap or [])
 
         state = get_runtime_state()
@@ -2542,8 +2593,7 @@ def register_visualization_callbacks(
                 else DEFAULT_STATION_MARKER_SIZE_PERCENT
             ),
             station_marker_color=station_marker_color if station_marker_color is not None else "#4b5563",
-            hide_high_resistivity_cells=hide_high_resistivity_cells_bool,
-            max_visible_resistivity=high_resistivity_threshold,
+            resistivity_intervals=resistivity_intervals,
             axis_label_scale=axis_label_scale,
             axis_number_scale=axis_number_scale,
             axis_tick_length=axis_tick_length,

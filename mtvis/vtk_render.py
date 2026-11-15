@@ -900,6 +900,43 @@ def _filter_resistivity_ceiling_for_visualization(dataset, max_resistivity: floa
     if not np.isfinite(threshold_value) or threshold_value <= 0.0:
         return dataset
 
+    filtered = _filter_resistivity_intervals_for_visualization(
+        dataset, [(0.0, threshold_value)]
+    )
+    if filtered is None:
+        logger.warning(
+            "Resistivity ceiling would remove all visible cells; keeping the original dataset"
+        )
+        return dataset
+    return filtered
+
+
+def _coerce_resistivity_intervals(intervals) -> list[tuple[float, float]]:
+    """Valid [low, high) pairs in Ohm*m; an empty bound is open.
+
+    The open top stops below the air resistivity, so «ρ ≥ x» never shows air.
+    """
+    coerced = []
+    for interval in intervals or []:
+        try:
+            low, high = interval
+            low = 0.0 if low in (None, "") else float(low)
+            high = AIR_RESISTIVITY_MIN if high in (None, "") else float(high)
+        except (TypeError, ValueError):
+            continue
+        if np.isfinite(low) and np.isfinite(high) and low < high:
+            coerced.append((low, high))
+    return coerced
+
+
+def _filter_resistivity_intervals_for_visualization(dataset, intervals):
+    """Blank cells whose resistivity lies outside every [low, high) interval.
+
+    Returns None when no cell would stay visible.
+    """
+    if dataset is None or not intervals:
+        return dataset
+
     cell_data = dataset.GetCellData() if hasattr(dataset, "GetCellData") else None
     resistivity_array = (
         cell_data.GetScalars("resistivity")
@@ -918,19 +955,19 @@ def _filter_resistivity_ceiling_for_visualization(dataset, max_resistivity: floa
     from vtk.util.numpy_support import vtk_to_numpy
 
     values = vtk_to_numpy(resistivity_array).astype(float, copy=False)
-    hide = ~(np.isfinite(values) & (values > 0.0) & (values < threshold_value))
+    keep = np.zeros(values.shape, dtype=bool)
+    for low, high in intervals:
+        keep |= (values >= low) & (values < high)
+    hide = ~(keep & np.isfinite(values) & (values > 0.0))
     if not hide.any():
         return dataset
     if hide.all():
-        logger.warning(
-            "Resistivity ceiling would remove all visible cells; keeping the original dataset"
-        )
-        return dataset
+        return None
 
     filtered = _apply_cell_blanking(dataset, hide)
     logger.info(
-        "Resistivity ceiling %.6g Ohm*m (blanking): hidden %d of %d cells",
-        threshold_value,
+        "Resistivity intervals %s Ohm*m (blanking): hidden %d of %d cells",
+        intervals,
         int(hide.sum()),
         tuple_count,
     )
@@ -3016,8 +3053,7 @@ def create_vtk_visualization(
     station_marker_size_percent=DEFAULT_STATION_MARKER_SIZE_PERCENT,
     station_marker_color="#4b5563",
     mirror_east_axis=True,
-    hide_high_resistivity_cells=False,
-    max_visible_resistivity=None,
+    resistivity_intervals=None,
     axis_label_scale=None,
     axis_number_scale=None,
     axis_tick_length=None,
@@ -3174,11 +3210,24 @@ def create_vtk_visualization(
             if hide_air_cells and not use_profile
             else clipped_dataset
         )
-        if hide_high_resistivity_cells:
-            display_dataset = _filter_resistivity_ceiling_for_visualization(
+        visible_intervals = _coerce_resistivity_intervals(resistivity_intervals)
+        interval_status_children = []
+        if visible_intervals:
+            interval_dataset = _filter_resistivity_intervals_for_visualization(
                 display_dataset,
-                max_visible_resistivity,
+                visible_intervals,
             )
+            if interval_dataset is None:
+                # An empty scene would drop the fixed representation slots.
+                visible_intervals = []
+                interval_status_children = [
+                    html.P(
+                        "Нет ячеек с ρ в заданных диапазонах; показана вся модель.",
+                        style={"color": "#92400e", "fontWeight": 500},
+                    )
+                ]
+            else:
+                display_dataset = interval_dataset
 
         display_dataset = _materialize_blanking(display_dataset)
 
@@ -3458,6 +3507,7 @@ def create_vtk_visualization(
                     title=r"$\rho$, $\Omega\cdot$m",
                     invert_colors=invert_colors,
                     colormap_nodes=colormap_nodes,
+                    visible_intervals=visible_intervals,
                 )
 
                 return _vtk_visualization_payload(
@@ -3468,6 +3518,7 @@ def create_vtk_visualization(
                             style={"display": "block", "maxHeight": "100%"},
                         )
                     ],
+                    status_children=interval_status_children,
                     bounds=bounds,
                     north_east_down=north_east_down,
                 )
@@ -4163,12 +4214,30 @@ def _resolve_colormap(colormap_name, invert_colors=False, nodes=None):
     return cmap.reversed() if invert_colors else cmap
 
 
+def _hidden_color_spans(vmin, vmax, intervals) -> list[tuple[float, float]]:
+    """Parts of [vmin, vmax] outside the union of [low, high) intervals."""
+    if not intervals:
+        return []
+    spans = []
+    start = vmin
+    for low, high in sorted(intervals):
+        if low > start:
+            spans.append((start, min(low, vmax)))
+        start = max(start, high)
+        if start >= vmax:
+            break
+    if start < vmax:
+        spans.append((start, vmax))
+    return [(low, high) for low, high in spans if high > low]
+
+
 def create_matplotlib_colorbar(
     data_range,
     colormap_name,
     title=r"$\rho$, $\Omega\cdot$m",
     invert_colors=False,
     colormap_nodes=None,
+    visible_intervals=None,
 ):
     # Drawn as SVG at its display size, so 10 pt text shows as ~13 px on screen
     # in the same sans-serif font as the 3D axes labels.
@@ -4196,6 +4265,10 @@ def create_matplotlib_colorbar(
             LogLocator(base=10.0, subs=np.arange(2, 10) * 0.1, numticks=120)
         )
         ax.yaxis.set_minor_formatter(NullFormatter())
+
+    # Ranges hidden by the resistivity intervals are faded, visible ones keep their colours.
+    for low, high in _hidden_color_spans(vmin, vmax, visible_intervals or []):
+        ax.axhspan(low, high, color="white", alpha=0.8, linewidth=0)
 
     sans_font = _sans_font()
     font_family = sans_font[0].get_name() if sans_font else "sans-serif"

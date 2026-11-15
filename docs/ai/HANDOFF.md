@@ -1,5 +1,26 @@
 # HANDOFF
 
+## Checkpoint 2026-11-15 - 3D resistivity intervals («тела» по ρ)
+
+- The single «Скрывать ячейки с ρ ≥» field is replaced in «Цвет» by up to 5
+  rows «☐ от – до» (`rho-interval-{i}-enabled/min/max`, `RHO_INTERVAL_COUNT` in
+  `main_layout.py`). Ticking the last row reveals the next; empty bounds are open,
+  intervals are [от, до), min ≥ max shows «до ≤ от» under «до» and skips the row.
+  A cleared field arrives as "" and counts as empty. No defaults.
+- The store is written only when the active intervals change, so typing in an
+  unticked row does not re-render the scene or refit the camera.
+- `update_resistivity_intervals` writes `rho-intervals-store` (the only render
+  input; also a camera-refit trigger). `vtk_render._filter_resistivity_intervals_for_visualization`
+  blanks cells outside the union; an open top stops at `AIR_RESISTIVITY_MIN`.
+  `_filter_resistivity_ceiling_for_visualization` (FEMTIC air) now delegates to it.
+- If no cell matches, the whole model is shown with a status warning (an empty
+  scene would drop the fixed dash_vtk slots). The matplotlib colorbar fades hidden
+  ranges (`_hidden_color_spans`, white `axhspan`), so screenshot export shows them.
+- Settings reset lists the 15 row IDs (literal 5 there: layout imports that module).
+- Validation: focused vtk_render / visualization callbacks / settings reset tests
+  (83 passed), colorbar overlay position checked, encoding scan clean. Not run:
+  browser check of the rows and the 3D view.
+
 ## Checkpoint 2026-10-23 - Automatic FEMTIC station display names
 
 - `StationNames` in `femtic_station_metadata.py` resolves validated `site_name`
