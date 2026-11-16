@@ -70,8 +70,12 @@ DISPLAY_SETTING_IDS = (
     "colormap-dropdown",
     "invert-colormap-checkbox",
     "vis-colorscale-stops",
-    "hide-high-resistivity-cells-checkbox",
-    "high-resistivity-threshold",
+    # RHO_INTERVAL_COUNT rows of main_layout (layout imports this module).
+    *(
+        f"rho-interval-{index}-{part}"
+        for index in range(5)
+        for part in ("enabled", "min", "max")
+    ),
     "edges-checkbox",
     "edge-color",
     "hide-air-cells-checkbox",

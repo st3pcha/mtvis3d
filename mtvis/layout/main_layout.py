@@ -136,6 +136,34 @@ def _clip_bounds_grid(block_id, caption, rows, style=None):
     )
 
 
+RHO_INTERVAL_COUNT = 5
+
+
+def _rho_interval_row_style(visible):
+    """Grid row «☐ от – до» of the 3D resistivity intervals."""
+    return {
+        "display": "grid" if visible else "none",
+        "gridTemplateColumns": "24px minmax(0, 1fr) 10px minmax(0, 1fr)",
+        "gap": "6px",
+        "alignItems": "center",
+        "marginBottom": "6px",
+    }
+
+
+def _rho_interval_input(component_id, placeholder):
+    return dmc.NumberInput(
+        id=component_id,
+        value=None,
+        placeholder=placeholder,
+        min=0,
+        allowNegative=False,
+        allowDecimal=True,
+        hideControls=True,
+        debounce=500,
+        w="100%",
+    )
+
+
 def _build_clip_cells_block(max_by_axis):
     """Cell-index clip bounds for rectilinear (ModEM) grids."""
     rows = [
@@ -948,20 +976,25 @@ def build_app_layout(
                     style={"display": "none"},
                 ),
                 dcc.Store(id="color-auto-range"),
-                dmc.NumberInput(
-                    id="high-resistivity-threshold",
-                    label=_label("hide_high_resistivity_cells", "Скрывать ячейки с ρ ≥"),
-                    value=300,
-                    min=1,
-                    step=10,
-                    debounce=500,
-                    leftSectionWidth=36,
-                    leftSectionPointerEvents="all",
-                    leftSection=_checkbox("hide-high-resistivity-cells-checkbox", "hide", None),
-                    rightSectionWidth=52,
-                    rightSection=dmc.Text("Ом·м", size="sm", c="dimmed"),
-                    rightSectionPointerEvents="none",
-                    hideControls=True,
+                # A ticked last row reveals the next one (see update_resistivity_intervals).
+                html.Div(
+                    [
+                        _field_caption(_label("resistivity_intervals", "Показывать только ячейки с ρ, Ом·м")),
+                        *[
+                            html.Div(
+                                [
+                                    _checkbox(f"rho-interval-{index}-enabled", "show", None),
+                                    _rho_interval_input(f"rho-interval-{index}-min", "от −∞"),
+                                    dmc.Text("–", size="sm", c="dimmed"),
+                                    _rho_interval_input(f"rho-interval-{index}-max", "до +∞"),
+                                ],
+                                id=f"rho-interval-{index}-row",
+                                style=_rho_interval_row_style(index == 0),
+                            )
+                            for index in range(RHO_INTERVAL_COUNT)
+                        ],
+                        dcc.Store(id="rho-intervals-store", data=[]),
+                    ]
                 ),
                 html.Div(
                     [

@@ -24,8 +24,8 @@ def test_defaults_come_from_the_built_layout():
     assert defaults["colormap-dropdown"][0] == "value"
     assert defaults["observed-curves-show-observed"] == ("checked", True)
     assert defaults["vis-colorscale-stops"][0] == "data"
-    # Found inside a non-children prop (leftSection).
-    assert defaults["hide-high-resistivity-cells-checkbox"] == ("value", [])
+    assert defaults["rho-interval-0-enabled"] == ("value", [])
+    assert defaults["rho-interval-4-max"] == ("value", None)
 
 
 def test_never_reset_ids_are_not_listed():
