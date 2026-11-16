@@ -12,7 +12,10 @@ from mtvis.vtk_render import (
     _build_station_marker_source,
     _coerce_station_marker_size_percent,
     _filter_air_cells_for_visualization,
+    _coerce_resistivity_intervals,
     _filter_resistivity_ceiling_for_visualization,
+    _filter_resistivity_intervals_for_visualization,
+    _hidden_color_spans,
     _format_resistivity_tick,
     _nice_resistivity_colorbar_ticks,
     _normalize_station_marker_shape,
@@ -936,6 +939,23 @@ def test_filter_resistivity_ceiling_for_visualization_removes_cells_at_or_above_
     assert not ghost.GetValue(0) & vtk.vtkDataSetAttributes.HIDDENCELL
     assert ghost.GetValue(1) & vtk.vtkDataSetAttributes.HIDDENCELL
     assert ghost.GetValue(2) & vtk.vtkDataSetAttributes.HIDDENCELL
+
+    # Union of «< 200» and «≥ 400»; nothing in [1000, 2000) means no visible cell.
+    intervals = _coerce_resistivity_intervals([[None, 200], [400, ""], [5, 5], ["x", 1]])
+    assert intervals == [(0.0, 200.0), (400.0, 1.0e8)]
+    filtered = _filter_resistivity_intervals_for_visualization(grid, intervals)
+    ghost = filtered.GetCellData().GetArray(
+        vtk.vtkDataSetAttributes.GhostArrayName()
+    )
+    hidden = [bool(ghost.GetValue(i) & vtk.vtkDataSetAttributes.HIDDENCELL) for i in range(3)]
+    assert hidden == [False, True, False]
+    assert _filter_resistivity_intervals_for_visualization(grid, [(1000.0, 2000.0)]) is None
+
+
+def test_hidden_color_spans_complement_visible_intervals():
+    assert _hidden_color_spans(1.0, 1.0e4, []) == []
+    assert _hidden_color_spans(1.0, 1.0e4, [(1000.0, 1.0e8), (0.0, 10.0)]) == [(10.0, 1000.0)]
+    assert _hidden_color_spans(1.0, 1.0e4, [(10.0, 100.0)]) == [(1.0, 10.0), (100.0, 1.0e4)]
 
 
 def test_apply_cell_blanking_preserves_existing_hidden_cells():
