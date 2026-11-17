@@ -1,8 +1,9 @@
-"""Pilot text-only outputs. No model state or numerical functions are dependencies."""
+"""Text-only outputs. No model state or numerical functions are dependencies."""
 
 from dash import Input, Output
 
 from mtvis.i18n import resolve_locale, translate
+from mtvis.sections_plotting import SLICE_RASTER_DEFAULT_SIZE
 
 
 PILOT_LABELS = (
@@ -20,11 +21,96 @@ PILOT_LABELS = (
 )
 
 
+SECTION_LABELS = (
+    ("slice-auto-build-label", "children", "slice.auto_build"),
+    ("pseudo-auto-build-label", "children", "pseudo.auto_build"),
+    ("create-profile-heatmap-button", "children", "slice.build"),
+    ("slice-colors-title", "children", "slice.colors"),
+    ("colorscale-name", "label", "slice.palette"),
+    ("invert-colors", "label", "sections.invert"),
+    ("slice-palette-nodes-caption", "children", "slice.palette_nodes"),
+    ("reset-nodes", "children", "slice.reset_nodes"),
+    ("slice-value-min", "label", "slice.value_min"),
+    ("slice-value-max", "label", "slice.value_max"),
+    ("slice-scale-title", "children", "slice.scale"),
+    ("slice-vertical-exaggeration-label", "children", "slice_vertical_exaggeration"),
+    ("slice-vertical-exaggeration-help", "children", "slice.exaggeration_help"),
+    ("slice-section-height-label", "children", "slice.section_height"),
+    ("slice-section-height-help", "children", "slice.height_help"),
+    ("slice-font-size", "label", "slice.font_size"),
+    ("slice-station-size", "label", "slice.station_size"),
+    ("slice-colorbar-length-label", "children", "slice.colorbar_length"),
+    ("slice-colorbar-length-help", "children", "slice.colorbar_help"),
+    ("slice-legend-caption", "children", "slice.legend"),
+    ("slice-advanced-title", "children", "slice.advanced"),
+    ("slice-raster-caption", "children", "slice.raster"),
+    ("slice-raster-width", "label", "slice.raster_width"),
+    ("slice-raster-height", "label", "slice.raster_height"),
+    ("slice-raster-help", "children", "slice.raster_help"),
+    ("slice-depth-curve-caption", "children", "slice.depth_curve"),
+    ("export-depth-station", "placeholder", "slice.load_stations"),
+    ("export-depth-res", "children", "slice.export"),
+    ("create-pseudo-section-button", "children", "pseudo.build"),
+    ("pseudo-misfit-title", "children", "pseudo.misfit"),
+    ("pseudo-misfit-help", "children", "pseudo.misfit_help"),
+    ("pseudo-mode-rms", "label", "pseudo.mode_rms"),
+    ("pseudo-mode-residual", "label", "pseudo.mode_residual"),
+    ("pseudo-rms-range-caption", "children", "pseudo.axis_limits"),
+    ("pseudo-averaging-caption", "children", "pseudo.averaging"),
+    ("pseudo-averaging-help", "children", "pseudo.averaging_help"),
+    ("pseudo-colors-title", "children", "pseudo.colors"),
+    ("pseudo-data-caption", "children", "pseudo.data"),
+    ("pseudo-rho-range-units", "children", "sections.rho_units_suffix"),
+    ("pseudo-residual-caption", "children", "pseudo.residuals"),
+    ("pseudo-residual-help", "children", "pseudo.residual_help"),
+    ("pseudo-font-size", "label", "pseudo.font_size"),
+    ("pseudo-title-font-size", "label", "pseudo.title_size"),
+    ("pseudo-figure-width-label", "children", "pseudo.figure_width"),
+    ("pseudo-figure-size-help", "children", "pseudo.figure_size_help"),
+    ("pseudo-figure-height", "label", "pseudo.figure_height"),
+    *((f"{prefix}-appearance-title", "children", "sections.appearance")
+      for prefix in ("slice", "pseudo")),
+    *((f"{prefix}-font-family", "label", "sections.font") for prefix in ("slice", "pseudo")),
+    *((f"{prefix}-direction-show", "label", "sections.directions") for prefix in ("slice", "pseudo")),
+    *((f"{prefix}-direction-{side}", "label", f"sections.{side}_end")
+      for prefix in ("slice", "pseudo") for side in ("left", "right")),
+    *((component_id, "placeholder", "auto_value") for component_id in (
+        "slice-max-depth", "slice-direction-left", "slice-direction-right",
+        "pseudo-direction-left", "pseudo-direction-right", "rms-min", "rms-max",
+        "rho-pseudo-min", "rho-pseudo-max", "phase-pseudo-min", "phase-pseudo-max",
+        "rho-diff-pseudo-min", "rho-diff-pseudo-max", "phase-diff-pseudo-min", "phase-diff-pseudo-max",
+    )),
+    *((component_id, "placeholder", "sections.fit_window") for component_id in (
+        "slice-vertical-exaggeration", "slice-section-height", "pseudo-figure-width", "pseudo-figure-height",
+    )),
+    *((f"pseudo-{quantity}-invert", "label", "sections.invert") for quantity in ("rho", "phase", "residual")),
+    *((f"pseudo-{block}-{bound}", "children", f"sections.{bound}")
+      for block in ("rms-range", "data-ranges", "residual-range-grid") for bound in ("from", "to")),
+    *((f"pseudo-{block}-caption", "children", "pseudo.scale_limits")
+      for block in ("data-ranges", "residual-range-grid")),
+    *((component_id, "children", "sections.apparent_subscript") for component_id in (
+        "pseudo-rho-subscript", "pseudo-rho-range-subscript", "pseudo-rho-diff-subscript",
+    )),
+)
+
+TEXT_LABELS = PILOT_LABELS + SECTION_LABELS
+CHOICE_LABELS = (
+    ("slice-legend-layout", (("vertical", "slice.legend_right"), ("horizontal", "slice.legend_top"))),
+    ("pseudo-rms-averaging", (("rms", "pseudo.average_rms"), ("mean", "pseudo.average_mean"))),
+)
+
+
 def register_localization_callbacks(app) -> None:
     @app.callback(
-        [Output(component_id, prop) for component_id, prop, _key in PILOT_LABELS],
+        [Output(component_id, prop) for component_id, prop, _key in TEXT_LABELS]
+        + [Output(component_id, "data") for component_id, _choices in CHOICE_LABELS],
         Input("ui-language", "value"),
     )
-    def update_pilot_labels(locale):
+    def update_labels(locale):
         locale = resolve_locale(locale)
-        return [translate(key, locale) for _component_id, _prop, key in PILOT_LABELS]
+        return [translate(key, locale, width=SLICE_RASTER_DEFAULT_SIZE[0],
+                          height=SLICE_RASTER_DEFAULT_SIZE[1])
+                for _component_id, _prop, key in TEXT_LABELS] + [
+            [{"label": translate(key, locale), "value": value} for value, key in choices]
+            for _component_id, choices in CHOICE_LABELS
+        ]

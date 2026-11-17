@@ -1,5 +1,46 @@
 # HANDOFF
 
+## Checkpoint 2026-11-17 - stage 4A follow-up: slice auto placeholders
+
+- Moved the two slice limit placeholder Outputs from create_heatmap_callback to
+  a lightweight colorbar callback consuming slice-auto-color-range and ui-language.
+  The heatmap still publishes the same automatic range; all return branches were
+  shortened by the two removed presentation outputs. No locale input reaches it.
+- auto_placeholders now accepts an optional locale (default RU, preserving 3D
+  callers), using auto_value and the new sections.auto_limit RU/EN key. Numeric
+  formatting remains :g; empty ranges show auto without assigning field values.
+- Focused i18n, localization, color-range and text-dependency checks: 84 passed.
+  Real Dash POSTs cover RU/EN switching and range updates, sole Output ownership,
+  placeholder-only responses and unchanged runtime/layout. Compile and encoding
+  scan passed. No browser/MCP, full pytest, commits or pushes.
+
+## Checkpoint 2026-11-17 - i18n stage 4A: slices and pseudosections
+
+- Extended the existing single language callback with explicit text bindings for
+  both section tabs: headings, labels, buttons, tooltips, static placeholders,
+  legend placement, averaging/misfit modes and apparent-resistivity notation.
+  Included the two auto-build captions in main_layout. Added 59 keys per RU/EN
+  catalog; existing catalog entries are unchanged. Palette/font names remain
+  canonical names. Choice labels change with their technical values preserved.
+- Layout edits only add text addresses; the shared clipping-grid helper accepts
+  optional from/to captions, leaving other callers unchanged. No tab rebuild,
+  new runtime state, scientific callback edit or language dependency was added.
+- Deferred dynamic text: slice/pseudo build notes, profile/data hints, errors and
+  warnings inside figure containers; slice-fit-note in slice_figure_fit.js;
+  depth-export
+  status; Plotly titles, axes, legends and generated direction labels.
+- Changed: layout/{slice_tab_layout,pseudo_section_tab_layout,main_layout}.py,
+  callbacks/localization_callbacks.py, locales/{ru,en}.json,
+  tests/{test_localization_callbacks,test_main_layout}.py and this checkpoint.
+- Validation: 79 passed in i18n/localization/main-layout/text-dependency tests;
+  after adding the EN static-text completeness case, localization alone passed
+  all 12 cases. Real Dash POSTs cover RU->EN->RU and user-state preservation;
+  translated properties have one owner each and no downstream computational
+  Inputs. One normalized HEAD/layout comparison confirmed original IDs, values,
+  RU text, structure and styles. Python compile and mtvis encoding scan passed.
+- Browser/manual appearance and actual frontend switching remain user acceptance
+  items. No full pytest, browser/MCP checks, commits, pushes or history changes.
+
 ## Checkpoint 2026-11-17 - i18n stage 3: RU/EN text-only pilot
 
 - Added compact `ui-language` Mantine SegmentedControl in the main TabsList.

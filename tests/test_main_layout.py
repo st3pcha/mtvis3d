@@ -336,7 +336,7 @@ def test_slice_depth_scale_and_figure_size_controls():
         _collect_component_ids(column) for column in control_grid.children
     ] == [
         {"slice-max-depth"},
-        {"slice-vertical-exaggeration"},
-        {"slice-section-height"},
+        {"slice-vertical-exaggeration", "slice-vertical-exaggeration-label", "slice-vertical-exaggeration-help"},
+        {"slice-section-height", "slice-section-height-label", "slice-section-height-help"},
         {"slice-hide-air-cells"},
     ]

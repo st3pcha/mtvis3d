@@ -112,9 +112,9 @@ def _field_caption(text):
     return dmc.Text(text, size="sm", fw=500, mb=4)
 
 
-def _clip_bounds_grid(block_id, caption, rows, style=None):
+def _clip_bounds_grid(block_id, caption, rows, style=None, *, from_text="от", to_text="до"):
     """Axis rows × «от / до» inputs of the model clipping block."""
-    cells = [html.Div(), dmc.Text("от", size="xs", c="dimmed"), dmc.Text("до", size="xs", c="dimmed")]
+    cells = [html.Div(), dmc.Text(from_text, size="xs", c="dimmed"), dmc.Text(to_text, size="xs", c="dimmed")]
     for axis_label, inputs in rows:
         cells.append(dmc.Text(axis_label, size="sm"))
         cells.extend(inputs)
@@ -1479,9 +1479,13 @@ def build_app_layout(
                 dmc.Group(
                     [
                         _checkbox(
-                            "slice-auto-build", "on", "Строить 2D-срез автоматически", checked=True
+                            "slice-auto-build", "on",
+                            html.Span("Строить 2D-срез автоматически", id="slice-auto-build-label"),
+                            checked=True,
                         ),
-                        _checkbox("pseudo-auto-build", "on", "Строить псевдоразрезы автоматически"),
+                        _checkbox("pseudo-auto-build", "on", html.Span(
+                            "Строить псевдоразрезы автоматически", id="pseudo-auto-build-label"
+                        )),
                     ],
                     gap="lg",
                     mt="xs",
