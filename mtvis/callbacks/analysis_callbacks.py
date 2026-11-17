@@ -489,6 +489,7 @@ def register_analysis_callbacks(
         State("profile-heatmap-viewport", "data"),
         State("slice-auto-color-range", "data"),
         State("profile-heatmap-container", "children"),
+        State("ui-language", "value"),
     )
     def create_heatmap_callback(
         n_clicks,
@@ -521,6 +522,7 @@ def register_analysis_callbacks(
         stored_viewport,
         stored_auto_range,
         current_children,
+        locale="ru",
     ):
         unchanged = (no_update,)
         keep = (no_update, no_update, *unchanged, no_update, no_update)
@@ -641,6 +643,9 @@ def register_analysis_callbacks(
             )
 
             if fig is not None:
+                from mtvis.slice_i18n import localize_slice_figure
+
+                localize_slice_figure(fig, locale)
                 auto_range = (fig.layout.meta or {}).get("autoColorRange")
                 if auto_range:
                     auto_outputs = (auto_range,)

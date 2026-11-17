@@ -3126,13 +3126,18 @@ def create_profile_heatmap_plotly(
         style = normalize_slice_style(
             font_size, font_family, legend_layout, station_size, colorbar_length
         )
+        end_labels = _heatmap_profile_end_labels(
+            active_profile, show_direction, direction_left, direction_right
+        )
+        annotation_start = len(fig.layout.annotations)
         _style_profile_heatmap_figure(
             fig,
             **style,
-            end_labels=_heatmap_profile_end_labels(
-                active_profile, show_direction, direction_left, direction_right
-            ),
+            end_labels=end_labels,
         )
+        from mtvis.slice_i18n import bind_slice_text
+
+        bind_slice_text(fig, end_labels, (direction_left, direction_right), annotation_start)
         exaggeration = None
         if equal_axis_scale:
             exaggeration = (

@@ -119,5 +119,9 @@
   "pseudo.figure_width": "Figure width, px",
   "pseudo.figure_size_help": "Size of the entire figure, also used when saving to PNG. Leave blank to use the panel size at build time. Specified dimensions produce the same figure size on any screen.",
   "pseudo.figure_height": "Figure height, px",
-  "sections.auto_limit": "auto: {value}"
+  "sections.auto_limit": "auto: {value}",
+  "slice.figure.depth": "Depth, km",
+  "slice.figure.compact_hover": "<b>Distance:</b> %{{x:.2f}} km<br><b>Depth:</b> %{{y:.2f}} km<br><b>ρ:</b> %{{customdata:.3~r}} Ohm·m<extra></extra>",
+  "slice.figure.hover": "<b>Distance:</b> %{{x:.2f}} km<br><b>Depth:</b> %{{y:.2f}} km<br><b>log10(ρ):</b> %{{z:.2f}}<br><b>ρ:</b> %{{text}} Ohm·m<extra></extra>",
+  "slice.figure.station_hover": "<b>%{{customdata}}</b><br><b>Distance:</b> %{{x:.2f}} km<extra></extra>"
 }
