@@ -1,8 +1,10 @@
+from mtvis.i18n import ACTIVE_LOCALES, get_labels
 from mtvis import io_parsers, model_building_helpers, plotly_views, sections_plotting, vtk_render
 from mtvis.app_logging import get_logger, setup_logging
 from mtvis.app_runtime import AppRuntime
 from mtvis.callbacks.analysis_callbacks import register_analysis_callbacks
 from mtvis.callbacks.colorbar_callbacks import register_colorbar_callbacks
+from mtvis.callbacks.localization_callbacks import register_localization_callbacks
 from mtvis.callbacks.model_building_callbacks import register_model_building_callbacks
 from mtvis.callbacks.settings_reset_callbacks import register_settings_reset_callbacks
 from mtvis.callbacks.visualization_callbacks import register_visualization_callbacks
@@ -36,116 +38,7 @@ app.css.config.serve_locally = True
 
 COORD_UNITS = "km"
 
-STRINGS = {
-    "ru": {
-        "north": "<b>С</b>",
-        "south": "<b>Ю</b>",
-        "compass_points": "С, СВ, В, ЮВ, Ю, ЮЗ, З, СЗ",
-        "points": "Пункты МТЗ",
-        "distance": "Расстояние, км",
-        "period": "Период, с",
-        "col_titles": [
-            "<b>Наблюденные данные</b>",
-            "<b>Модельные данные</b>",
-            "<b>Невязка</b>",
-        ],
-        "site": "Пикет",
-        "rho_app": "ρ<sub>к</sub>, Ом·м",
-        "rho_diff": "Δlg ρ<sub>к</sub>",
-        "phase_diff": "Δφ, °",
-        "rho": "ρ, Ом·м",
-        "resistivity_intervals": "Показывать только ячейки с ρ, Ом·м",
-        "axis_settings": "Настройки осей",
-        "axis_label_size": "Размер подписей осей, км",
-        "tick_label_size": "Размер подписей делений, км",
-        "tick_length": "Длина делений, км",
-        "axis_label_offset": "Отступ подписей осей",
-        "x_tick_step": "Шаг по X, км",
-        "y_tick_step": "Шаг по Y, км",
-        "z_tick_step": "Шаг по Z, км",
-        "axes_mode": "Режим отображения осей",
-        "axes_mode_legacy": "Фиксированные",
-        "axes_mode_facing": "Адаптивные",
-        "axes_mode_native": "VTK",
-        "axes_mode_off": "Не показывать",
-        "axes_line_tone": "Цвет линий осей и сетки",
-        "axes_line_tone_light": "Светлые",
-        "axes_line_tone_dark": "Темные",
-        "vtk_hidpi": "Высокое разрешение (HiDPI)",
-        "native_axis_title_size": "Подписи осей, px",
-        "native_axis_tick_size": "Подписи делений, px",
-        "axis_grid": "Координатная сетка",
-        "axis_front_edges": "Передние ребра рамки",
-        "facing_axis_sizes_hint": "Размеры — в % от диагонали модели",
-        "facing_axis_title_size": "Подписи осей, %",
-        "facing_axis_number_size": "Подписи делений, %",
-        "facing_axis_tick_length": "Длина делений, %",
-        "facing_axis_gap": "Отступ подписей, %",
-        "facing_view_corner": "Начальный вид сверху, с угла",
-        "view_corner_south_west": "ЮЗ",
-        "view_corner_south_east": "ЮВ",
-        "view_corner_north_east": "СВ",
-        "view_corner_north_west": "СЗ",
-        "auto_value": "авто",
-        "slice_max_depth": "Глубина разреза, км",
-        "slice_hide_air_cells": "Скрыть ячейки воздуха",
-        "slice_vertical_exaggeration": "Растяжение по вертикали",
-    },
-    "en": {
-        "north": "<b>N</b>",
-        "south": "<b>S</b>",
-        "compass_points": "N, NE, E, SE, S, SW, W, NW",
-        "points": "MT sites",
-        "distance": "Distance, km",
-        "period": "Period, s",
-        "col_titles": [
-            "<b>Observed responses</b>",
-            "<b>Model responses</b>",
-            "<b>Residual</b>",
-        ],
-        "site": "Site",
-        "rho_app": "ρ<sub>a</sub>, Ω·m",
-        "rho_diff": "Δlog ρ<sub>a</sub>",
-        "phase_diff": "Δφ, °",
-        "rho": "ρ, Ω·m",
-        "resistivity_intervals": "Show only cells with ρ, Ω·m",
-        "axis_settings": "Axis settings",
-        "axis_label_size": "Axis labels, km",
-        "tick_label_size": "Tick labels, km",
-        "tick_length": "Tick length, km",
-        "axis_label_offset": "Axis label offset",
-        "x_tick_step": "X step, km",
-        "y_tick_step": "Y step, km",
-        "z_tick_step": "Z step, km",
-        "axes_mode": "Axes display mode",
-        "axes_mode_legacy": "Fixed",
-        "axes_mode_facing": "Flexible",
-        "axes_mode_native": "VTK",
-        "axes_mode_off": "Hide axes",
-        "axes_line_tone": "Axes and grid lines",
-        "axes_line_tone_light": "Light",
-        "axes_line_tone_dark": "Dark",
-        "vtk_hidpi": "Sharp rendering (HiDPI)",
-        "native_axis_title_size": "Axis labels, px",
-        "native_axis_tick_size": "Tick labels, px",
-        "axis_grid": "Grid lines",
-        "axis_front_edges": "Front frame edges",
-        "facing_axis_sizes_hint": "Sizes are % of the model box diagonal",
-        "facing_axis_title_size": "Axis labels, %",
-        "facing_axis_number_size": "Tick labels, %",
-        "facing_axis_tick_length": "Tick length, %",
-        "facing_axis_gap": "Label gap, %",
-        "facing_view_corner": "Start view from above, corner",
-        "view_corner_south_west": "SW",
-        "view_corner_south_east": "SE",
-        "view_corner_north_east": "NE",
-        "view_corner_north_west": "NW",
-        "auto_value": "auto",
-        "slice_max_depth": "Max depth, km",
-        "slice_hide_air_cells": "Hide air cells",
-        "slice_vertical_exaggeration": "Vertical exaggeration",
-    },
-}
+STRINGS = {locale: get_labels(locale) for locale in ACTIVE_LOCALES}
 
 LABELS = STRINGS["ru"]
 # Pseudo-sections keep the original red-to-violet / red-to-blue order.
@@ -215,6 +108,7 @@ app.layout = build_app_layout(
 )
 
 register_colorbar_callbacks(app=app, logger=logger)
+register_localization_callbacks(app)
 register_settings_reset_callbacks(app)
 
 register_visualization_callbacks(

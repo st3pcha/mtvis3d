@@ -1589,16 +1589,19 @@ def build_app_layout(
                     id="main-tabs",
                     value="model-building",
                     children=[
-                        dmc.TabsList(
+                        html.Div(
                             [
-                                dmc.TabsTab("Построение модели", value="model-building"),
-                                dmc.TabsTab("3D-визуализация", value="visualization"),
-                                dmc.TabsTab("2D-срезы", value="2d-slices"),
-                                dmc.TabsTab("Набл./мод. кривые", value="observed-curves"),
-                                dmc.TabsTab("Псевдоразрезы", value="pseudo-section"),
-                                dmc.TabsTab("Анализ невязок", value="nrms"),
-                                dmc.TabsTab("Сходимость", value="convergence"),
+                                dmc.TabsList([
+                                dmc.TabsTab(html.Span("Построение модели", id="tab-model-building-label"), value="model-building"),
+                                dmc.TabsTab(html.Span("3D-визуализация", id="tab-visualization-label"), value="visualization"),
+                                dmc.TabsTab(html.Span("2D-срезы", id="tab-slices-label"), value="2d-slices"),
+                                dmc.TabsTab(html.Span("Набл./мод. кривые", id="tab-curves-label"), value="observed-curves"),
+                                dmc.TabsTab(html.Span("Псевдоразрезы", id="tab-pseudo-label"), value="pseudo-section"),
+                                dmc.TabsTab(html.Span("Анализ невязок", id="tab-nrms-label"), value="nrms"),
+                                dmc.TabsTab(html.Span("Сходимость", id="tab-convergence-label"), value="convergence"),
+                                ], style={"flex": 1, "minWidth": 0, "flexWrap": "nowrap", "overflowX": "auto", "scrollbarWidth": "none"}),
                                 html.Div(
+                                    [
                                     dmc.Button(
                                         APP_RESET_LABEL,
                                         id="app-reset-button",
@@ -1606,14 +1609,28 @@ def build_app_layout(
                                         size="xs",
                                         className="vis-secondary-btn",
                                     ),
+                                    dmc.SegmentedControl(
+                                    id="ui-language",
+                                    data=[{"label": "RU", "value": "ru"}, {"label": "EN", "value": "en"}],
+                                    value="ru",
+                                    persistence=True,
+                                    persistence_type="local",
+                                    size="xs",
+                                    attributes={"aria-label": "RU / EN"},
+                                    style={"alignSelf": "center", "flexShrink": 0},
+                                    ),
+                                    ],
                                     style={
                                         "marginLeft": "auto",
                                         "display": "flex",
                                         "alignItems": "center",
+                                        "flexShrink": 0,
+                                        "gap": "10px",
                                         "paddingRight": "8px",
                                     },
                                 ),
-                            ]
+                            ],
+                            style={"display": "flex", "alignItems": "center"},
                         ),
                         _visualization_panel(),
                         dmc.TabsPanel(

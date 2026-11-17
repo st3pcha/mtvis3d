@@ -1108,7 +1108,6 @@ def register_analysis_callbacks(
             Input("observed-curves-station-multiselect", "value"),
             Input("observed-curves-stations-per-page", "value"),
             Input("loaded-data-version", "data"),
-            Input("profile-stations-info", "children"),
         ],
         State("observed-curves-page", "value"),
     )
@@ -1117,10 +1116,9 @@ def register_analysis_callbacks(
         selected_values,
         stations_per_page,
         data_version,
-        profile_stations_info,
         page_value,
     ):
-        del data_version, profile_stations_info
+        del data_version
         page_count = _page_count_for_observed_curves(view_mode, selected_values, stations_per_page)
         try:
             page_value = int(page_value)
@@ -1157,7 +1155,6 @@ def register_analysis_callbacks(
             Input("observed-curves-arrow-convention", "value"),
             Input("observed-curves-arrow-period-step", "value"),
             Input("loaded-data-version", "data"),
-            Input("profile-stations-info", "children"),
             Input("station-labels-version", "data"),
             *[Input(component_id, prop) for component_id, prop in _OBSERVED_PANEL_INPUTS],
             # Bounds of the «Масштаб» rows: min, max (|W| has max only).
@@ -1196,11 +1193,10 @@ def register_analysis_callbacks(
         arrow_convention,
         arrow_period_step,
         data_version,
-        profile_stations_info,
         _labels_version,
         *values,
     ):
-        del data_version, profile_stations_info
+        del data_version
         if set(ctx.triggered_prop_ids) == {"station-labels-version.data"}:
             return (
                 station_label_patch(values[-1], get_runtime_state()["station_names"]),
@@ -1315,7 +1311,6 @@ def register_analysis_callbacks(
         ],
         [
             Input("loaded-data-version", "data"),
-            Input("profile-stations-info", "children"),
             Input("station-labels-version", "data"),
         ],
         [
@@ -1326,13 +1321,12 @@ def register_analysis_callbacks(
     )
     def refresh_observed_station_options(
         data_version,
-        profile_stations_info,
         _labels_version,
         previous_value,
         previous_values,
         previous_keys,
     ):
-        del data_version, profile_stations_info
+        del data_version
 
         state = get_runtime_state()
         obs_data = state["obs_data"]

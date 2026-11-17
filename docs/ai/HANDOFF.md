@@ -1,5 +1,85 @@
 # HANDOFF
 
+## Checkpoint 2026-11-17 - i18n stage 3: RU/EN text-only pilot
+
+- Added compact `ui-language` Mantine SegmentedControl in the main TabsList.
+  Technical values are ru/en, default ru, persistence=True, persistence_type=local.
+  Built-in Dash persistence restores the saved value before initial callbacks;
+  no bootstrap Store/callback can overwrite it. Current mounted tabs retain their
+  own selection; a new page takes the last browser-profile preference. No language
+  global, data-store change, reload or synchronization cycle.
+- `callbacks/localization_callbacks.py` owns 11 text outputs: seven tab captions,
+  reset and clear-data buttons, slice max-depth and hide-air labels. Tab captions
+  have small addressable spans; tab values and existing component IDs stay fixed.
+  Unknown/inactive locales resolve to RU for presentation. Added nine semantic
+  keys to RU/EN; original 48 keys remain hash-checked unchanged. zh-CN stays empty.
+  No operation-status localization in this pilot: existing owners stay untouched.
+- Tests: 78 passed across localization, i18n, main layout and stage-2 dependency
+  checks. Real Dash POSTs cover repeated switching, invalid locales, independent
+  clients, loaded data and version preservation, immutable global labels and
+  forbidden numerical calls. No pilot text output is an Input to another callback.
+- Browser on isolated test server :8067: clean profile defaults RU; RU->EN->RU
+  on 2D sections retains active tab and depth 12.3; one language POST only;
+  new page restores EN; existing tab stays EN when another switches to RU;
+  independent browser context defaults RU; no console errors. Header fits at
+  1216 px viewport. Browser test used no loaded model; loaded-state checks are
+  automated. Compile, encoding scan and diff check passed.
+- Future work: extend explicit text bindings per owner; Plotly text Patch must
+  reuse numeric arrays and preserve uirevision/state. Do not add locale to geometry
+  caches or rebuild VTK. Full suite not repeated; three baseline failures from
+  stage 2 remain outside scope. Full localization is not started.
+
+## Checkpoint 2026-11-17 - i18n stage 2: display text is no longer a data event
+
+- Removed `profile-stations-info.children` Input and its unused argument from
+  `update_observed_curve_page_max`, `create_obs_curves_section_callback`,
+  `refresh_observed_station_options` and `update_visualization`. No new signals.
+  All four already consume `loaded-data-version.data`; caption writers (three
+  load slots and clear) publish that version in the same response. Slot stamps
+  cover replacements even with unchanged station counts; generation covers clear.
+- Profile events still use `active-profile-store` / `profile-build-request`;
+  station-name patches use `station-labels-version`. Curve selectors/pages use
+  the loaded datasets, not the drawn profile. Numerical bodies, Outputs,
+  initialization, no_update/PreventUpdate, runtime reset and i18n catalogs are
+  unchanged. AST comparison against HEAD confirmed only the redundant Input,
+  argument and del entries were removed from the two production modules.
+- Added `tests/test_callback_text_dependencies.py` (8 passing cases): actual
+  /_dash-dependencies, caption writers, absence of caption consumers, real Dash
+  POSTs for data replacement/clear, page/options, curves, VTK data/profile/settings
+  triggers, lazy curves, label-only no_update and palette PreventUpdate. Updated
+  two positional calls in `test_station_display_names.py` for the shorter signature.
+- Other presentation Inputs: observed-curves children only toggle PNG visibility;
+  VTK children drive clientside styling/rendering; relayoutData/clickData carry
+  user interactions. Future programmatic relayout during localization needs
+  separate acceptance checks; no additional direct text-to-computation signal found.
+- Full pytest: 1018 passed, 1 skipped, 3 failed. All three failures reproduced
+  with original HEAD callbacks substituted in memory (working files untouched):
+  projected/geographic Regular FEMTIC parity hashes in test_branch_origin_ownership,
+  plus extra `res` directory in tmp/diagnostics/.../test_static_packages.py.
+  Compile, encoding scan and diff check passed. No browser verification.
+- Next: explicitly authorized localization stage; do not route future language
+  changes through data/profile versions or replace the full layout/VTK scene.
+
+## Checkpoint 2026-11-17 - i18n stage 1: infrastructure only
+
+- Extracted the original 48 RU/EN keys from `app.py` to UTF-8
+  `mtvis/locales/ru.json` and `en.json`, preserving every value and list shape.
+  `zh-CN.json` is empty and inactive.
+- `mtvis/i18n.py` loads immutable catalogs once. Explicit-locale APIs:
+  `translate`, `get_labels`, `is_valid_locale`, `resolve_locale`, `plural_form`;
+  `load_catalog` rejects duplicate JSON keys, and `validate_catalogs` strictly
+  checks RU/EN completeness, message shapes, placeholders and format specs.
+  Runtime RU fallback does not bypass the release check. JSON edits need restart.
+- `app.py` obtains detached compatibility dictionaries; `LABELS = STRINGS["ru"]`
+  and the AppRuntime/sections_plotting label path stay unchanged. No language UI,
+  stores, callback changes, scientific changes, or dependencies were added.
+- Validation: `tests/test_i18n.py`, `test_main_layout.py`, `test_app_runtime.py`:
+  64 passed (10 existing Dash DataTable deprecation warnings); encoding scan clean.
+  Legacy values are locked by pre-extraction canonical SHA256 hashes in tests.
+- Next: stage 2 removes computation triggers based on display text, especially
+  `profile-stations-info.children`, before any language selector is activated.
+  Browser checks and heavy numerical runs were not performed.
+
 ## Checkpoint 2026-11-15 - 3D resistivity intervals («тела» по ρ)
 
 - The single «Скрывать ячейки с ρ ≥» field is replaced in «Цвет» by up to 5
