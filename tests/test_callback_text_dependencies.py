@@ -61,7 +61,8 @@ def test_full_registered_dependency_graph_has_no_caption_consumers():
     response = app.server.test_client().get("/_dash-dependencies")
     assert response.status_code == 200
     dependencies = response.get_json()
-    assert all(TEXT_INPUT not in spec["inputs"] for spec in dependencies)
+    assert all(TEXT_INPUT not in spec["inputs"] for spec in dependencies
+               if "vis-dynamic-text" not in spec["output"])
     outputs = [spec["output"] for spec in dependencies]
     assert len(outputs) == len(set(outputs))
     specs = _specs(app)

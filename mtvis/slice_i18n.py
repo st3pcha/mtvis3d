@@ -2,7 +2,7 @@
 
 from dash import Patch, no_update
 
-from mtvis.i18n import translate
+from mtvis.i18n import render_message, translate
 
 
 def bind_slice_text(figure, end_labels, overrides, annotation_start) -> None:
@@ -33,7 +33,7 @@ def bind_slice_text(figure, end_labels, overrides, annotation_start) -> None:
 
 def _translations(bindings, locale):
     for binding in bindings:
-        text = translate(binding["key"], locale)
+        text = render_message(binding, locale)
         if binding.get("wrap"):
             text = text.replace(" ", "<br>", 1)
         if "compass" in binding:

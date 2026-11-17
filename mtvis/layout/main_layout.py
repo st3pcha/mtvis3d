@@ -16,9 +16,10 @@ from mtvis.loaded_file_set import build_file_set_panel
 from mtvis.vtk_render import FACING_AXES_DEFAULT_PERCENTS
 
 
-def _help_icon(help_text):
+def _help_icon(help_text, component_id=None):
     """Info icon with a styled hover tooltip."""
     return dmc.Tooltip(
+        **({"id": component_id} if component_id else {}),
         label=help_text,
         multiline=True,
         w=260,
@@ -76,6 +77,26 @@ _UPLOAD_WRAPPER_STYLE = {
     "padding": "0",
 }
 _CLIP_AXES = (("x", "X (восток)"), ("y", "Y (север)"), ("z", "Z (глубина)"))
+VIS_PALETTE_LABELS = (
+    ("Rainbow Desaturated", "vis.palette.rainbow_desaturated"),
+    ("jet", "vis.palette.jet"),
+    ("Cool to Warm (Extended)", "vis.palette.cool_to_warm"),
+    ("BuRd", "vis.palette.burd"),
+    ("nic_Edge", "vis.palette.nic_edge"),
+    ("Rainbow Blended Grey", "vis.palette.rainbow_grey"),
+    ("erdc_rainbow_bright", "vis.palette.rainbow_bright"),
+    ("erdc_rainbow_dark", "vis.palette.rainbow_dark"),
+    ("Spectral_lowBlue", "vis.palette.spectral_low_blue"),
+    ("Rainbow", "vis.palette.rainbow"),
+    ("Blue-White-Red", "vis.palette.blue_white_red"),
+    ("haxby", "vis.palette.haxby"),
+    ("BgR", "vis.palette.bgr"),
+    ("logS", "vis.palette.logs"),
+    ("Sediments", "vis.palette.sediments"),
+    ("Sediments_2", "vis.palette.sediments_2"),
+    ("Sediments_3", "vis.palette.sediments_3"),
+    ("Sediments_4", "vis.palette.sediments_4"),
+)
 
 
 def _vis_section(value, title, icon, children):
@@ -85,6 +106,7 @@ def _vis_section(value, title, icon, children):
         children=[
             dmc.AccordionControl(
                 title,
+                id=f"vis-section-{value}-title",
                 icon=DashIconify(icon=icon, width=18, color=_VIS_ICON),
             ),
             dmc.AccordionPanel(dmc.Stack(children, gap="md")),
@@ -98,6 +120,7 @@ def _checkbox(component_id, option_value, label, checked=False):
         id=component_id,
         value=[option_value] if checked else [],
         children=dmc.Checkbox(
+            **({"id": f"{component_id}-label"} if isinstance(label, str) else {}),
             value=option_value,
             label=label,
             size="xs",
@@ -107,20 +130,27 @@ def _checkbox(component_id, option_value, label, checked=False):
     )
 
 
-def _field_caption(text):
+def _field_caption(text, component_id=None):
     """Caption above a control that has no own label (matches input labels)."""
-    return dmc.Text(text, size="sm", fw=500, mb=4)
+    return dmc.Text(text, size="sm", fw=500, mb=4,
+                    **({"id": component_id} if component_id else {}))
 
 
-def _clip_bounds_grid(block_id, caption, rows, style=None, *, from_text="от", to_text="до"):
+def _clip_bounds_grid(block_id, caption, rows, style=None, *, from_text="от", to_text="до", text_ids=False):
     """Axis rows × «от / до» inputs of the model clipping block."""
-    cells = [html.Div(), dmc.Text(from_text, size="xs", c="dimmed"), dmc.Text(to_text, size="xs", c="dimmed")]
-    for axis_label, inputs in rows:
-        cells.append(dmc.Text(axis_label, size="sm"))
+    cells = [html.Div(), *[
+        dmc.Text(text, size="xs", c="dimmed",
+                 **({"id": f"{block_id}-{bound}"} if text_ids else {}))
+        for bound, text in (("from", from_text), ("to", to_text))
+    ]]
+    for index, (axis_label, inputs) in enumerate(rows):
+        cells.append(dmc.Text(axis_label, size="sm",
+                              **({"id": f"{block_id}-axis-{index}"} if text_ids else {})))
         cells.extend(inputs)
     return html.Div(
         [
-            dmc.Text(caption, size="xs", c="dimmed", mb=4),
+            dmc.Text(caption, size="xs", c="dimmed", mb=4,
+                     **({"id": f"{block_id}-caption"} if text_ids else {})),
             html.Div(
                 cells,
                 style={
@@ -185,7 +215,7 @@ def _build_clip_cells_block(max_by_axis):
         )
         for axis, axis_label in _CLIP_AXES
     ]
-    return _clip_bounds_grid("clip-cells-block", "Номера ячеек", rows)
+    return _clip_bounds_grid("clip-cells-block", "Номера ячеек", rows, text_ids=True)
 
 
 def _build_clip_km_block():
@@ -207,7 +237,7 @@ def _build_clip_km_block():
         for axis, axis_label in _CLIP_AXES
     ]
     return _clip_bounds_grid(
-        "clip-km-block", "Координаты, км", rows, style={"display": "none"}
+        "clip-km-block", "Координаты, км", rows, style={"display": "none"}, text_ids=True
     )
 
 
@@ -225,6 +255,7 @@ def _upload_button(component_id, label, extensions, accept, multiple, tone, comp
         accept=accept,
         children=dmc.Button(
             label,
+            id=f"{component_id}-button",
             leftSection=DashIconify(
                 icon="lucide:tags" if compact else _UPLOAD_ICONS[tone],
                 width=16, className="vis-load-icon"
@@ -696,12 +727,14 @@ def build_app_layout(
             ],
         )
 
-    colormap_options = [dict(option) for option in SCALE_OPTIONS]
+    palette_keys = dict(VIS_PALETTE_LABELS)
+    colormap_options = [{**option, "label": _label(palette_keys[option["value"]], option["label"])}
+                        for option in SCALE_OPTIONS]
 
     def _axis_settings_block(block_id, children, style=None):
         return html.Div(
             dmc.Stack(
-                [_field_caption(_label("axis_settings", "Настройки осей")), *children],
+                [_field_caption(_label("axis_settings", "Настройки осей"), f"{block_id}-caption"), *children],
                 gap="sm",
             ),
             id=block_id,
@@ -810,7 +843,8 @@ def build_app_layout(
                         _help_icon(
                             "Файлы читаются напрямую с диска, без передачи через "
                             "браузер. Используйте для больших файлов (.ws, .dat), "
-                            "которые не загружаются обычным способом."
+                            "которые не загружаются обычным способом.",
+                            "vis-load-method-help",
                         ),
                     ],
                     gap=4,
@@ -852,7 +886,7 @@ def build_app_layout(
                 ),
                 dcc.Store(id="clip-to-core-trigger"),
                 dcc.Store(id="clip-km-dataset-id"),
-                dmc.Divider(label="Вдоль профиля", labelPosition="left"),
+                dmc.Divider(label="Вдоль профиля", id="vis-profile-cut-title", labelPosition="left"),
                 _checkbox("use-profile-cut", "enabled", "Обрезать модель вдоль профиля"),
                 _checkbox("invert-profile-cut", "invert", "Отсекать противоположную сторону"),
                 _checkbox("cut-profile-stations", "cut", "Скрывать пункты МТЗ на отсеченной стороне", checked=True),
@@ -879,6 +913,7 @@ def build_app_layout(
                 ),
                 dmc.Text(
                     "Профиль задается на карте «Выбор профиля», под 3D-визуализацией.",
+                    id="vis-profile-cut-help",
                     size="xs",
                     c="dimmed",
                 ),
@@ -944,7 +979,7 @@ def build_app_layout(
                 # Same node editor as in «2D срезы»: drag the lines to move palette nodes.
                 html.Div(
                     [
-                        _field_caption("Узлы палитры"),
+                        _field_caption("Узлы палитры", "vis-palette-nodes-caption"),
                         dcc.Graph(
                             id="vis-colorbar-editor",
                             style={"height": "60px", "width": "100%"},
@@ -979,7 +1014,8 @@ def build_app_layout(
                 # A ticked last row reveals the next one (see update_resistivity_intervals).
                 html.Div(
                     [
-                        _field_caption(_label("resistivity_intervals", "Показывать только ячейки с ρ, Ом·м")),
+                        _field_caption(_label("resistivity_intervals", "Показывать только ячейки с ρ, Ом·м"),
+                                       "vis-resistivity-intervals-caption"),
                         *[
                             html.Div(
                                 [
@@ -1048,7 +1084,7 @@ def build_app_layout(
                     ],
                 ),
                 _checkbox("vtk-hidpi-checkbox", "enabled", _label("vtk_hidpi", "Высокое разрешение (HiDPI)"), checked=True),
-                dmc.Divider(label="Оси", labelPosition="left"),
+                dmc.Divider(label="Оси", id="vis-axes-title", labelPosition="left"),
                 dmc.Select(
                     id="vtk-axes-mode",
                     label=_label("axes_mode", "Режим отображения осей"),
@@ -1133,7 +1169,8 @@ def build_app_layout(
                     [
                         html.Div(
                             [
-                                _field_caption(_label("facing_view_corner", "Начальный вид сверху, с угла")),
+                                _field_caption(_label("facing_view_corner", "Начальный вид сверху, с угла"),
+                                               "vis-facing-view-corner-caption"),
                                 dmc.SegmentedControl(
                                     id="vtk-facing-view-corner",
                                     data=[
@@ -1152,6 +1189,7 @@ def build_app_layout(
                         ),
                         dmc.Text(
                             _label("facing_axis_sizes_hint", "Размеры — в % от диагонали модели"),
+                            id="vis-facing-axis-sizes-hint",
                             size="xs",
                             c="dimmed",
                         ),
@@ -1199,7 +1237,8 @@ def build_app_layout(
                 ),
                 html.Div(
                     [
-                        _field_caption(_label("axes_line_tone", "Цвет линий осей и сетки")),
+                        _field_caption(_label("axes_line_tone", "Цвет линий осей и сетки"),
+                                       "vis-axes-line-tone-caption"),
                         dmc.SegmentedControl(
                             id="vtk-axes-line-tone",
                             data=[
@@ -1310,11 +1349,13 @@ def build_app_layout(
                 # All choices stay visible (no pop-up lists): one click selects.
                 html.Div(
                     [
-                        _field_caption("При загрузке модели удалять наблюденные и модельные данные"),
+                        _field_caption("При загрузке модели удалять наблюденные и модельные данные",
+                                       "vis-load-remove-data-caption"),
                         dmc.RadioGroup(
                             dmc.Stack(
                                 [
                                     dmc.Radio(
+                                        id=f"vis-load-remove-data-{value}-label",
                                         value=value,
                                         label=label,
                                         size="xs",
@@ -1336,7 +1377,7 @@ def build_app_layout(
                 ),
                 html.Div(
                     [
-                        _field_caption("При загрузке модели сбрасывать"),
+                        _field_caption("При загрузке модели сбрасывать", "vis-load-reset-settings-caption"),
                         dmc.SegmentedControl(
                             id="vis-load-reset-settings",
                             value=RESET_NOTHING,
@@ -1351,7 +1392,7 @@ def build_app_layout(
                 ),
                 html.Div(
                     [
-                        _field_caption("Направление оси X в файлах"),
+                        _field_caption("Направление оси X в файлах", "vis-file-axis-order-caption"),
                         dmc.SegmentedControl(
                             id="vis-file-axis-order",
                             value="north_east",
@@ -1363,6 +1404,7 @@ def build_app_layout(
                         ),
                         dmc.Text(
                             "Учитывается при следующей загрузке файлов.",
+                            id="vis-file-axis-order-help",
                             size="xs",
                             c="dimmed",
                             mt=4,
@@ -1416,7 +1458,7 @@ def build_app_layout(
             radius="md",
             p="md",
             children=[
-                dmc.Text("Выбор профиля", fw=600, mb=4),
+                dmc.Text("Выбор профиля", id="vis-profile-selection-title", fw=600, mb=4),
                 dmc.Text(
                     "Постройте профиль на карте: последовательно щелкайте по пунктам "
                     "МТЗ — каждый щелчок добавляет вершину ломаной, — или нарисуйте "
@@ -1424,10 +1466,12 @@ def build_app_layout(
                     "Пункты МТЗ, попадающие в коридор заданной ширины, проецируются "
                     "на профиль. Профиль используется во вкладках «2D-срезы» и "
                     "«Псевдоразрезы», а также для обрезки 3D-модели.",
+                    id="vis-profile-selection-help",
                     size="xs",
                     c="dimmed",
                     mb="xs",
                 ),
+                dcc.Store(id="profile-selection-source"),
                 dcc.Graph(
                     id="profile-selection-graph",
                     figure={
@@ -1537,7 +1581,7 @@ def build_app_layout(
                             size="xs",
                             leftSection=DashIconify(icon="tabler:photo-down", width=16),
                         ),
-                        dmc.Text("Разрешение", size="sm", c="dimmed"),
+                        dmc.Text("Разрешение", id="vis-png-resolution-caption", size="sm", c="dimmed"),
                         dmc.SegmentedControl(
                             id="vtk-png-export-scale",
                             data=[{"label": f"×{factor}", "value": str(factor)} for factor in (1, 2, 3, 4)],
@@ -1551,6 +1595,7 @@ def build_app_layout(
                     align="center",
                     mb=8,
                 ),
+                dcc.Store(id="vtk-status-source"),
                 html.Div(id="vtk-status-message", style={"marginBottom": "12px"}),
                 profile_selection,
             ],

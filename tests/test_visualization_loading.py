@@ -232,7 +232,7 @@ class _LoadApp:
             outputs.append({"id": component_id, "property": prop})
         body = {
             "output": output_key,
-            "outputs": outputs,
+            "outputs": outputs if isinstance(spec["output"], list) else outputs[0],
             "inputs": with_values(spec["inputs"]),
             "state": with_values(spec["state"]),
             "changedPropIds": [changed_prop],

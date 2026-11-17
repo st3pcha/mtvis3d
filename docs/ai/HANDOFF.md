@@ -1,5 +1,162 @@
 # HANDOFF
 
+## Checkpoint 2026-11-17 - Conditional-message inventory and no-model status
+
+- Confirmed the reported no-model text originates in vtk_render's HTML
+  status_children, not VTK scene geometry. Localized that message, empty-rho-filter
+  fallback, missing-field warning and render-error prefix with four RU/EN keys.
+  Raw field names, exception details and tracebacks stay literal.
+- The renderer now publishes its status children to vtk-status-source.data;
+  a sole lightweight vtk-status-message.children owner renders explicit existing
+  bound_text descriptors in the current language. Untranslated results remain
+  invisible until presentation, including late source arrivals. Scene/camera/
+  colorbar outputs and numerical paths are unchanged; locale is not a renderer
+  Input. This first-frame fix is specific to these new status messages.
+- Also fixed the existing interval-validation error using sections.from/to.
+  On language-only events, filter data and row styles are no_update; only error
+  text changes. No VTK rebuild or scientific callback is invoked by this path.
+- Added LOCALIZATION_MESSAGE_INVENTORY.md with all reviewed outstanding active
+  templates in 3D/slices/pseudosections, priorities/reasons, and a brief inventory
+  of model-building/curves/nRMS/convergence messages. Other tabs are unchanged.
+  Mixed graph/download/numerical callbacks, parsers, PNG and ResizeObserver notes
+  remain deferred rather than mass-patched. Non-visible builder successes,
+  literal scientific/export labels and uncalled legacy helpers are distinguished
+  from actual user-visible omissions.
+- Added tools/check_localization_coverage.py: a small AST/JS source guard with
+  177 explicitly classified fragments in localization_message_inventory.json.
+  --all inventories production candidates; default mode flags new/stale raw
+  templates in six reviewed dynamic source files. It excludes docstrings and
+  console diagnostics and complements existing static-layout/Plotly tests; it
+  does not claim complete runtime coverage or detect English-only omissions.
+- Changed this step: vtk_render.py, visualization_i18n.py,
+  callbacks/{visualization_callbacks,localization_callbacks}.py,
+  layout/main_layout.py, locales/{ru,en}.json, tests/test_localization_callbacks.py,
+  tests/test_localization_message_coverage.py (new), the guard/review/report above,
+  and this checkpoint. Pre-existing working-tree changes were retained.
+- Validation: main focused run 139 passed; after the additional validation-message
+  fix, 11 focused cases/rechecks passed (overlap is not a unique test total).
+  Cases cover actual no-model callback transport, first visible EN, RU/EN/RU,
+  late results, no locale-triggered VTK/loading, preserved details/styles,
+  interval no_update, unique Output ownership and guard detection of a new empty
+  branch while ignoring logs/docstrings. Syntax, mtvis encoding scan (49 files)
+  and source guard passed. Existing DataTable deprecation warnings only.
+- No browser/MCP, full pytest, heavy calculations, commits or Git mutations.
+  Frontend visual acceptance remains manual; no other tabs or VTK labels/axes/
+  rendered colorbar were localized.
+
+## Checkpoint 2026-11-17 - Dynamic localization stabilization
+
+- Clip Reset removes the bound status span by returning empty children. The
+  dynamic ALL binding reader now keeps a no_update slot for absent/invalid
+  bindings, including None, null JSON and missing text; unexpected translation
+  errors still propagate. Neither output array is filtered or reordered.
+- bound_text and file-panel builders accept an explicit locale. Grid/obs/mod
+  loading, station-name upload, clear-data, clip and active-profile callbacks
+  read ui-language as State and publish their bound text in that language.
+  Stored message keys/parameters still support translation without recomputation.
+- Audited profile-map presentation, slice/pseudosection builders and auto-limit
+  placeholders: they already use the selected locale before visible publication.
+  Their geometry, numeric state and callback ownership remain unchanged, including
+  optional dynamic graph State plus set_props for absent/late figures.
+- Changed: visualization_i18n.py, loaded_file_set.py,
+  callbacks/{localization_callbacks,visualization_callbacks}.py,
+  tests/test_visualization_dynamic_i18n.py and this checkpoint.
+- Validation: 45 dynamic-localization cases pass, including real Dash load,
+  clip/reset/profile/name-upload/clear Outputs, missing ALL entries, RU/EN/RU,
+  registry State-only locale dependencies and blocked-load language changes.
+  The combined focused run also passed 105 existing cases across loading,
+  static localization, slice/pseudosection i18n, auto ranges, file panels and
+  text dependencies. Its sole failure was a new assertion naming the inner load
+  function instead of the registered load_slot wrapper; corrected and retested.
+- Limitation: an in-flight callback retains its request locale. Parent arrivals
+  retranslate its completed result using the current locale; the delayed-load
+  test confirms correction both ways, but a brief old-language frame remains
+  possible. To eliminate it, publish completed data/messages to stores and render
+  visible text clientside with the current locale. That architecture change was
+  not introduced. Existing literal parser/load diagnostics remain outside scope.
+- No browser/MCP, local server, full pytest, commits or history changes. Manual
+  visual acceptance remains with the user.
+
+## Checkpoint 2026-11-17 - Dynamic 3D-tab text and profile-map localization
+
+- File-set summaries/warnings, clip-to-core explanations, MT station count and
+  profile metrics/direction now carry language-independent message descriptors.
+  Existing parent Output owners remain intact. An ALL-pattern presentation
+  callback changes only bound span text/title on language or result arrivals;
+  it never reloads files, recomputes matching/period counts or detects the core.
+  File names, folders, timestamps, numeric formatting and user names stay literal.
+  The original RU station caption remains 'Пунктов МТЗ: N'; noun-after-number
+  summaries use RU/EN plural forms, including 1/2/5/11/21 cases.
+- Profile geometry construction now publishes its completed figure to the
+  profile-selection-source Store. A sole graph.figure presentation owner reuses
+  slice_text_patch and station_label_patch; language/name changes patch the live
+  figure, and new/late source arrivals get the current locale and station names.
+  Map axes, legend, hover and empty-map annotations are bound. No trace ordering,
+  arrays, coordinates, zoom, uirevision, drawing settings or VTK changes.
+- Profile status retains its completed length/width/azimuth; locale changes only
+  render its message. Automatic compass direction is translated there; no new
+  direction decorations were added to the map. UI references in the two profile
+  help texts use shared title keys and RU guillemets / EN curly double quotes,
+  including the existing 'Draw open path' tool name.
+- Changed this step: mtvis/{app,i18n,loaded_file_set,slice_i18n}.py,
+  mtvis/visualization_i18n.py (new), layout/main_layout.py,
+  callbacks/{visualization_callbacks,localization_callbacks}.py,
+  locales/{ru,en}.json; tests/test_visualization_dynamic_i18n.py (new),
+  tests/{test_localization_callbacks,test_visualization_i18n,
+  test_callback_text_dependencies,test_station_display_names,
+  test_visualization_loading}.py and this checkpoint. Prior static-stage changes
+  already in the working tree were preserved.
+- Validation: 204 targeted cases passed across two runs (202 initially; two test
+  harness failures corrected and rechecked: ALL wildcard IDs in an ownership
+  Counter and single-Output request serialization). Tests cover actual Dash text
+  requests, RU/EN roundtrip, late results, plural forms, stored clip/profile
+  metrics, text-only map patches, preserved Plotly state, station-patch
+  compatibility and unique registered Outputs. Syntax and mtvis encoding scan
+  passed (49 files); existing DataTable/VTK deprecation warnings only.
+- Still untranslated: general load errors/notes, raw parser/station-metadata
+  diagnostic strings, VTK render status, PNG export status and resistivity-input
+  validation errors. VTK scene labels/axes and its rendered colorbar remain out
+  of scope. Manual frontend/async acceptance is pending; no browser/MCP, full
+  pytest, heavy calculations or commits were run.
+
+## Checkpoint 2026-11-17 - Static 3D visualization interface localization
+
+- Added 92 RU/EN keys; existing catalog entries and Russian wording are unchanged.
+  All seven visualization sidebar sections, upload/path controls and help,
+  clipping/corridor controls, color-scale controls and interval placeholders,
+  lighting/HiDPI/axis settings, station markers, load/reset/file-axis choices,
+  VTK export, PNG controls and profile-selection instructions now have text
+  bindings. Descriptive palette labels have RU translations; canonical preset
+  values and technical names such as jet, BuRd, nic_Edge, haxby, BgR and logS stay
+  literal. Only the visualization palette selector uses the new display labels.
+- Extended the existing localization callback; choice bindings now name their
+  display property (data or options). Only existing leaf text/choice labels are
+  assigned. Layout helpers add addresses without replacing control/container
+  children. VTK scene, camera, editor figures and data/model state are untouched.
+- Transferred value-min/max placeholder ownership from sync_color_range to a
+  presentation callback using color-auto-range and language, as for 2D slices.
+  Range calculations, inputs and the three numerical outputs are unchanged.
+- Dynamic text remains deferred: vis-file-set-panel (loaded files, metadata and
+  warnings), vis-load-status, profile-stations-info, clip-to-core-status,
+  profile-selection-status, vtk-status-message, vtk-png-export-status and
+  resistivity-interval validation errors. VTK text/axes and the rendered colorbar,
+  Plotly text and other tabs are outside this stage.
+- Changed: mtvis/layout/main_layout.py, callbacks/{localization_callbacks,
+  colorbar_callbacks}.py, locales/{ru,en}.json, tests/test_visualization_i18n.py
+  (new), tests/test_localization_callbacks.py, tests/test_color_range_auto.py,
+  and this checkpoint.
+- Validation: 93 targeted cases passed across two runs (91 initially; two test
+  harness issues fixed and rechecked: dictionary-order-sensitive repr comparison
+  and ambiguous substring matching of 3D versus slice placeholder Outputs).
+  Tests cover RU/EN roundtrips, static-text completeness, technical values,
+  state/camera/editor preservation, Output ownership and no numerical consumers.
+  Syntax and mtvis encoding checks passed (48 files). One normalized comparison
+  against the pre-edit layout confirmed original IDs, structure, styles and
+  values; all new IDs are unique. Existing DataTable deprecation warnings only.
+- Remaining: manual visual acceptance of longer palette labels, sidebar captions
+  and segmented choices at existing sizes. No layout changes were made or browser
+  overflow claimed. No browser/MCP, full pytest, heavy computations or commits.
+
 ## Checkpoint 2026-11-17 - Plotly pseudosection figure localization
 
 - Pseudosections now record explicit text destinations using the existing

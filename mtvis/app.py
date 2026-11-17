@@ -1,4 +1,5 @@
 from mtvis.i18n import ACTIVE_LOCALES, get_labels
+from mtvis.visualization_i18n import bound_text, station_status_message
 from mtvis import io_parsers, model_building_helpers, plotly_views, sections_plotting, vtk_render
 from mtvis.app_logging import get_logger, setup_logging
 from mtvis.app_runtime import AppRuntime
@@ -96,7 +97,7 @@ app.layout = build_app_layout(
     max_z=runtime.max_z,
     clean_values=runtime.clean_values,
     slice_tab_layout=slice_tab_layout,
-    profile_station_info_text=runtime.get_profile_station_info_text(),
+    profile_station_info_text=bound_text(station_status_message(runtime.obs_data, runtime.model_data), "station-status"),
     create_empty_edi_map_figure=plotly_views.create_empty_edi_map_figure,
     make_padding_block_editor_rows=model_building_helpers._make_padding_block_editor_rows,
     create_empty_mesh_slice_figure=plotly_views.create_empty_mesh_slice_figure,

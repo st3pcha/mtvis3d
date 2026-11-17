@@ -3,6 +3,9 @@ import math
 
 import numpy as np
 
+from mtvis.i18n import message
+from mtvis.visualization_i18n import bound_text
+
 
 AIR_RESISTIVITY_MIN = 1.0e8
 DEFAULT_RESISTIVITY_COLOR_RANGE = np.array([1.0, 10000.0], dtype=float)
@@ -3073,7 +3076,7 @@ def create_vtk_visualization(
             return _vtk_visualization_payload(
                 status_children=[
                     html.P(
-                        "Модель не загружена. Импортируйте файл ModEM (.rho, .ws) или FEMTIC (.vtk).",
+                        bound_text(message("vis.status.no_model"), "vtk-no-model"),
                         style={"color": "#92400e", "fontWeight": 500},
                     )
                 ]
@@ -3222,7 +3225,7 @@ def create_vtk_visualization(
                 visible_intervals = []
                 interval_status_children = [
                     html.P(
-                        "Нет ячеек с ρ в заданных диапазонах; показана вся модель.",
+                        bound_text(message("vis.status.empty_intervals"), "vtk-empty-intervals"),
                         style={"color": "#92400e", "fontWeight": 500},
                     )
                 ]
@@ -3575,7 +3578,7 @@ def create_vtk_visualization(
                     scene_children=missing_field_representations,
                     status_children=[
                         html.P(
-                            f"⚠️ Поле '{field_name}' не найдено",
+                            bound_text(message("vis.status.missing_field", field=field_name), "vtk-missing-field"),
                             style={"color": "orange"},
                         )
                     ],
@@ -3649,7 +3652,7 @@ def create_vtk_visualization(
             # Keep the slots mounted; see `_scene_slots`.
             scene_children=_scene_slots(None, [], None, [0.0, 0.0, 0.0]),
             status_children=[
-                html.P(f"Ошибка: {str(e)}", style={"color": "red"}),
+                html.P(bound_text(message("vis.status.error", error=str(e)), "vtk-error"), style={"color": "red"}),
                 html.Pre(traceback.format_exc(), style={"fontSize": "10px"}),
             ]
         )

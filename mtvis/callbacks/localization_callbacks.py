@@ -1,10 +1,14 @@
 """Text-only outputs. No model state or numerical functions are dependencies."""
 
-from dash import Input, Output, State, ctx
+import json
 
-from mtvis.i18n import resolve_locale, translate
+from dash import ALL, Input, Output, State, ctx, no_update, set_props
+
+from mtvis.i18n import render_message, resolve_locale, translate
+from mtvis.layout.main_layout import VIS_PALETTE_LABELS
 from mtvis.sections_plotting import SLICE_RASTER_DEFAULT_SIZE
 from mtvis.slice_i18n import slice_text_patch
+from mtvis.visualization_i18n import localize_bound_children
 
 
 PILOT_LABELS = (
@@ -94,16 +98,144 @@ SECTION_LABELS = (
     )),
 )
 
-TEXT_LABELS = PILOT_LABELS + SECTION_LABELS
+VISUALIZATION_LABELS = (
+    *((f"vis-section-{section}-title", "children", f"vis.section.{section}")
+      for section in ("load", "clip", "color", "scene", "stations", "export", "extra")),
+    *((f"{cid}-button", "children", key) for cid, key in (
+        ("vis-grid-upload", "vis.model"), ("vis-obs-dat-upload", "vis.observed"),
+        ("vis-model-dat-upload", "vis.modelled"), ("vis-station-names-upload", "vis.station_names"),
+    )),
+    *((cid, "label", key) for cid, key in (
+        ("vis-grid-path", "vis.model"), ("vis-obs-dat-path", "vis.observed"),
+        ("vis-model-dat-path", "vis.modelled"),
+        ("profile-station-cut-tolerance", "vis.station_cut_tolerance"),
+        ("value-min", "vis.value_min"), ("value-max", "vis.value_max"),
+        ("colormap-dropdown", "slice.palette"),
+        ("lighting-ambient", "vis.lighting_ambient"), ("lighting-diffuse", "vis.lighting_diffuse"),
+        ("vtk-axes-mode", "axes_mode"),
+        ("vtk-axis-label-scale", "axis_label_size"), ("vtk-axis-number-scale", "tick_label_size"),
+        ("vtk-axis-tick-length", "tick_length"), ("vtk-axis-label-offset", "axis_label_offset"),
+        ("vtk-native-axis-title-size", "native_axis_title_size"),
+        ("vtk-native-axis-tick-size", "native_axis_tick_size"),
+        ("vtk-facing-axis-title-size", "facing_axis_title_size"),
+        ("vtk-facing-axis-number-size", "facing_axis_number_size"),
+        ("vtk-facing-axis-tick-length", "facing_axis_tick_length"),
+        ("vtk-facing-axis-gap", "facing_axis_gap"),
+        ("station-marker-shape", "vis.marker_shape"), ("station-marker-color", "vis.marker_color"),
+        ("station-marker-size-percent", "vis.marker_size"),
+        ("profile-corridor-width", "vis.corridor_width"),
+    )),
+    *((f"{cid}-label", "label", key) for cid, key in (
+        ("vis-load-method", "vis.load_by_path"),
+        ("use-profile-cut", "vis.profile_cut"), ("invert-profile-cut", "vis.profile_cut_invert"),
+        ("cut-profile-stations", "vis.profile_cut_stations"), ("field-dropdown", "vis.color_by_rho"),
+        ("invert-colormap-checkbox", "sections.invert"), ("edges-checkbox", "vis.cell_edges"),
+        ("lighting-enabled-checkbox", "vis.lighting"), ("vtk-hidpi-checkbox", "vtk_hidpi"),
+        ("vtk-native-axis-grid", "axis_grid"), ("vtk-facing-axis-grid", "axis_grid"),
+        ("vtk-facing-axis-front-edges", "axis_front_edges"), ("show-stations", "vis.show_stations"),
+        ("hide-air-cells-checkbox", "slice_hide_air_cells"), ("vtk-png-export-trim", "vis.png_trim"),
+    )),
+    *((f"vis-load-remove-data-{value}-label", "label", f"vis.remove_data.{value}")
+      for value in ("never", "other_size", "always")),
+    *((cid, "children", key) for cid, key in (
+        ("clip-to-core-button", "vis.clip_to_core"), ("clip-reset-button", "vis.clip_reset"),
+        ("clip-cells-block-caption", "vis.clip_cells"), ("clip-km-block-caption", "vis.clip_km"),
+        ("vis-profile-cut-help", "vis.profile_cut_help"),
+        ("vis-palette-nodes-caption", "slice.palette_nodes"), ("vis-reset-nodes", "slice.reset_nodes"),
+        ("vis-resistivity-intervals-caption", "resistivity_intervals"),
+        ("vis-facing-view-corner-caption", "facing_view_corner"),
+        ("vis-facing-axis-sizes-hint", "facing_axis_sizes_hint"),
+        ("vis-axes-line-tone-caption", "axes_line_tone"),
+        ("download-model-vtk-button", "vis.export_model"), ("download-sites-vtk-button", "vis.export_sites"),
+        ("vis-load-remove-data-caption", "vis.remove_data"),
+        ("vis-load-reset-settings-caption", "vis.reset_settings"),
+        ("vis-file-axis-order-caption", "vis.file_axis_order"),
+        ("vis-file-axis-order-help", "vis.file_axis_order_help"),
+        ("vis-profile-selection-title", "vis.profile_selection"),
+        ("vis-profile-selection-help", "vis.profile_selection_help"),
+        ("profile-selection-undo-button", "vis.profile_undo"),
+        ("profile-selection-clear-button", "vis.profile_clear"),
+        ("vtk-png-export-button", "vis.png_save"), ("vis-png-resolution-caption", "vis.png_resolution"),
+    )),
+    ("vis-profile-cut-title", "label", "vis.along_profile"),
+    ("vis-axes-title", "label", "vis.axes"),
+    ("vis-load-method-help", "label", "vis.load_by_path_help"),
+    ("profile-station-cut-tolerance", "description", "vis.station_cut_tolerance_help"),
+    ("profile-station-cut-tolerance", "placeholder", "vis.station_cut_tolerance_auto"),
+    ("station-marker-size-percent", "description", "vis.marker_size_help"),
+    *((cid, "placeholder", f"vis.path.{kind}") for cid, kind in (
+        ("vis-grid-path", "model"), ("vis-obs-dat-path", "observed"), ("vis-model-dat-path", "modelled"),
+    )),
+    *((f"clip-{kind}-block-{bound}", "children", f"sections.{bound}")
+      for kind in ("cells", "km") for bound in ("from", "to")),
+    *((f"clip-{kind}-block-axis-{index}", "children", f"vis.clip_axis.{axis}")
+      for kind in ("cells", "km") for index, axis in enumerate(("x", "y", "z"))),
+    *((f"vtk-{mode}-axis-settings-caption", "children", "axis_settings")
+      for mode in ("legacy", "native", "facing")),
+    *((cid, "label", f"{axis}_tick_step") for axis in ("x", "y", "z")
+      for cid in (f"vtk-axis-{axis}-tick-step", f"vtk-facing-axis-{axis}-step")),
+    *((f"vtk-facing-axis-{axis}-step", "placeholder", "auto_value") for axis in ("x", "y", "z")),
+    *((f"rho-interval-{index}-{bound}", "placeholder", f"vis.interval.{bound}")
+      for index in range(5) for bound in ("min", "max")),
+)
+
+TEXT_LABELS = PILOT_LABELS + SECTION_LABELS + VISUALIZATION_LABELS
 CHOICE_LABELS = (
-    ("slice-legend-layout", (("vertical", "slice.legend_right"), ("horizontal", "slice.legend_top"))),
-    ("pseudo-rms-averaging", (("rms", "pseudo.average_rms"), ("mean", "pseudo.average_mean"))),
+    ("slice-legend-layout", "data", (("vertical", "slice.legend_right"), ("horizontal", "slice.legend_top"))),
+    ("pseudo-rms-averaging", "data", (("rms", "pseudo.average_rms"), ("mean", "pseudo.average_mean"))),
+    ("profile-direction", "options", (("x", "vis.profile_direction_x"), ("y", "vis.profile_direction_y"))),
+    ("vtk-axes-mode", "data", tuple((mode, f"axes_mode_{mode}") for mode in ("legacy", "facing", "native", "off"))),
+    ("vtk-facing-view-corner", "data", tuple((corner, f"view_corner_{corner}")
+                                           for corner in ("south_west", "south_east", "north_east", "north_west"))),
+    ("vtk-axes-line-tone", "data", (("light", "axes_line_tone_light"), ("dark", "axes_line_tone_dark"))),
+    ("station-marker-shape", "data", tuple((shape, f"vis.marker.{shape}") for shape in ("sphere", "cube", "cone", "pyramid"))),
+    ("vis-load-reset-settings", "data", tuple((scope, f"vis.reset.{scope}") for scope in ("nothing", "limits", "all"))),
+    ("vis-file-axis-order", "data", (("north_east", "vis.file_x_north"), ("east_north", "vis.file_x_east"))),
+    ("colormap-dropdown", "data", VIS_PALETTE_LABELS),
 )
 
 
 def register_localization_callbacks(app) -> None:
     @app.callback(
-        Output("pseudo-section-graph", "figure"),
+        Output("vtk-status-message", "children"),
+        Input("vtk-status-source", "data"),
+        Input("ui-language", "value"),
+    )
+    def present_vtk_status(source, locale):
+        # Untranslated results stay in the Store until presentation in the current locale.
+        return localize_bound_children(source, locale)
+
+    @app.callback(
+        Output({"type": "vis-dynamic-text", "target": ALL}, "children"),
+        Output({"type": "vis-dynamic-text", "target": ALL}, "title"),
+        Input("ui-language", "value"),
+        Input({"type": "vis-dynamic-text", "target": ALL}, "data-i18n"),
+        Input("vis-file-set-panel", "children"),
+        Input("profile-stations-info", "children"),
+        Input("clip-to-core-status", "children"),
+        Input("profile-selection-status", "children"),
+    )
+    def update_visualization_dynamic_text(locale, bindings, *_arrivals):
+        # shortcut: late results need an arrival patch; use client rendering to prevent that flicker.
+        # Missing bindings keep their ALL slot.
+        texts, titles = [], []
+        for binding in bindings or []:
+            value = None
+            if isinstance(binding, str):
+                try:
+                    value = json.loads(binding)
+                except json.JSONDecodeError:
+                    pass
+            if not isinstance(value, dict) or value.get("text") is None:
+                texts.append(no_update)
+                titles.append(no_update)
+                continue
+            texts.append(render_message(value["text"], locale))
+            titles.append(render_message(value.get("title"), locale) or "")
+        return texts, titles
+
+    # Graphs are absent until built: update them only when a figure is available.
+    @app.callback(
         Input("ui-language", "value"),
         Input("pseudo-section-container", "children"),
         State("pseudo-section-graph", "figure", allow_optional=True),
@@ -119,10 +251,11 @@ def register_localization_callbacks(app) -> None:
                                        for item in props.get("children", [])
                                        if isinstance(item, dict)
                                        and item.get("props", {}).get("id") == "pseudo-section-graph"), None)
-        return slice_text_patch(current_figure, locale)
+        patch = slice_text_patch(current_figure, locale)
+        if patch is not no_update:
+            set_props("pseudo-section-graph", {"figure": patch})
 
     @app.callback(
-        Output("profile-heatmap-graph", "figure"),
         Input("ui-language", "value"),
         Input("profile-heatmap-container", "children"),
         State("profile-heatmap-graph", "figure", allow_optional=True),
@@ -133,18 +266,23 @@ def register_localization_callbacks(app) -> None:
             graph = ((children or {}).get("props", {}).get("children") or []) if isinstance(children, dict) else []
             current_figure = next((item.get("props", {}).get("figure") for item in graph
                                    if isinstance(item, dict) and item.get("props", {}).get("id") == "profile-heatmap-graph"), None)
-        return slice_text_patch(current_figure, locale)
+        patch = slice_text_patch(current_figure, locale)
+        if patch is not no_update:
+            set_props("profile-heatmap-graph", {"figure": patch})
 
     @app.callback(
         [Output(component_id, prop) for component_id, prop, _key in TEXT_LABELS]
-        + [Output(component_id, "data") for component_id, _choices in CHOICE_LABELS],
+        + [Output(component_id, prop) for component_id, prop, _choices in CHOICE_LABELS],
         Input("ui-language", "value"),
     )
     def update_labels(locale):
         locale = resolve_locale(locale)
         return [translate(key, locale, width=SLICE_RASTER_DEFAULT_SIZE[0],
-                          height=SLICE_RASTER_DEFAULT_SIZE[1])
+                          height=SLICE_RASTER_DEFAULT_SIZE[1],
+                          profile_selection=translate("vis.profile_selection", locale),
+                          draw_open_path=translate("vis.tool.draw_open_path", locale),
+                          slices=translate("tabs.slices", locale), pseudo=translate("tabs.pseudo", locale))
                 for _component_id, _prop, key in TEXT_LABELS] + [
             [{"label": translate(key, locale), "value": value} for value, key in choices]
-            for _component_id, choices in CHOICE_LABELS
+            for _component_id, _prop, choices in CHOICE_LABELS
         ]
