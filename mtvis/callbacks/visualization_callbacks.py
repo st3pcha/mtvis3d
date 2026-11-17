@@ -2446,7 +2446,6 @@ def register_visualization_callbacks(
             Input("vtk-axes-line-tone", "value"),
             Input("color-range-slider", "value"),
             Input("active-profile-store", "data"),
-            Input("profile-stations-info", "children"),
             Input("clip-to-core-trigger", "data"),
             *[Input(component_id, "value") for component_id in CLIP_KM_INPUT_IDS],
         ],
@@ -2504,11 +2503,10 @@ def register_visualization_callbacks(
         axes_line_tone,
         selected_color_range,
         active_profile,
-        _profile_stations_info,
         _clip_to_core_trigger,
         *clip_km_values,
     ):
-        del _data_version, _grid_size_version, _profile_stations_info, _clip_to_core_trigger
+        del _data_version, _grid_size_version, _clip_to_core_trigger
         if _is_palette_switch_only(getattr(ctx, "triggered_prop_ids", None)):
             raise dash.exceptions.PreventUpdate
         field_name = None

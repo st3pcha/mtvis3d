@@ -240,7 +240,7 @@ def test_label_callbacks_preserve_selection_page_profile_and_never_call_plotters
         patches = [item for item in result if hasattr(item, "to_plotly_json")]
         assert patches, name
         assert all(item is no_update or hasattr(item, "to_plotly_json") for item in result), name
-    options = callbacks["refresh_observed_station_options"](None, None, 1, "1", ["0", "1"], keys)
+    options = callbacks["refresh_observed_station_options"](None, 1, "1", ["0", "1"], keys)
     assert options[1] is no_update and options[3] is no_update
     assert len({option["label"] for option in options[0]}) == 2
     assert options[4] == keys
@@ -279,7 +279,7 @@ def test_selection_is_transferred_by_identity_after_reload_not_shared_caption(mo
         read_femtic_stations_csv(_csv(), reordered))
     callbacks = _callbacks({"obs_data": reordered, "model_data": None, "station_names": new_names})
     monkeypatch.setattr(analysis_callbacks, "ctx", SimpleNamespace(triggered_prop_ids={"loaded-data-version.data": 1}))
-    result = callbacks["refresh_observed_station_options"](None, None, None, "0", ["0", "1"], keys)
+    result = callbacks["refresh_observed_station_options"](None, None, "0", ["0", "1"], keys)
     assert result[1] == "1" and result[3] == ["1", "0"]
 
 
