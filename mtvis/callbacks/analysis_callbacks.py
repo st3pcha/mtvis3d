@@ -454,8 +454,6 @@ def register_analysis_callbacks(
             Output("profile-heatmap-container", "children"),
             Output("profile-heatmap-viewport", "data"),
             Output("slice-auto-color-range", "data"),
-            Output("slice-value-min", "placeholder"),
-            Output("slice-value-max", "placeholder"),
             Output("slice-build-note", "children"),
             Output("slice-build-state", "data"),
         ],
@@ -524,7 +522,7 @@ def register_analysis_callbacks(
         stored_auto_range,
         current_children,
     ):
-        unchanged = (no_update, no_update, no_update)
+        unchanged = (no_update,)
         keep = (no_update, no_update, *unchanged, no_update, no_update)
         if set(ctx.triggered_prop_ids) == {"station-labels-version.data"}:
             return (
@@ -645,11 +643,7 @@ def register_analysis_callbacks(
             if fig is not None:
                 auto_range = (fig.layout.meta or {}).get("autoColorRange")
                 if auto_range:
-                    auto_outputs = (
-                        auto_range,
-                        f"авто: {auto_range[0]:g}",
-                        f"авто: {auto_range[1]:g}",
-                    )
+                    auto_outputs = (auto_range,)
                 else:
                     auto_outputs = unchanged
                 return html.Div(

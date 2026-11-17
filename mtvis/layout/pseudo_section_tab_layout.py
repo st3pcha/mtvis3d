@@ -74,6 +74,16 @@ def _block_caption(text):
     return dmc.Text(text, size="sm", fw=500)
 
 
+def _range_grid(block_id, caption, rows):
+    return _clip_bounds_grid(
+        block_id,
+        html.Span(caption, id=f"{block_id}-caption"),
+        rows,
+        from_text=html.Span("от", id=f"{block_id}-from"),
+        to_text=html.Span("до", id=f"{block_id}-to"),
+    )
+
+
 def build_pseudo_section_tab_layout():
     # Same split as «2D срезы»: the figure and the settings scroll separately.
     left_container = html.Div(
@@ -107,19 +117,19 @@ def build_pseudo_section_tab_layout():
             # {"shown": None | "drawn" | "auto", "stale": bool}.
             dcc.Store(id="pseudo-build-state"),
             _section_title(
-                "Невязка",
-                "Графики nRMS — нижний ряд рисунка: нормированная невязка "
+                html.Span("Невязка", id="pseudo-misfit-title"),
+                html.Span("Графики nRMS — нижний ряд рисунка: нормированная невязка "
                 "по каждому пункту МТЗ. Псевдоразрезы невязок — третий "
                 "столбец: разность наблюденных и модельных lg ρк и φ "
-                "на каждом периоде.",
+                "на каждом периоде.", id="pseudo-misfit-help"),
             ),
             dmc.RadioGroup(
                 id="pseudo-misfit-mode",
                 value="rms",
                 children=dmc.Stack(
                     [
-                        dmc.Radio(label="Графики nRMS", value="rms"),
-                        dmc.Radio(label="Псевдоразрезы невязок", value="residual"),
+                        dmc.Radio(label="Графики nRMS", value="rms", id="pseudo-mode-rms"),
+                        dmc.Radio(label="Псевдоразрезы невязок", value="residual", id="pseudo-mode-residual"),
                     ],
                     gap=8,
                 ),
@@ -129,7 +139,7 @@ def build_pseudo_section_tab_layout():
                 children=dmc.Stack(
                     gap=10,
                     children=[
-                        _clip_bounds_grid(
+                        _range_grid(
                             "pseudo-rms-range",
                             "Пределы оси",
                             [
@@ -146,15 +156,15 @@ def build_pseudo_section_tab_layout():
                             [
                                 dmc.Group(
                                     [
-                                        dmc.Text("Усреднение по периодам", size="sm", fw=500),
+                                        dmc.Text("Усреднение по периодам", id="pseudo-averaging-caption", size="sm", fw=500),
                                         _help_icon(
-                                            "Нормированная невязка на периоде — "
+                                            html.Span("Нормированная невязка на периоде — "
                                             "|Zнабл − Zмод| / (√2·σ), σ — погрешность "
                                             "наблюдений. nRMS пункта — среднеквадратическое "
                                             "значение этих невязок по всем периодам "
                                             "(обычное определение nRMS). Среднее "
                                             "арифметическое меньше зависит от отдельных "
-                                            "выбросов."
+                                            "выбросов.", id="pseudo-averaging-help")
                                         ),
                                     ],
                                     gap=4,
@@ -175,15 +185,16 @@ def build_pseudo_section_tab_layout():
                 ),
             ),
             dmc.Divider(),
-            _section_title("Цветовые шкалы"),
-            _block_caption("Наблюденные и модельные данные"),
-            _palette_grid([(["ρ", html.Sub("к")], "rho"), ("φ", "phase")]),
-            _clip_bounds_grid(
+            _section_title(html.Span("Цветовые шкалы", id="pseudo-colors-title")),
+            _block_caption(html.Span("Наблюденные и модельные данные", id="pseudo-data-caption")),
+            _palette_grid([(["ρ", html.Sub("к", id="pseudo-rho-subscript")], "rho"), ("φ", "phase")]),
+            _range_grid(
                 "pseudo-data-ranges",
                 "Пределы шкал",
                 [
                     (
-                        ["ρ", html.Sub("к"), ", Ом·м"],
+                        ["ρ", html.Sub("к", id="pseudo-rho-range-subscript"),
+                         html.Span(", Ом·м", id="pseudo-rho-range-units")],
                         [_range_input("rho-pseudo-min", 1), _range_input("rho-pseudo-max", 1)],
                     ),
                     (
@@ -200,21 +211,21 @@ def build_pseudo_section_tab_layout():
                     children=[
                         dmc.Group(
                             [
-                                _block_caption("Невязки (наблюденные − модельные)"),
+                                _block_caption(html.Span("Невязки (наблюденные − модельные)", id="pseudo-residual-caption")),
                                 _help_icon(
-                                    "Одна палитра для обеих невязок; для Δφ она "
-                                    "развернута, как шкала φ относительно ρк."
+                                    html.Span("Одна палитра для обеих невязок; для Δφ она "
+                                    "развернута, как шкала φ относительно ρк.", id="pseudo-residual-help")
                                 ),
                             ],
                             gap=4,
                         ),
                         _palette_grid([("Δlg ρ, Δφ", "residual")]),
-                        _clip_bounds_grid(
+                        _range_grid(
                             "pseudo-residual-range-grid",
                             "Пределы шкал",
                             [
                                 (
-                                    ["Δlg ρ", html.Sub("к")],
+                                    ["Δlg ρ", html.Sub("к", id="pseudo-rho-diff-subscript")],
                                     [
                                         _range_input("rho-diff-pseudo-min", 0.1),
                                         _range_input("rho-diff-pseudo-max", 0.1),
@@ -233,7 +244,7 @@ def build_pseudo_section_tab_layout():
                 ),
             ),
             dmc.Divider(),
-            _section_title("Оформление"),
+            _section_title(html.Span("Оформление", id="pseudo-appearance-title")),
             dmc.Grid(
                 [
                     dmc.GridCol(
@@ -279,11 +290,11 @@ def build_pseudo_section_tab_layout():
                         dmc.NumberInput(
                             id="pseudo-figure-width",
                             label=_labelled(
-                                "Ширина рисунка, px",
-                                "Размеры всего рисунка; с ними же он сохраняется "
+                                html.Span("Ширина рисунка, px", id="pseudo-figure-width-label"),
+                                html.Span("Размеры всего рисунка; с ними же он сохраняется "
                                 "в PNG. Пустое поле — по размеру окна в момент "
                                 "построения. Заданные размеры дают одинаковый "
-                                "рисунок на любом экране.",
+                                "рисунок на любом экране.", id="pseudo-figure-size-help"),
                             ),
                             value=None,
                             placeholder="по окну",

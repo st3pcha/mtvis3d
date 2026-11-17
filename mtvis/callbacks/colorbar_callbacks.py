@@ -4,6 +4,7 @@ import dash
 from dash import Input, Output, State, no_update
 
 from mtvis import plotly_views
+from mtvis.i18n import translate
 
 
 MIN_COLOR_INPUT_VALUE = 1.0e-12
@@ -35,13 +36,22 @@ def effective_color_range(val_min, val_max, auto_range):
     return [low, high]
 
 
-def auto_placeholders(auto_range):
+def auto_placeholders(auto_range, locale="ru"):
     if not auto_range:
-        return "авто", "авто"
-    return f"авто: {auto_range[0]:g}", f"авто: {auto_range[1]:g}"
+        return (translate("auto_value", locale),) * 2
+    return tuple(translate("sections.auto_limit", locale, value=f"{value:g}") for value in auto_range)
 
 
 def register_colorbar_callbacks(app, logger):
+    @app.callback(
+        Output("slice-value-min", "placeholder"),
+        Output("slice-value-max", "placeholder"),
+        Input("slice-auto-color-range", "data"),
+        Input("ui-language", "value"),
+    )
+    def localize_slice_placeholders(auto_range, locale):
+        return auto_placeholders(auto_range, locale)
+
     @app.callback(
         [
             Output("color-range-slider", "value"),

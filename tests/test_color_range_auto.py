@@ -36,6 +36,56 @@ def test_invalid_or_unknown_range_gives_none():
 def test_placeholders_show_auto_values():
     assert auto_placeholders(None) == ("авто", "авто")
     assert auto_placeholders(AUTO) == ("авто: 3", "авто: 1000")
+    assert auto_placeholders(None, "en") == ("auto", "auto")
+    assert auto_placeholders([0.1, 600], "en") == ("auto: 0.1", "auto: 600")
+    assert auto_placeholders([0.1, 600], "unknown") == ("авто: 0.1", "авто: 600")
+
+
+def test_slice_placeholder_roundtrip_is_display_only(monkeypatch):
+    import copy
+    from mtvis import app as application
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Placeholder localization invoked plotting")
+
+    monkeypatch.setattr(application.runtime, "create_profile_heatmap_plotly", forbidden)
+    key, spec = next((key, spec) for key, spec in app.callback_map.items()
+                     if "slice-value-min.placeholder" in key)
+    assert [(out.component_id, out.component_property) for out in spec["output"]] == [
+        ("slice-value-min", "placeholder"), ("slice-value-max", "placeholder")]
+    assert spec["inputs"] == [{"id": "slice-auto-color-range", "property": "data"},
+                              {"id": "ui-language", "property": "value"}]
+    assert not spec["state"]
+    for cid in ("slice-value-min", "slice-value-max"):
+        owners = [out for item in app.callback_map.values()
+                  for out in (item["output"] if isinstance(item["output"], list) else [item["output"]])
+                  if out.component_id == cid and out.component_property == "placeholder"]
+        assert len(owners) == 1
+        assert all({"id": cid, "property": "placeholder"} not in item["inputs"]
+                   for item in app.callback_map.values())
+    before = copy.deepcopy(application.runtime.get_runtime_state())
+    layout = repr(app.layout)
+    for locale, bounds, changed, expected in [
+        ("ru", [0.1, 600], "ui-language.value", ("авто: 0.1", "авто: 600")),
+        ("en", [0.1, 600], "ui-language.value", ("auto: 0.1", "auto: 600")),
+        ("en", [2, 800], "slice-auto-color-range.data", ("auto: 2", "auto: 800")),
+        ("ru", [2, 800], "ui-language.value", ("авто: 2", "авто: 800")),
+        ("en", None, "slice-auto-color-range.data", ("auto", "auto")),
+    ]:
+        response = app.server.test_client().post("/_dash-update-component", json={
+            "output": key,
+            "outputs": [{"id": out.component_id, "property": out.component_property} for out in spec["output"]],
+            "inputs": [{"id": "slice-auto-color-range", "property": "data", "value": bounds},
+                       {"id": "ui-language", "property": "value", "value": locale}],
+            "state": [], "changedPropIds": [changed],
+        })
+        assert response.status_code == 200
+        assert response.get_json()["response"] == {
+            "slice-value-min": {"placeholder": expected[0]},
+            "slice-value-max": {"placeholder": expected[1]},
+        }
+    assert application.runtime.get_runtime_state() == before
+    assert repr(app.layout) == layout
 
 
 def _sync(val_min, val_max, auto_range, current_range, changed="value-min.value"):
