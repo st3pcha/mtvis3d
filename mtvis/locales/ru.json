@@ -119,5 +119,9 @@
   "pseudo.figure_width": "Ширина рисунка, px",
   "pseudo.figure_size_help": "Размеры всего рисунка; с ними же он сохраняется в PNG. Пустое поле — по размеру окна в момент построения. Заданные размеры дают одинаковый рисунок на любом экране.",
   "pseudo.figure_height": "Высота рисунка, px",
-  "sections.auto_limit": "авто: {value}"
+  "sections.auto_limit": "авто: {value}",
+  "slice.figure.depth": "Глубина, км",
+  "slice.figure.compact_hover": "<b>Расстояние:</b> %{{x:.2f}} км<br><b>Глубина:</b> %{{y:.2f}} км<br><b>ρ:</b> %{{customdata:.3~r}} Ом·м<extra></extra>",
+  "slice.figure.hover": "<b>Расстояние:</b> %{{x:.2f}} км<br><b>Глубина:</b> %{{y:.2f}} км<br><b>log10(ρ):</b> %{{z:.2f}}<br><b>ρ:</b> %{{text}} Ом·м<extra></extra>",
+  "slice.figure.station_hover": "<b>%{{customdata}}</b><br><b>Расстояние:</b> %{{x:.2f}} км<extra></extra>"
 }

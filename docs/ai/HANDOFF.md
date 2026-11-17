@@ -1,5 +1,34 @@
 # HANDOFF
 
+## Checkpoint 2026-11-17 - Plotly i18n pilot: model vertical section only
+
+- Build path: analysis create_heatmap_callback -> AppRuntime -> sections_plotting
+  create_profile_heatmap_plotly (Regular or canonical FEMTIC raster). Final styling
+  now records slice_text_bindings in figure.layout.meta alongside independent
+  station_label_bindings. slice_i18n.py translates only bound text destinations.
+- Added depth axis, distance/depth/rho hover text (regular and compact transport),
+  station legend/hover, rho colorbar and automatic compass text. User direction
+  overrides and station names stay verbatim. Four new RU/EN keys; existing keys
+  cover distance, resistivity, stations and compass points. No coordinate/style,
+  numeric array, trace order, uirevision or scientific algorithm changes.
+- A sole figure-property owner in localization_callbacks returns text-only Patch.
+  Inputs: language and heatmap container children; live figure is optional State.
+  The container owner gets language as State and applies text before sending a
+  new graph. Container arrivals retrigger presentation with the current language,
+  correcting builds that finish after a language change. No figure Input feeds
+  computation; the existing non-range relayout guard remains unchanged.
+- Changed: slice_i18n.py (new), sections_plotting.py,
+  callbacks/{analysis_callbacks,localization_callbacks}.py, locales/{ru,en}.json,
+  tests/test_slice_i18n.py (new), tests/test_localization_callbacks.py, this file.
+- Validation: 98 passed in slice i18n, static localization, catalogs, callback text
+  dependencies and station-display-name tests. Tests cover RU->EN->RU, EN build,
+  late RU result under EN, no graph/no bindings, text-only patch destinations,
+  arrays/ranges/visibility/style preservation and commuting station/language
+  patches. Plot construction is mocked in callback tests; no heavy calculations.
+  Compile, encoding scan and diff check passed. Two DataTable deprecation warnings.
+- Manual frontend acceptance remains: Plotly/relayout behavior, appearance and
+  async interaction in the browser. No browser/MCP or full pytest; no commits.
+
 ## Checkpoint 2026-11-17 - stage 4A follow-up: slice auto placeholders
 
 - Moved the two slice limit placeholder Outputs from create_heatmap_callback to

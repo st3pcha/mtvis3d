@@ -1,9 +1,10 @@
 """Text-only outputs. No model state or numerical functions are dependencies."""
 
-from dash import Input, Output
+from dash import Input, Output, State, ctx
 
 from mtvis.i18n import resolve_locale, translate
 from mtvis.sections_plotting import SLICE_RASTER_DEFAULT_SIZE
+from mtvis.slice_i18n import slice_text_patch
 
 
 PILOT_LABELS = (
@@ -101,6 +102,20 @@ CHOICE_LABELS = (
 
 
 def register_localization_callbacks(app) -> None:
+    @app.callback(
+        Output("profile-heatmap-graph", "figure"),
+        Input("ui-language", "value"),
+        Input("profile-heatmap-container", "children"),
+        State("profile-heatmap-graph", "figure", allow_optional=True),
+    )
+    def update_slice_figure_text(locale, children, current_figure):
+        # A late build result must use the current language, not its request's.
+        if "profile-heatmap-container.children" in ctx.triggered_prop_ids:
+            graph = ((children or {}).get("props", {}).get("children") or []) if isinstance(children, dict) else []
+            current_figure = next((item.get("props", {}).get("figure") for item in graph
+                                   if isinstance(item, dict) and item.get("props", {}).get("id") == "profile-heatmap-graph"), None)
+        return slice_text_patch(current_figure, locale)
+
     @app.callback(
         [Output(component_id, prop) for component_id, prop, _key in TEXT_LABELS]
         + [Output(component_id, "data") for component_id, _choices in CHOICE_LABELS],
