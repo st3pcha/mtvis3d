@@ -1,5 +1,32 @@
 # HANDOFF
 
+## Checkpoint 2026-11-17 - Plotly pseudosection figure localization
+
+- Pseudosections now record explicit text destinations using the existing
+  slice_text_bindings and slice_i18n engine. Translates column headings, period
+  and distance titles, rho color-scale annotations, heatmap/station hover text,
+  station legend and automatic compass labels. Technical nRMS/component labels,
+  formulas, station names and user direction overrides remain literal.
+- The build callback applies language State before returning the graph. A sole
+  pseudo-section-graph.figure owner patches only bound strings on language or
+  container arrivals, correcting late results using the current language. Both
+  direct graphs and warning-wrapped graphs are supported. Missing/empty figures
+  are no-ops; this build path returns alerts outside Plotly for errors/no data,
+  and those messages remain outside the figure-localization scope.
+- Geometry, margins, title wrapping, arrays, trace order, scientific computations
+  and caches are unchanged. The existing line breaks are retained across locale
+  switches; narrow-panel text fit still needs manual visual acceptance.
+- Changed: sections_plotting.py, slice_i18n.py, callbacks/{analysis_callbacks,
+  localization_callbacks}.py, locales/{ru,en}.json, tests/test_pseudo_i18n.py
+  (new), tests/test_localization_callbacks.py and this checkpoint.
+- Validation: 118 targeted tests passed, covering both modes, narrow/normal
+  widths, RU/EN roundtrip, EN builds, late results, station-patch commutation,
+  Plotly state preservation, missing figures and unique Dash Outputs. Syntax
+  check and mtvis encoding scan passed (48 files). Two existing DataTable
+  deprecation warnings. No browser/MCP, full pytest or heavy computations.
+- Remaining: manual visual/async acceptance after application restart. No
+  other graph families, VTK, model-build messages or Git state were changed.
+
 ## Checkpoint 2026-11-17 - Plotly i18n pilot: model vertical section only
 
 - Build path: analysis create_heatmap_callback -> AppRuntime -> sections_plotting

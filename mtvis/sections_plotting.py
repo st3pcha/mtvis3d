@@ -4061,6 +4061,8 @@ def create_multiple_pseudo_sections_plotly(
 
         fig = make_subplots(rows=rows, cols=cols)
 
+        text_bindings = []
+        compass = _compass_points()
         for row_idx, title in enumerate(row_labels, start=1):
             fig.add_annotation(
                 text=f"<b>{title}</b>",
@@ -4082,6 +4084,8 @@ def create_multiple_pseudo_sections_plotly(
             # Too low a panel for the title: one title for all period rows.
             period_title_rows = [(0, (_row_domain(4)[0] + _row_domain(1)[1]) / 2)]
         for _, y_position in period_title_rows:
+            text_bindings.append({"path": ["layout", "annotations", len(fig.layout.annotations), "text"],
+                                  "key": "period"})
             fig.add_annotation(
                 text=LABELS["period"],
                 xref="paper",
@@ -4098,6 +4102,10 @@ def create_multiple_pseudo_sections_plotly(
 
         for col_idx, title in enumerate(col_titles, start=1):
             left, right = _column_domain(col_idx)
+            text_bindings.append({"path": ["layout", "annotations", len(fig.layout.annotations), "text"],
+                                  "key": ("pseudo.figure.observed", "pseudo.figure.model",
+                                          "pseudo.figure.residual")[col_idx - 1],
+                                  "wrap": "<br>" in title})
             fig.add_annotation(
                 text=title,
                 xref="paper",
@@ -4110,8 +4118,14 @@ def create_multiple_pseudo_sections_plotly(
                 font={"size": h},
                 showarrow=False,
             )
-            for text, x, anchor in ((start_label, left, "left"), (end_label, right, "right")):
+            for text, x, anchor, override in ((start_label, left, "left", direction_left),
+                                              (end_label, right, "right", direction_right)):
                 if end_labels and text:
+                    if not (override or "").strip() and text in compass:
+                        text_bindings.append({
+                            "path": ["layout", "annotations", len(fig.layout.annotations), "text"],
+                            "key": "compass_points", "compass": compass.index(text),
+                        })
                     fig.add_annotation(
                         text=f"<b>{text}</b>",
                         xref="paper",
@@ -4149,6 +4163,9 @@ def create_multiple_pseudo_sections_plotly(
                         + "<b>Фаза:</b> %{z:.1f}°<extra></extra>"
                     )
                 colorbar = {}
+                text_bindings.append({"path": ["data", len(fig.data), "hovertemplate"],
+                                      "key": "pseudo.figure.rho_hover" if kind.startswith("rho")
+                                      else "pseudo.figure.phase_hover"})
                 owner = colorbar_owners.get(param)
                 if owner is not None:
                     owner_row, owner_col = owner
@@ -4178,6 +4195,11 @@ def create_multiple_pseudo_sections_plotly(
                         "outlinewidth": 0.75,
                         "outlinecolor": "rgba(50,50,50,1)",
                     }
+                    if kind in ("rho", "rho_diff"):
+                        text_bindings.append({
+                            "path": ["layout", "annotations", len(fig.layout.annotations), "text"],
+                            "key": "rho_app" if kind == "rho" else "pseudo.figure.rho_diff",
+                        })
                     fig.add_annotation(
                         text=axis["title"],
                         xref="paper",
@@ -4222,6 +4244,10 @@ def create_multiple_pseudo_sections_plotly(
                     )
 
             markers_y = rms_marker if row == 5 else _station_marker_period(periods)
+            text_bindings.append({"path": ["data", len(fig.data), "hovertemplate"],
+                                  "key": "slice.figure.station_hover"})
+            if idx == 0:
+                text_bindings.append({"path": ["data", len(fig.data), "name"], "key": "points"})
             fig.add_trace(
                 go.Scatter(
                     x=final_distances,
@@ -4278,6 +4304,11 @@ def create_multiple_pseudo_sections_plotly(
         for row in range(1, rows + 1):
             for col in range(1, cols + 1):
                 is_bottom = row == rows
+                if is_bottom:
+                    axis_index = (row - 1) * cols + col
+                    axis_name = "xaxis" if axis_index == 1 else f"xaxis{axis_index}"
+                    text_bindings.append({"path": ["layout", axis_name, "title", "text"],
+                                          "key": "distance"})
                 fig.update_xaxes(
                     domain=_column_domain(col),
                     title=LABELS["distance"] if is_bottom else "",
@@ -4364,6 +4395,7 @@ def create_multiple_pseudo_sections_plotly(
                 top = float(np.clip((marker - low) / (high - low), 0.0, 1.0))
                 _add_section_frame(fig, x_domain_ref, y_domain_ref, 0.0, top, top)
 
+        fig.update_layout(meta={**dict(fig.layout.meta or {}), "slice_text_bindings": text_bindings})
         # Success needs no message; only station-matching warnings are returned.
         status_msg = "\n".join(diagnostic_messages)
         if status_msg:

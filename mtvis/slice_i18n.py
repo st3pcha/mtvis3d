@@ -1,4 +1,4 @@
-"""Text destinations for the model's vertical section; no geometry or data work."""
+"""Bound text for vertical sections and pseudosections; no geometry or data work."""
 
 from dash import Patch, no_update
 
@@ -34,6 +34,8 @@ def bind_slice_text(figure, end_labels, overrides, annotation_start) -> None:
 def _translations(bindings, locale):
     for binding in bindings:
         text = translate(binding["key"], locale)
+        if binding.get("wrap"):
+            text = text.replace(" ", "<br>", 1)
         if "compass" in binding:
             text = f"<b>{text.split(',')[binding['compass']].strip()}</b>"
         yield binding["path"], text

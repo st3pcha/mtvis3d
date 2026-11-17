@@ -103,6 +103,25 @@ CHOICE_LABELS = (
 
 def register_localization_callbacks(app) -> None:
     @app.callback(
+        Output("pseudo-section-graph", "figure"),
+        Input("ui-language", "value"),
+        Input("pseudo-section-container", "children"),
+        State("pseudo-section-graph", "figure", allow_optional=True),
+    )
+    def update_pseudo_figure_text(locale, children, current_figure):
+        # Container arrivals include late builds and station-only text patches.
+        if "pseudo-section-container.children" in ctx.triggered_prop_ids:
+            props = children.get("props", {}) if isinstance(children, dict) else {}
+            if props.get("id") == "pseudo-section-graph":
+                current_figure = props.get("figure")
+            else:
+                current_figure = next((item.get("props", {}).get("figure")
+                                       for item in props.get("children", [])
+                                       if isinstance(item, dict)
+                                       and item.get("props", {}).get("id") == "pseudo-section-graph"), None)
+        return slice_text_patch(current_figure, locale)
+
+    @app.callback(
         Output("profile-heatmap-graph", "figure"),
         Input("ui-language", "value"),
         Input("profile-heatmap-container", "children"),
