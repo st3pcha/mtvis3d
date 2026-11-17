@@ -167,6 +167,22 @@ def translate(
     return value.format(**params)
 
 
+def message(key: str, **params: Any) -> dict[str, Any]:
+    """A language-independent text result, with literal values or nested messages."""
+    return {"key": key, "params": params}
+
+
+def render_message(value: Any, locale: str) -> Any:
+    """Render a completed text result without recalculating its literal values."""
+    if isinstance(value, dict) and "key" in value:
+        return translate(value["key"], locale, **{
+            key: render_message(item, locale) for key, item in value.get("params", {}).items()
+        })
+    if isinstance(value, list):
+        return "".join(str(render_message(item, locale)) for item in value)
+    return value
+
+
 def get_labels(locale: str) -> dict[str, Any]:
     """Detached compatibility dictionary, including the original list-valued keys."""
     labels = {**_CATALOGS["ru"], **_CATALOGS[resolve_locale(locale)]}

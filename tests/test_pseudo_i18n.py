@@ -122,8 +122,10 @@ def test_dash_switch_and_late_results_never_build(monkeypatch, wrapped):
     dependencies = app.server.test_client().get("/_dash-dependencies").get_json()
     outputs = [spec["output"] for spec in dependencies]
     assert len(outputs) == len(set(outputs))
-    owners = [spec for spec in app.callback_map.values() if str(spec["output"]) == "pseudo-section-graph.figure"]
+    owners = [(key, spec) for key, spec in app.callback_map.items()
+              if spec.get("no_output") and {"id": "pseudo-section-container", "property": "children"} in spec["inputs"]]
     assert len(owners) == 1
+    key, _ = owners[0]
     assert all({"id": "pseudo-section-graph", "property": "figure"} not in spec["inputs"]
                for spec in dependencies)
     heavy = next(spec for key, spec in app.callback_map.items() if "pseudo-section-container.children" in key)
@@ -136,8 +138,8 @@ def test_dash_switch_and_late_results_never_build(monkeypatch, wrapped):
         ("en", "pseudo-section-container.children", None),
     ]:
         response = app.server.test_client().post("/_dash-update-component", json={
-            "output": "pseudo-section-graph.figure",
-            "outputs": {"id": "pseudo-section-graph", "property": "figure"},
+            "output": key,
+            "outputs": [],
             "inputs": [{"id": "ui-language", "property": "value", "value": locale},
                        {"id": "pseudo-section-container", "property": "children", "value": _container(raw, wrapped)}],
             "state": [{"id": "pseudo-section-graph", "property": "figure", "value": live}],
@@ -145,7 +147,7 @@ def test_dash_switch_and_late_results_never_build(monkeypatch, wrapped):
         })
         assert response.status_code == 200
         result = copy.deepcopy(raw if trigger.endswith("children") else live)
-        _apply(result, response.get_json()["response"]["pseudo-section-graph"]["figure"])
+        _apply(result, response.get_json()["sideUpdate"]["pseudo-section-graph"]["figure"])
         expected = go.Figure(raw)
         localize_slice_figure(expected, locale)
         assert result == _raw(expected)
@@ -184,8 +186,10 @@ def test_empty_container_discards_stale_live_figure(monkeypatch):
     from mtvis import app as application
     from mtvis.callbacks import localization_callbacks
     figure, _ = _figure(monkeypatch)
-    callback = application.app.callback_map["pseudo-section-graph.figure"]["callback"].__wrapped__
+    callback = next(spec["callback"].__wrapped__ for spec in application.app.callback_map.values()
+                    if spec.get("no_output") and {"id": "pseudo-section-container", "property": "children"} in spec["inputs"])
     monkeypatch.setattr(localization_callbacks, "ctx", SimpleNamespace(
         triggered_prop_ids={"pseudo-section-container.children": 1}))
-    assert callback("en", None, _raw(figure)) is no_update
-    assert callback("en", {"props": {"children": "Error"}}, _raw(figure)) is no_update
+    monkeypatch.setattr(localization_callbacks, "set_props", lambda *a: pytest.fail("Patched an absent graph"))
+    assert callback("en", None, _raw(figure)) is None
+    assert callback("en", {"props": {"children": "Error"}}, _raw(figure)) is None

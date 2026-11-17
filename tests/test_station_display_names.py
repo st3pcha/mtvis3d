@@ -259,11 +259,11 @@ def test_label_callbacks_preserve_selection_page_profile_and_never_call_plotters
     normalized = visualization_callbacks._coerce_active_profile(profile)
     assert normalized == profile
     profile_callback = next(spec["callback"].__wrapped__ for spec in app.app.callback_map.values()
-                            if "callback" in spec and spec["callback"].__wrapped__.__name__ == "update_profile_selection_view")
+                            if "callback" in spec and spec["callback"].__wrapped__.__name__ == "present_profile_selection_view")
     monkeypatch.setattr(visualization_callbacks, "ctx", SimpleNamespace(triggered_prop_ids={"station-labels-version.data": 1}))
     monkeypatch.setattr(visualization_callbacks, "_build_profile_selection_figure", forbidden)
-    result = profile_callback(None, profile, 1, figure)
-    assert result[0] is not no_update and result[1] is no_update
+    result = profile_callback(None, "ru", 1, figure)
+    assert result is not no_update
     assert profile == original_profile
     assert not app.vtk_calls
 

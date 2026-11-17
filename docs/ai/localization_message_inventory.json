@@ -1,0 +1,1418 @@
+[
+  {
+    "file": "mtvis/assets/slice_figure_fit.js",
+    "function": "JavaScript",
+    "text": "(flat ? \"Разрез слишком плоский\" : \"Разрез слишком узкий\") +",
+    "line": 85,
+    "classification": "deferred_slices",
+    "reason": "ResizeObserver writes DOM text independently of Dash locale; requires a client-side message result channel."
+  },
+  {
+    "file": "mtvis/assets/slice_figure_fit.js",
+    "function": "JavaScript",
+    "text": "\": нарисован с растяжением по вертикали \" +",
+    "line": 86,
+    "classification": "deferred_slices",
+    "reason": "ResizeObserver writes DOM text independently of Dash locale; requires a client-side message result channel."
+  },
+  {
+    "file": "mtvis/assets/slice_figure_fit.js",
+    "function": "JavaScript",
+    "text": "\" вместо \" +",
+    "line": 88,
+    "classification": "deferred_slices",
+    "reason": "ResizeObserver writes DOM text independently of Dash locale; requires a client-side message result channel."
+  },
+  {
+    "file": "mtvis/assets/slice_figure_fit.js",
+    "function": "JavaScript",
+    "text": "(flat ? \" (высота\" : \" (ширина\") +",
+    "line": 90,
+    "classification": "deferred_slices",
+    "reason": "ResizeObserver writes DOM text independently of Dash locale; requires a client-side message result channel."
+  },
+  {
+    "file": "mtvis/assets/slice_figure_fit.js",
+    "function": "JavaScript",
+    "text": "\" разреза — не меньше \" +",
+    "line": 91,
+    "classification": "deferred_slices",
+    "reason": "ResizeObserver writes DOM text independently of Dash locale; requires a client-side message result channel."
+  },
+  {
+    "file": "mtvis/callbacks/analysis_callbacks.py",
+    "function": "module",
+    "text": "Нарисуйте профиль на вкладке «3D-визуализация»",
+    "line": 29,
+    "classification": "deferred_shared",
+    "reason": "Shared slice/pseudosection note; needs a separate message channel to preserve graphs and prevent late RU frames."
+  },
+  {
+    "file": "mtvis/callbacks/analysis_callbacks.py",
+    "function": "module",
+    "text": "Загрузите наблюденные или модельные данные на вкладке «3D-визуализация»",
+    "line": 30,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/callbacks/analysis_callbacks.py",
+    "function": "_stale_note",
+    "text": "f'Данные или профиль изменились — нажмите «{button_label}»'",
+    "line": 39,
+    "classification": "deferred_shared",
+    "reason": "Shared slice/pseudosection note; needs a separate message channel to preserve graphs and prevent late RU frames."
+  },
+  {
+    "file": "mtvis/callbacks/analysis_callbacks.py",
+    "function": "create_heatmap_callback",
+    "text": "❌ Загрузите модель",
+    "line": 562,
+    "classification": "deferred_slices",
+    "reason": "Existing mixed figure/download Outputs; extract text publication without triggering builder on locale."
+  },
+  {
+    "file": "mtvis/callbacks/analysis_callbacks.py",
+    "function": "create_heatmap_callback",
+    "text": "Построить разрез",
+    "line": 572,
+    "classification": "deferred_slices",
+    "reason": "Existing mixed figure/download Outputs; extract text publication without triggering builder on locale."
+  },
+  {
+    "file": "mtvis/callbacks/analysis_callbacks.py",
+    "function": "create_heatmap_callback",
+    "text": "❌ Сопротивление на шкале должно быть больше нуля",
+    "line": 587,
+    "classification": "deferred_slices",
+    "reason": "Existing mixed figure/download Outputs; extract text publication without triggering builder on locale."
+  },
+  {
+    "file": "mtvis/callbacks/analysis_callbacks.py",
+    "function": "create_heatmap_callback",
+    "text": "f'❌ Ошибка: {str(error)}'",
+    "line": 682,
+    "classification": "deferred_slices",
+    "reason": "Existing mixed figure/download Outputs; extract text publication without triggering builder on locale."
+  },
+  {
+    "file": "mtvis/callbacks/analysis_callbacks.py",
+    "function": "create_pseudo_section_callback",
+    "text": "❌ Загрузите model/obs данные",
+    "line": 872,
+    "classification": "deferred_pseudo",
+    "reason": "Mixed Graph/Alert container; needs message-only publication and structured builder errors."
+  },
+  {
+    "file": "mtvis/callbacks/analysis_callbacks.py",
+    "function": "create_pseudo_section_callback",
+    "text": "Построить псевдоразрезы",
+    "line": 880,
+    "classification": "deferred_pseudo",
+    "reason": "Mixed Graph/Alert container; needs message-only publication and structured builder errors."
+  },
+  {
+    "file": "mtvis/callbacks/analysis_callbacks.py",
+    "function": "create_pseudo_section_callback",
+    "text": "f'❌ Ошибка: {str(error)}'",
+    "line": 1001,
+    "classification": "deferred_pseudo",
+    "reason": "Mixed Graph/Alert container; needs message-only publication and structured builder errors."
+  },
+  {
+    "file": "mtvis/callbacks/analysis_callbacks.py",
+    "function": "create_obs_curves_section_callback",
+    "text": "Не выбрано ни одной компоненты",
+    "line": 1234,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/callbacks/analysis_callbacks.py",
+    "function": "create_obs_curves_section_callback",
+    "text": "❌ Не удалось построить графики данных",
+    "line": 1295,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/callbacks/analysis_callbacks.py",
+    "function": "create_obs_curves_section_callback",
+    "text": "f'❌ Ошибка: {str(error)}'",
+    "line": 1299,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/callbacks/analysis_callbacks.py",
+    "function": "refresh_observed_station_options",
+    "text": "f'Пикет {index + 1}'",
+    "line": 1354,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/callbacks/analysis_callbacks.py",
+    "function": "update_rms_map_period_controls_visibility",
+    "text": "Декада, с",
+    "line": 1386,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/callbacks/analysis_callbacks.py",
+    "function": "update_rms_map_period_controls_visibility",
+    "text": "Номер",
+    "line": 1386,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/callbacks/analysis_callbacks.py",
+    "function": "update_rms_map_period_controls_visibility",
+    "text": "Период, с",
+    "line": 1387,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/callbacks/analysis_callbacks.py",
+    "function": "create_rms_section_callback",
+    "text": "Загрузите obs.dat для построения nRMS",
+    "line": 1583,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/callbacks/analysis_callbacks.py",
+    "function": "create_rms_section_callback",
+    "text": "Загрузите model.dat для построения nRMS",
+    "line": 1585,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/callbacks/analysis_callbacks.py",
+    "function": "create_rms_section_callback",
+    "text": "❌ Не удалось рассчитать RMS для совпадающих станций",
+    "line": 1623,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/callbacks/analysis_callbacks.py",
+    "function": "create_rms_section_callback",
+    "text": "f'❌ Ошибка RMS: {str(error)}'",
+    "line": 1641,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/callbacks/analysis_callbacks.py",
+    "function": "create_nlcg_log_section_callback",
+    "text": "Загрузите либо только файлы ModEM .log, либо только FEMTIC .cnv",
+    "line": 1730,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/callbacks/analysis_callbacks.py",
+    "function": "create_nlcg_log_section_callback",
+    "text": "f'В файле {item_name} не найдены итерации'",
+    "line": 1742,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/callbacks/analysis_callbacks.py",
+    "function": "create_nlcg_log_section_callback",
+    "text": "Не удалось построить графики сходимости",
+    "line": 1783,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/callbacks/analysis_callbacks.py",
+    "function": "create_nlcg_log_section_callback",
+    "text": "f'Файлов: {len(convergence_files)}, итераций: {total_iterations}, последняя nRMS: {last_rms_text}'",
+    "line": 1790,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/callbacks/analysis_callbacks.py",
+    "function": "create_nlcg_log_section_callback",
+    "text": "f'❌ Ошибка чтения Modular_NLCG.log: {str(error)}'",
+    "line": 1802,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/callbacks/analysis_callbacks.py",
+    "function": "create_misfit_history_callback",
+    "text": "f'❌ Невязки по итерациям: {error}'",
+    "line": 1937,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/callbacks/analysis_callbacks.py",
+    "function": "create_misfit_history_callback",
+    "text": "f\"{source_label}: итераций {len(history.iterations)} ({history.iterations[0]}–{history.iterations[-1]}), комплексных наблюдений {len(history.keys)}, N = {statistics['full_N']}; в выборке N = {statistics['overall']['N']}\"",
+    "line": 1971,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/callbacks/analysis_callbacks.py",
+    "function": "create_misfit_history_callback",
+    "text": "f\"Пересчёт RMS и журнал: итераций {comparison['count']}, max |Δ| = {comparison['max_difference']:.3g} \"",
+    "line": 1983,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/callbacks/analysis_callbacks.py",
+    "function": "create_misfit_history_callback",
+    "text": "f'— больше допуска {tolerance:g}'",
+    "line": 1985,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/callbacks/analysis_callbacks.py",
+    "function": "create_misfit_history_callback",
+    "text": "— совпадает",
+    "line": 1985,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/callbacks/analysis_callbacks.py",
+    "function": "export_depth_profile_callback",
+    "text": "Выберите пункт МТЗ (нужны наблюденные или модельные данные)",
+    "line": 2088,
+    "classification": "deferred_slices",
+    "reason": "Existing mixed figure/download Outputs; extract text publication without triggering builder on locale."
+  },
+  {
+    "file": "mtvis/callbacks/analysis_callbacks.py",
+    "function": "export_depth_profile_callback",
+    "text": "f'Не удалось выгрузить Rho(Z): {error}'",
+    "line": 2093,
+    "classification": "deferred_slices",
+    "reason": "Existing mixed figure/download Outputs; extract text publication without triggering builder on locale."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "module",
+    "text": "пределы шкал сброшены",
+    "line": 126,
+    "classification": "deferred_3d",
+    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "module",
+    "text": "все настройки сброшены",
+    "line": 127,
+    "classification": "deferred_3d",
+    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "module",
+    "text": "Наблюденные и модельные данные удалены",
+    "line": 130,
+    "classification": "deferred_3d",
+    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "module",
+    "text": "Наблюденные данные удалены",
+    "line": 131,
+    "classification": "deferred_3d",
+    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "module",
+    "text": "Модельные данные удалены",
+    "line": 132,
+    "classification": "deferred_3d",
+    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "_data_removal_status",
+    "text": " при загрузке модели",
+    "line": 139,
+    "classification": "deferred_3d",
+    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "_data_removal_status",
+    "text": ": модель другого размера",
+    "line": 139,
+    "classification": "deferred_3d",
+    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "_data_removal_status",
+    "text": "файлы сходимости удалены",
+    "line": 143,
+    "classification": "deferred_3d",
+    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "_data_removal_status",
+    "text": "профиль удален",
+    "line": 145,
+    "classification": "deferred_3d",
+    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "_profile_direction_message",
+    "text": "В",
+    "line": 411,
+    "classification": "technical",
+    "reason": "Compass identifiers are resolved through message keys, not displayed literally."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "_profile_direction_message",
+    "text": "З",
+    "line": 411,
+    "classification": "technical",
+    "reason": "Compass identifiers are resolved through message keys, not displayed literally."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "_profile_direction_message",
+    "text": "С",
+    "line": 411,
+    "classification": "technical",
+    "reason": "Compass identifiers are resolved through message keys, not displayed literally."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "_profile_direction_message",
+    "text": "СВ",
+    "line": 411,
+    "classification": "technical",
+    "reason": "Compass identifiers are resolved through message keys, not displayed literally."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "_profile_direction_message",
+    "text": "СЗ",
+    "line": 411,
+    "classification": "technical",
+    "reason": "Compass identifiers are resolved through message keys, not displayed literally."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "_profile_direction_message",
+    "text": "Ю",
+    "line": 411,
+    "classification": "technical",
+    "reason": "Compass identifiers are resolved through message keys, not displayed literally."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "_profile_direction_message",
+    "text": "ЮВ",
+    "line": 411,
+    "classification": "technical",
+    "reason": "Compass identifiers are resolved through message keys, not displayed literally."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "_profile_direction_message",
+    "text": "ЮЗ",
+    "line": 411,
+    "classification": "technical",
+    "reason": "Compass identifiers are resolved through message keys, not displayed literally."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "_build_profile_selection_figure",
+    "text": "Загрузите model.dat или obs.dat",
+    "line": 517,
+    "classification": "bound",
+    "reason": "Explicit slice_text_bindings; map text Patch tests cover these RU construction defaults."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "_build_profile_selection_figure",
+    "text": "Нет корректных координат пунктов МТЗ",
+    "line": 535,
+    "classification": "bound",
+    "reason": "Explicit slice_text_bindings; map text Patch tests cover these RU construction defaults."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "_build_profile_selection_figure",
+    "text": "Пикеты",
+    "line": 559,
+    "classification": "bound",
+    "reason": "Explicit slice_text_bindings; map text Patch tests cover these RU construction defaults."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "_build_profile_selection_figure",
+    "text": "Коридор",
+    "line": 587,
+    "classification": "bound",
+    "reason": "Explicit slice_text_bindings; map text Patch tests cover these RU construction defaults."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "_build_profile_selection_figure",
+    "text": "Активный профиль",
+    "line": 613,
+    "classification": "bound",
+    "reason": "Explicit slice_text_bindings; map text Patch tests cover these RU construction defaults."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "_build_profile_selection_figure",
+    "text": "<b>Восток:</b> %{x:.2f} км<br>",
+    "line": 615,
+    "classification": "bound",
+    "reason": "Explicit slice_text_bindings; map text Patch tests cover these RU construction defaults."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "_build_profile_selection_figure",
+    "text": "<b>Север:</b> %{y:.2f} км<extra></extra>",
+    "line": 616,
+    "classification": "bound",
+    "reason": "Explicit slice_text_bindings; map text Patch tests cover these RU construction defaults."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "_build_profile_selection_figure",
+    "text": "Восток, км",
+    "line": 638,
+    "classification": "bound",
+    "reason": "Explicit slice_text_bindings; map text Patch tests cover these RU construction defaults."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "_build_profile_selection_figure",
+    "text": "Север, км",
+    "line": 640,
+    "classification": "bound",
+    "reason": "Explicit slice_text_bindings; map text Patch tests cover these RU construction defaults."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "load_station_names",
+    "text": "f'Имена пунктов МТЗ: {failure}'",
+    "line": 1096,
+    "classification": "deferred_3d",
+    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "_read_path_text",
+    "text": "f'Не указан путь к файлу: {what}'",
+    "line": 1289,
+    "classification": "deferred_3d",
+    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "_read_path_text",
+    "text": "f'Файл не найден: {cleaned}'",
+    "line": 1292,
+    "classification": "deferred_3d",
+    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "load_visualization_inputs_callback",
+    "text": "модель",
+    "line": 1340,
+    "classification": "deferred_3d",
+    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "load_visualization_inputs_callback",
+    "text": "Поддерживаются только .rho, .ws и .vtk для модели",
+    "line": 1372,
+    "classification": "deferred_3d",
+    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "load_visualization_inputs_callback",
+    "text": "f'Не удалось прочитать файл модели: {file_name}'",
+    "line": 1375,
+    "classification": "deferred_3d",
+    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "load_visualization_inputs_callback",
+    "text": "мод. данные",
+    "line": 1409,
+    "classification": "deferred_3d",
+    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "_model_files_info",
+    "text": "без имени",
+    "line": 1420,
+    "classification": "deferred_3d",
+    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "load_visualization_inputs_callback",
+    "text": "без имени",
+    "line": 1442,
+    "classification": "deferred_3d",
+    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "load_visualization_inputs_callback",
+    "text": "Не удалось прочитать FEMTIC result .csv",
+    "line": 1452,
+    "classification": "deferred_3d",
+    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "load_visualization_inputs_callback",
+    "text": "f'FEMTIC result CSV ({len(femtic_texts)} файл.)'",
+    "line": 1453,
+    "classification": "deferred_3d",
+    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "load_visualization_inputs_callback",
+    "text": "Пропущены не FEMTIC result CSV: ",
+    "line": 1460,
+    "classification": "deferred_3d",
+    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "load_visualization_inputs_callback",
+    "text": "Файл модельных данных не распознан: ",
+    "line": 1481,
+    "classification": "deferred_3d",
+    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "load_visualization_inputs_callback",
+    "text": "набл. данные",
+    "line": 1494,
+    "classification": "deferred_3d",
+    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "load_visualization_inputs_callback",
+    "text": "f'Не удалось прочитать obs .dat: {file_name}'",
+    "line": 1522,
+    "classification": "deferred_3d",
+    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "load_visualization_inputs_callback",
+    "text": "f'Имена пунктов МТЗ: {error}'",
+    "line": 1533,
+    "classification": "deferred_3d",
+    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "load_visualization_inputs_callback",
+    "text": "Профиль удален: в его коридоре меньше 2 пунктов новых данных",
+    "line": 1597,
+    "classification": "deferred_3d",
+    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "load_visualization_inputs_callback",
+    "text": "f'Ошибка загрузки: {error}'",
+    "line": 1658,
+    "classification": "deferred_3d",
+    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "register_visualization_callbacks [JavaScript]",
+    "text": "return \"3D-сцена не найдена\";",
+    "line": 2266,
+    "classification": "deferred_3d",
+    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "register_visualization_callbacks [JavaScript]",
+    "text": "return \"Не удалось сохранить PNG\";",
+    "line": 2357,
+    "classification": "deferred_3d",
+    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+  },
+  {
+    "file": "mtvis/callbacks/visualization_callbacks.py",
+    "function": "register_visualization_callbacks [JavaScript]",
+    "text": "return `Сохранено: ${output.width}×${output.height} px`;",
+    "line": 2366,
+    "classification": "deferred_3d",
+    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+  },
+  {
+    "file": "mtvis/femtic_station_metadata.py",
+    "function": "read_femtic_stations_csv",
+    "text": "Сначала загрузите наблюдённые данные FEMTIC observe.dat",
+    "line": 188,
+    "classification": "deferred_3d",
+    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+  },
+  {
+    "file": "mtvis/femtic_station_metadata.py",
+    "function": "read_femtic_stations_csv",
+    "text": "CSV пуст: отсутствует заголовок",
+    "line": 198,
+    "classification": "deferred_3d",
+    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+  },
+  {
+    "file": "mtvis/femtic_station_metadata.py",
+    "function": "read_femtic_stations_csv",
+    "text": "CSV: повторяющиеся названия столбцов",
+    "line": 201,
+    "classification": "deferred_3d",
+    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+  },
+  {
+    "file": "mtvis/femtic_station_metadata.py",
+    "function": "read_femtic_stations_csv",
+    "text": "CSV: отсутствуют столбцы ",
+    "line": 204,
+    "classification": "deferred_3d",
+    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+  },
+  {
+    "file": "mtvis/femtic_station_metadata.py",
+    "function": "read_femtic_stations_csv",
+    "text": "число полей не соответствует заголовку",
+    "line": 213,
+    "classification": "deferred_3d",
+    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+  },
+  {
+    "file": "mtvis/femtic_station_metadata.py",
+    "function": "read_femtic_stations_csv",
+    "text": "f'неизвестный station_type {kind!r}'",
+    "line": 218,
+    "classification": "deferred_3d",
+    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+  },
+  {
+    "file": "mtvis/femtic_station_metadata.py",
+    "function": "read_femtic_stations_csv",
+    "text": "f\"ID {site_id} ({kind or 'MT/VTF'}) отсутствует в observe.dat\"",
+    "line": 221,
+    "classification": "deferred_3d",
+    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+  },
+  {
+    "file": "mtvis/femtic_station_metadata.py",
+    "function": "read_femtic_stations_csv",
+    "text": "f'ID {site_id} неоднозначен: укажите station_type MT/VTF'",
+    "line": 223,
+    "classification": "deferred_3d",
+    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+  },
+  {
+    "file": "mtvis/femtic_station_metadata.py",
+    "function": "read_femtic_stations_csv",
+    "text": "f'повторная строка для {key[0]} ID {site_id}; строки не применены'",
+    "line": 227,
+    "classification": "deferred_3d",
+    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+  },
+  {
+    "file": "mtvis/femtic_station_metadata.py",
+    "function": "read_femtic_stations_csv",
+    "text": "f'{key[0]} ID {site_id} повторяется в observe.dat'",
+    "line": 230,
+    "classification": "deferred_3d",
+    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+  },
+  {
+    "file": "mtvis/femtic_station_metadata.py",
+    "function": "read_femtic_stations_csv",
+    "text": "f'{field}: требуется конечное число'",
+    "line": 239,
+    "classification": "deferred_3d",
+    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+  },
+  {
+    "file": "mtvis/femtic_station_metadata.py",
+    "function": "read_femtic_stations_csv",
+    "text": "latitude вне диапазона -90..90",
+    "line": 242,
+    "classification": "deferred_3d",
+    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+  },
+  {
+    "file": "mtvis/femtic_station_metadata.py",
+    "function": "read_femtic_stations_csv",
+    "text": "longitude вне диапазона -180..180",
+    "line": 244,
+    "classification": "deferred_3d",
+    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+  },
+  {
+    "file": "mtvis/femtic_station_metadata.py",
+    "function": "read_femtic_stations_csv",
+    "text": "f\"{key[0]} ID {site_id}: координаты не совпадают с observe.dat (X север={header['model_x_km']}, Y восток={header['model_y_km']}, км)\"",
+    "line": 248,
+    "classification": "deferred_3d",
+    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+  },
+  {
+    "file": "mtvis/femtic_station_metadata.py",
+    "function": "read_femtic_stations_csv",
+    "text": "f'CSV, строка {line}: {error}'",
+    "line": 254,
+    "classification": "deferred_3d",
+    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+  },
+  {
+    "file": "mtvis/femtic_station_metadata.py",
+    "function": "read_femtic_stations_csv",
+    "text": "f'CSV, строка {reader.line_num}: {error}'",
+    "line": 256,
+    "classification": "deferred_3d",
+    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+  },
+  {
+    "file": "mtvis/femtic_station_metadata.py",
+    "function": "read_femtic_stations_csv",
+    "text": "f'CSV: конфликт {field} у записей одного пункта {keys}; строки не применены'",
+    "line": 266,
+    "classification": "deferred_3d",
+    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+  },
+  {
+    "file": "mtvis/femtic_station_metadata.py",
+    "function": "read_femtic_stations_csv",
+    "text": "CSV не содержит записей станций",
+    "line": 271,
+    "classification": "deferred_3d",
+    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "_style_profile_heatmap_figure",
+    "text": "ρ, Ом·м",
+    "line": 194,
+    "classification": "bound",
+    "reason": "Bound by bind_slice_text after figure styling."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "_style_profile_heatmap_figure",
+    "text": "Пункты МТЗ",
+    "line": 291,
+    "classification": "bound",
+    "reason": "Bound by bind_slice_text after figure styling."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "_add_profile_station_markers",
+    "text": "Пункты МТЗ",
+    "line": 1324,
+    "classification": "bound",
+    "reason": "Bound by bind_slice_text after figure styling."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "_add_profile_station_markers",
+    "text": "<b>%{customdata}</b><br><b>Расстояние:</b> %{x:.2f} км<extra></extra>",
+    "line": 1326,
+    "classification": "bound",
+    "reason": "Bound by bind_slice_text after figure styling."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "_station_match_status_messages",
+    "text": "f\"⚠ Часть станций сопоставлена по координатам при разных именах ({len(name_mismatches)}): {', '.join(samples)}\"",
+    "line": 1734,
+    "classification": "deferred_shared",
+    "reason": "Shared numerical station matching returns formatted diagnostics; keep matching unchanged and add structured text results later."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "_station_match_error_messages",
+    "text": "f'❌ Не удалось сопоставить по координатам станции model.dat ({len(names)}): {_format_sample_names(names)}'",
+    "line": 1747,
+    "classification": "deferred_shared",
+    "reason": "Shared numerical station matching returns formatted diagnostics; keep matching unchanged and add structured text results later."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "_station_match_error_messages",
+    "text": "f'❌ Неоднозначное сопоставление станций model.dat по координатам ({len(names)}): {_format_sample_names(names)}'",
+    "line": 1753,
+    "classification": "deferred_shared",
+    "reason": "Shared numerical station matching returns formatted diagnostics; keep matching unchanged and add structured text results later."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "_build_unstructured_profile_heatmap_figure",
+    "text": "<b>Расстояние:</b> %{x:.2f} км<br><b>Глубина:</b> %{y:.2f} км<br><b>ρ:</b> %{customdata:.3~r} Ом·м<extra></extra>",
+    "line": 2460,
+    "classification": "bound",
+    "reason": "Plotly construction default; explicit text bindings and roundtrip tests cover it."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "_build_unstructured_profile_heatmap_figure",
+    "text": "<b>Расстояние:</b> %{x:.2f} км<br><b>Глубина:</b> %{y:.2f} км<br><b>log10(ρ):</b> %{z:.2f}<br><b>ρ:</b> %{text} Ом·м<extra></extra>",
+    "line": 2473,
+    "classification": "bound",
+    "reason": "Plotly construction default; explicit text bindings and roundtrip tests cover it."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "_build_unstructured_profile_heatmap_figure",
+    "text": "Глубина, км",
+    "line": 2521,
+    "classification": "bound",
+    "reason": "Plotly construction default; explicit text bindings and roundtrip tests cover it."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "_build_unstructured_profile_heatmap_figure",
+    "text": "f'✅ {status_name} heatmap: {profile_distances.size} точек профиля, {depth_edges.size - 1} {depth_count_label}, {len(ordered_profile_stations)} пунктов МТЗ'",
+    "line": 2557,
+    "classification": "not_displayed",
+    "reason": "Successful slice builder metadata/status is discarded when the callback publishes a figure."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "_create_legacy_unstructured_profile_heatmap_plotly",
+    "text": "уровней глубины",
+    "line": 2799,
+    "classification": "not_displayed",
+    "reason": "Successful slice builder metadata/status is discarded when the callback publishes a figure."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "_create_unstructured_profile_heatmap_plotly",
+    "text": "пикселей",
+    "line": 3062,
+    "classification": "not_displayed",
+    "reason": "Successful slice builder metadata/status is discarded when the callback publishes a figure."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "_create_profile_heatmap_figure",
+    "text": "❌ Ошибка: Модель не загружена",
+    "line": 3206,
+    "classification": "deferred_slices",
+    "reason": "Scientific builder errors; replace formatted diagnostics with structured results in a separate stage."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "_create_profile_heatmap_figure",
+    "text": "❌ Ошибка: Для FEMTIC загрузите observe.dat",
+    "line": 3215,
+    "classification": "deferred_slices",
+    "reason": "Scientific builder errors; replace formatted diagnostics with structured results in a separate stage."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "_create_profile_heatmap_figure",
+    "text": "❌ Ошибка: Профиль не загружен",
+    "line": 3217,
+    "classification": "deferred_slices",
+    "reason": "Scientific builder errors; replace formatted diagnostics with structured results in a separate stage."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "_create_profile_heatmap_figure",
+    "text": "❌ Ошибка: Не найдены данные сопротивления",
+    "line": 3265,
+    "classification": "deferred_slices",
+    "reason": "Scientific builder errors; replace formatted diagnostics with structured results in a separate stage."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "_create_profile_heatmap_figure",
+    "text": "❌ Ошибка: не удалось упорядочить точки профиля",
+    "line": 3308,
+    "classification": "deferred_slices",
+    "reason": "Scientific builder errors; replace formatted diagnostics with structured results in a separate stage."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "_create_profile_heatmap_figure",
+    "text": "❌ Ошибка: не удалось построить профильные ячейки",
+    "line": 3329,
+    "classification": "deferred_slices",
+    "reason": "Scientific builder errors; replace formatted diagnostics with structured results in a separate stage."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "_create_profile_heatmap_figure",
+    "text": "<b>Расстояние:</b> %{x:.2f} км<br>",
+    "line": 3441,
+    "classification": "bound",
+    "reason": "Plotly construction default; explicit text bindings and roundtrip tests cover it."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "_create_profile_heatmap_figure",
+    "text": "<b>Глубина:</b> %{y:.2f} км<br>",
+    "line": 3442,
+    "classification": "bound",
+    "reason": "Plotly construction default; explicit text bindings and roundtrip tests cover it."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "_create_profile_heatmap_figure",
+    "text": "<b>ρ:</b> %{text} Ом·м<extra></extra>",
+    "line": 3444,
+    "classification": "bound",
+    "reason": "Plotly construction default; explicit text bindings and roundtrip tests cover it."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "_create_profile_heatmap_figure",
+    "text": "Глубина, км",
+    "line": 3471,
+    "classification": "bound",
+    "reason": "Plotly construction default; explicit text bindings and roundtrip tests cover it."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "_create_profile_heatmap_figure",
+    "text": "f'✅ Создан heatmap из {len(profile_cells)} ячеек вдоль выбранного профиля; пунктов МТЗ в коридоре: {len(ordered_profile_stations)}'",
+    "line": 3533,
+    "classification": "not_displayed",
+    "reason": "Successful slice builder metadata/status is discarded when the callback publishes a figure."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "_create_profile_heatmap_figure",
+    "text": "f'✅ Создан heatmap из {len(profile_cells)} ячеек реального размера для {len(station_dataset.stations)} пунктов МТЗ'",
+    "line": 3537,
+    "classification": "not_displayed",
+    "reason": "Successful slice builder metadata/status is discarded when the callback publishes a figure."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "_create_profile_heatmap_figure",
+    "text": "f'❌ Ошибка создания heatmap: {str(e)}'",
+    "line": 3545,
+    "classification": "deferred_slices",
+    "reason": "Scientific builder errors; replace formatted diagnostics with structured results in a separate stage."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "create_profile_pseudo_section_plotly",
+    "text": "<b>X-координата:</b> %{x:.2f} км<br>",
+    "line": 3605,
+    "classification": "legacy_not_called",
+    "reason": "No production caller was found; active pseudosections use create_multiple_pseudo_sections_plotly."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "create_profile_pseudo_section_plotly",
+    "text": "<b>Период:</b> %{y:%g} c<br>",
+    "line": 3606,
+    "classification": "legacy_not_called",
+    "reason": "No production caller was found; active pseudosections use create_multiple_pseudo_sections_plotly."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "create_profile_pseudo_section_plotly",
+    "text": "<b>ρ:</b> %{text} Ом·м<extra></extra>",
+    "line": 3608,
+    "classification": "legacy_not_called",
+    "reason": "No production caller was found; active pseudosections use create_multiple_pseudo_sections_plotly."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "create_profile_pseudo_section_plotly",
+    "text": "Пункты МТЗ",
+    "line": 3624,
+    "classification": "legacy_not_called",
+    "reason": "No production caller was found; active pseudosections use create_multiple_pseudo_sections_plotly."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "create_profile_pseudo_section_plotly",
+    "text": "<b>Пункт МТЗ %{pointNumber}</b><br>",
+    "line": 3625,
+    "classification": "legacy_not_called",
+    "reason": "No production caller was found; active pseudosections use create_multiple_pseudo_sections_plotly."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "create_profile_pseudo_section_plotly",
+    "text": "<b>Расстояние:</b> %{x:.2f} км<extra></extra>",
+    "line": 3626,
+    "classification": "legacy_not_called",
+    "reason": "No production caller was found; active pseudosections use create_multiple_pseudo_sections_plotly."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "create_profile_pseudo_section_plotly",
+    "text": "X (км)",
+    "line": 3634,
+    "classification": "legacy_not_called",
+    "reason": "No production caller was found; active pseudosections use create_multiple_pseudo_sections_plotly."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "create_profile_pseudo_section_plotly",
+    "text": "Период, с",
+    "line": 3644,
+    "classification": "legacy_not_called",
+    "reason": "No production caller was found; active pseudosections use create_multiple_pseudo_sections_plotly."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "create_profile_pseudo_section_plotly",
+    "text": "f'✅ Создан heatmap'",
+    "line": 3662,
+    "classification": "legacy_not_called",
+    "reason": "No production caller was found; active pseudosections use create_multiple_pseudo_sections_plotly."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "create_multiple_pseudo_sections_plotly",
+    "text": "❌ Не указаны параметры для отображения",
+    "line": 3779,
+    "classification": "deferred_pseudo",
+    "reason": "Scientific builder errors; callers currently publish literal Alert/status text."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "create_multiple_pseudo_sections_plotly",
+    "text": "❌ Не удалось согласовать станции model.dat и obs.dat",
+    "line": 3802,
+    "classification": "deferred_pseudo",
+    "reason": "Scientific builder errors; callers currently publish literal Alert/status text."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "create_multiple_pseudo_sections_plotly",
+    "text": "❌ Нет валидных периодов для построения псевдоразрезов",
+    "line": 3809,
+    "classification": "deferred_pseudo",
+    "reason": "Scientific builder errors; callers currently publish literal Alert/status text."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "create_multiple_pseudo_sections_plotly",
+    "text": "<b>Расстояние:</b> %{x:.2f} км<br>",
+    "line": 4153,
+    "classification": "bound",
+    "reason": "Plotly construction default; explicit text bindings and roundtrip tests cover it."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "create_multiple_pseudo_sections_plotly",
+    "text": "<b>Период:</b> %{y:%g} с<br>",
+    "line": 4154,
+    "classification": "bound",
+    "reason": "Plotly construction default; explicit text bindings and roundtrip tests cover it."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "create_multiple_pseudo_sections_plotly",
+    "text": "<b>ρ:</b> %{text} Ом·м<extra></extra>",
+    "line": 4156,
+    "classification": "bound",
+    "reason": "Plotly construction default; explicit text bindings and roundtrip tests cover it."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "create_multiple_pseudo_sections_plotly",
+    "text": "<b>Фаза:</b> %{z:.1f}°<extra></extra>",
+    "line": 4163,
+    "classification": "bound",
+    "reason": "Plotly construction default; explicit text bindings and roundtrip tests cover it."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "create_multiple_pseudo_sections_plotly",
+    "text": "<b>%{customdata}</b><br><b>Расстояние:</b> %{x:.2f} км<extra></extra>",
+    "line": 4268,
+    "classification": "bound",
+    "reason": "Plotly construction default; explicit text bindings and roundtrip tests cover it."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "create_multiple_pseudo_sections_plotly",
+    "text": "f'❌ Ошибка построения псевдоразрезов: {str(e)}'",
+    "line": 4409,
+    "classification": "deferred_pseudo",
+    "reason": "Scientific builder errors; callers currently publish literal Alert/status text."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "module",
+    "text": "мВ/(км·нТл)",
+    "line": 4417,
+    "classification": "technical",
+    "reason": "Scientific units or exported file column headers; preserve literally."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "observed_panel_groups",
+    "text": "f'Индукционные стрелки, {name} W'",
+    "line": 4615,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "_add_tipper_arrow_panel",
+    "text": "f'{source_label}: |W| = {length:.3g}, Азимут = {azimuth:.0f}°'",
+    "line": 5298,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "_add_tipper_arrow_panel",
+    "text": "f'T = {_format_plain_number(period)} с<br>'",
+    "line": 5336,
+    "classification": "technical",
+    "reason": "Scientific period notation and unit, without a user-language caption."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "create_obs_curves_sections_plotly",
+    "text": "f'Выбрано пикетов: {len(range_indices)} · страница {page}/{max_page}'",
+    "line": 5784,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "create_obs_curves_sections_plotly",
+    "text": "f'Станции {selected_indices[0] + 1}-{selected_indices[-1] + 1} из {len(primary_data.stations)} · страница {page}/{max_page}'",
+    "line": 5786,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "create_obs_curves_sections_plotly",
+    "text": "f'❌ Ошибка создания графиков наблюденных данных: {str(e)}'",
+    "line": 5832,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "_rms_map_period_title",
+    "text": "f'Период {_format_rms_title_period(selected_period)} с'",
+    "line": 5940,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "_rms_map_period_title",
+    "text": "f'Период {_format_rms_title_period(low)} с'",
+    "line": 5944,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "_rms_map_period_title",
+    "text": "f'Периоды {_format_rms_title_period(low)} – {_format_rms_title_period(high)} с'",
+    "line": 5945,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "create_inversion_rms_plotly",
+    "text": "Расстояние, км",
+    "line": 6171,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "create_inversion_rms_plotly",
+    "text": "Долгота, °",
+    "line": 6173,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "create_inversion_rms_plotly",
+    "text": "Широта, °",
+    "line": 6174,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "_create_inversion_rms_charts",
+    "text": "nRMS по периодам",
+    "line": 6506,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "_create_inversion_rms_charts",
+    "text": "nRMS по станциям",
+    "line": 6506,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "create_misfit_history_figure",
+    "text": "RMS журнала",
+    "line": 7136,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "create_misfit_history_figure",
+    "text": "f'{_RESIDUAL_HTML} и σ'",
+    "line": 7145,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "create_misfit_history_figure",
+    "text": "Итерация",
+    "line": 7161,
+    "classification": "deferred_other",
+    "reason": "Other tab: a later localization stage; no edits here."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "export_profile_map_perpendicular",
+    "text": "❌ Ошибка: Модель не загружена",
+    "line": 7232,
+    "classification": "legacy_not_called",
+    "reason": "No production caller was found; active pseudosections use create_multiple_pseudo_sections_plotly."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "export_profile_map_perpendicular",
+    "text": "❌ Ошибка: Профиль не загружен",
+    "line": 7235,
+    "classification": "legacy_not_called",
+    "reason": "No production caller was found; active pseudosections use create_multiple_pseudo_sections_plotly."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "export_profile_map_perpendicular",
+    "text": "❌ Ошибка: Не найдены данные сопротивления",
+    "line": 7266,
+    "classification": "legacy_not_called",
+    "reason": "No production caller was found; active pseudosections use create_multiple_pseudo_sections_plotly."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "export_profile_map_perpendicular",
+    "text": "❌ Ошибка: Не удалось сформировать данные профиля",
+    "line": 7422,
+    "classification": "legacy_not_called",
+    "reason": "No production caller was found; active pseudosections use create_multiple_pseudo_sections_plotly."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "export_profile_map_perpendicular",
+    "text": "f'✅ Экспорт завершен: {len(profile_data)} точек → {output_file}'",
+    "line": 7434,
+    "classification": "legacy_not_called",
+    "reason": "No production caller was found; active pseudosections use create_multiple_pseudo_sections_plotly."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "export_profile_map_perpendicular",
+    "text": "f'❌ Ошибка экспорта: {str(e)}'",
+    "line": 7442,
+    "classification": "legacy_not_called",
+    "reason": "No production caller was found; active pseudosections use create_multiple_pseudo_sections_plotly."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "export_vertical_profile_at_station",
+    "text": "Модель не загружена",
+    "line": 7456,
+    "classification": "deferred_slices",
+    "reason": "Rho(Z) export returns file content plus formatted status; preserve data and separate status presentation later."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "export_vertical_profile_at_station",
+    "text": "Выгрузка Rho(Z) доступна только для прямоугольной сетки (ModEM)",
+    "line": 7458,
+    "classification": "deferred_slices",
+    "reason": "Rho(Z) export returns file content plus formatted status; preserve data and separate status presentation later."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "export_vertical_profile_at_station",
+    "text": "В модели не найдены значения УЭС по ячейкам",
+    "line": 7470,
+    "classification": "deferred_slices",
+    "reason": "Rho(Z) export returns file content plus formatted status; preserve data and separate status presentation later."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "export_vertical_profile_at_station",
+    "text": "Rho (Ом·м)\tZ (км)",
+    "line": 7483,
+    "classification": "technical",
+    "reason": "Scientific units or exported file column headers; preserve literally."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "export_vertical_profile_at_station",
+    "text": "# Rho (Ом·м)\tZ_center (км)",
+    "line": 7488,
+    "classification": "technical",
+    "reason": "Scientific units or exported file column headers; preserve literally."
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "export_vertical_profile_at_station",
+    "text": "f'Rho(Z) под пунктом МТЗ {STATION_NAMES.label(station)}: ячейка ({x_centers[x_idx]:.3f}, {y_centers[y_idx]:.3f}) км, слоев {len(rho_profile)}'",
+    "line": 7494,
+    "classification": "deferred_slices",
+    "reason": "Rho(Z) export returns file content plus formatted status; preserve data and separate status presentation later."
+  }
+]

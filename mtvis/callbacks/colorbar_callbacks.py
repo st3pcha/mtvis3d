@@ -53,12 +53,19 @@ def register_colorbar_callbacks(app, logger):
         return auto_placeholders(auto_range, locale)
 
     @app.callback(
+        Output("value-min", "placeholder"),
+        Output("value-max", "placeholder"),
+        Input("color-auto-range", "data"),
+        Input("ui-language", "value"),
+    )
+    def localize_visualization_placeholders(auto_range, locale):
+        return auto_placeholders(auto_range, locale)
+
+    @app.callback(
         [
             Output("color-range-slider", "value"),
             Output("color-range-slider", "min", allow_duplicate=True),
             Output("color-range-slider", "max", allow_duplicate=True),
-            Output("value-min", "placeholder"),
-            Output("value-max", "placeholder"),
         ],
         [
             Input("value-min", "value"),
@@ -69,7 +76,6 @@ def register_colorbar_callbacks(app, logger):
         prevent_initial_call=True,
     )
     def sync_color_range(val_min, val_max, auto_range, current_range):
-        placeholders = auto_placeholders(auto_range)
         try:
             next_range = effective_color_range(val_min, val_max, auto_range)
         except (TypeError, ValueError) as exc:
@@ -78,8 +84,8 @@ def register_colorbar_callbacks(app, logger):
         # Invalid pair: the 3D view keeps the last valid range. An unchanged range
         # is not resent, so that the 3D view is not rendered again.
         if next_range is None or next_range == current_range:
-            return (no_update, no_update, no_update, *placeholders)
-        return (next_range, next_range[0], next_range[1], *placeholders)
+            return no_update, no_update, no_update
+        return next_range, next_range[0], next_range[1]
 
     # «2D срезы» and «Визуализация» get the same colour-node editor.
     register_node_editor(

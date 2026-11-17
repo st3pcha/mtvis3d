@@ -81,9 +81,10 @@ def test_dash_language_and_late_results_are_text_only(monkeypatch):
     monkeypatch.setattr(plotting, "create_profile_heatmap_plotly", forbidden)
     monkeypatch.setattr(plotting, "_create_profile_heatmap_figure", forbidden)
     app = application.app
-    owners = [spec for spec in app.callback_map.values()
-              if str(spec["output"]) == "profile-heatmap-graph.figure"]
+    owners = [(key, spec) for key, spec in app.callback_map.items()
+              if spec.get("no_output") and {"id": "profile-heatmap-container", "property": "children"} in spec["inputs"]]
     assert len(owners) == 1
+    key, _ = owners[0]
     heavy = next(spec for key, spec in app.callback_map.items() if "profile-heatmap-container.children" in key)
     assert {"id": "ui-language", "property": "value"} not in heavy["inputs"]
     assert {"id": "ui-language", "property": "value"} in heavy["state"]
@@ -93,8 +94,8 @@ def test_dash_language_and_late_results_are_text_only(monkeypatch):
     for locale, trigger in [("en", "ui-language.value"), ("ru", "ui-language.value"),
                             ("en", "profile-heatmap-container.children")]:
         response = app.server.test_client().post("/_dash-update-component", json={
-            "output": "profile-heatmap-graph.figure",
-            "outputs": {"id": "profile-heatmap-graph", "property": "figure"},
+            "output": key,
+            "outputs": [],
             "inputs": [{"id": "ui-language", "property": "value", "value": locale},
                        {"id": "profile-heatmap-container", "property": "children", "value": container}],
             "state": [{"id": "profile-heatmap-graph", "property": "figure", "value": raw}],
@@ -102,7 +103,7 @@ def test_dash_language_and_late_results_are_text_only(monkeypatch):
         })
         assert response.status_code in (200, 204)
         if locale == "en":
-            patch = response.get_json()["response"]["profile-heatmap-graph"]["figure"]
+            patch = response.get_json()["sideUpdate"]["profile-heatmap-graph"]["figure"]
             assert all(op["location"][-1] in ("text", "name", "hovertemplate") for op in patch["operations"])
         else:
             assert response.get_json() is None or not response.get_json().get("response")
