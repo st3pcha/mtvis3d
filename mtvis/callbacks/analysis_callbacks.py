@@ -801,6 +801,7 @@ def register_analysis_callbacks(
         State("pseudo-auto-build", "value"),
         State("pseudo-build-state", "data"),
         State("pseudo-section-container", "children"),
+        State("ui-language", "value"),
     )
     def create_pseudo_section_callback(
         request,
@@ -835,6 +836,7 @@ def register_analysis_callbacks(
         auto_build,
         build_state,
         current_children,
+        locale,
     ):
         if set(ctx.triggered_prop_ids) == {"station-labels-version.data"}:
             return (
@@ -958,7 +960,11 @@ def register_analysis_callbacks(
                     "",
                     built_state,
                 )
+            from mtvis.slice_i18n import localize_slice_figure
+
+            localize_slice_figure(fig_pseudo_section, locale)
             graph = dcc.Graph(
+                id="pseudo-section-graph",
                 figure=fig_pseudo_section,
                 responsive=False,
                 style={

@@ -123,5 +123,11 @@
   "slice.figure.depth": "Глубина, км",
   "slice.figure.compact_hover": "<b>Расстояние:</b> %{{x:.2f}} км<br><b>Глубина:</b> %{{y:.2f}} км<br><b>ρ:</b> %{{customdata:.3~r}} Ом·м<extra></extra>",
   "slice.figure.hover": "<b>Расстояние:</b> %{{x:.2f}} км<br><b>Глубина:</b> %{{y:.2f}} км<br><b>log10(ρ):</b> %{{z:.2f}}<br><b>ρ:</b> %{{text}} Ом·м<extra></extra>",
-  "slice.figure.station_hover": "<b>%{{customdata}}</b><br><b>Расстояние:</b> %{{x:.2f}} км<extra></extra>"
+  "slice.figure.station_hover": "<b>%{{customdata}}</b><br><b>Расстояние:</b> %{{x:.2f}} км<extra></extra>",
+  "pseudo.figure.observed": "<b>Наблюденные данные</b>",
+  "pseudo.figure.model": "<b>Модельные данные</b>",
+  "pseudo.figure.residual": "<b>Невязка</b>",
+  "pseudo.figure.rho_diff": "Δlg ρ<sub>к</sub>",
+  "pseudo.figure.rho_hover": "<b>Расстояние:</b> %{{x:.2f}} км<br><b>Период:</b> %{{y:%g}} с<br><b>log10(ρ):</b> %{{z:.2f}}<br><b>ρ:</b> %{{text}} Ом·м<extra></extra>",
+  "pseudo.figure.phase_hover": "<b>Расстояние:</b> %{{x:.2f}} км<br><b>Период:</b> %{{y:%g}} с<br><b>Фаза:</b> %{{z:.1f}}°<extra></extra>"
 }
