@@ -13,7 +13,7 @@ from plotly.subplots import make_subplots
 from vtk.util.numpy_support import vtk_to_numpy
 
 from mtvis.misfit_history import IMPEDANCE_UNIT, component_label
-from mtvis.i18n import join_messages, message_text
+from mtvis.i18n import MessageText, join_messages, message, message_text, translate
 from mtvis.mt_data_structures import (
     COMPONENT_DISPLAY_ORDER,
     Component,
@@ -4414,7 +4414,6 @@ def create_multiple_pseudo_sections_plotly(
 
 # Curve labels are (before, symbol, lower index, after): the legend stacks the
 # source (obs/calc) as an upper index over the lower one.
-_Z_UNITS = "мВ/(км·нТл)"
 
 
 class _CurveSpec(NamedTuple):
@@ -4489,7 +4488,7 @@ def _z_panel_groups(keys: list[str], quantity: str, reim_one_panel: bool, own_sc
         return [
             {
                 "title": _indices_title("Z", keys, "|", "|"),
-                "y_title": f"|Z|, {_Z_UNITS}",
+                "y_title": message_text("curves.figure.z_magnitude"),
                 "y_type": "log",
                 "scale_key": "magnitude" + suffix,
                 "traces": specs("magnitude", lambda k: ("|", "Z", k, "|")),
@@ -4612,7 +4611,7 @@ def observed_panel_groups(selection: dict[str, Any] | None = None) -> list[dict]
             name = "Re" if part == "real" else "Im"
             groups.append(
                 {
-                    "title": f"Индукционные стрелки, {name} W",
+                    "title": message_text("curves.figure.arrows", arrows=message("curves.arrows"), part=name),
                     "y_title": f"{name} W",
                     "y_type": "linear",
                     "scale_key": "arrow",
@@ -4716,6 +4715,11 @@ def _observed_station_gaps(font_size: float, tick_font_size: float) -> tuple[int
 def _station_caption(station: Any, index: int) -> str:
     station_name = STATION_NAMES.label(station).strip()
     return station_name if station_name else f"{LABELS.get('site', 'Site')} {index + 1}"
+
+
+def _observed_station_caption(station: Any, index: int) -> str:
+    name = STATION_NAMES.label(station)
+    return name if name.strip() else message_text("curves.station_fallback", site=message("site"), number=index + 1)
 
 
 def _station_color(index: int) -> str:
@@ -5079,16 +5083,17 @@ _MODEL_CURVE_COLORS = {
 }
 
 
-def _curve_label_text(label: tuple[str, str, str, str], source_label: str) -> str:
+def _curve_label_text(label: tuple[str, str, str, str], source_label: str) -> MessageText:
     """Plotly text (hover) of a curve label: Plotly cannot stack indices."""
     before, symbol, lower, after = label
-    upper = f"<sup>{source_label}</sup>" if source_label else ""
     lower = f"<sub>{lower}</sub>" if lower else ""
-    return f"{before}{symbol}{upper}{lower}{after}"
+    return message_text("curves.figure.trace_name", before=before, symbol=symbol,
+                        source=message(f"curves.source.{source_label}"), lower=lower, after=after)
 
 
 def _add_observed_curve_trace(
     fig,
+    text_bindings,
     *,
     station: Any,
     row: int,
@@ -5117,11 +5122,13 @@ def _add_observed_curve_trace(
     if periods.size == 0 or values.size == 0:
         return False
 
+    name = _curve_label_text(label, source_label)
+    trace_index = len(fig.data)
     trace_kwargs = dict(
         x=periods,
         y=values,
         mode="lines" if is_model else "lines+markers",
-        name=_curve_label_text(label, source_label),
+        name=name,
         meta={"legend_label": [*(legend_label or label), source_label], "open_marker": marker_symbol.endswith("-open")},
         showlegend=showlegend,
         marker=dict(size=marker_size, symbol="x" if is_model else marker_symbol),
@@ -5143,7 +5150,11 @@ def _add_observed_curve_trace(
                 thickness=max(0.5, 0.7 * float(line_width)),
                 width=2,
             )
+            hover = message_text("curves.figure.ci_hover", ci=message("curves.ci"), name=name)
+            trace_kwargs["hovertemplate"] = hover
+            text_bindings.append({"path": ["data", trace_index, "hovertemplate"], **hover.source})
     fig.add_trace(go.Scatter(**trace_kwargs), row=row, col=col)
+    text_bindings.append({"path": ["data", trace_index, "name"], **name.source})
     return True
 
 
@@ -5257,6 +5268,7 @@ def _arrow_axis_range(max_length: float, manual_max: Any) -> list[float]:
 def _add_tipper_arrow_panel(
     fig: go.Figure,
     annotations: list[dict],
+    text_bindings: list[dict],
     *,
     row: int,
     col: int,
@@ -5282,7 +5294,7 @@ def _add_tipper_arrow_panel(
     xref = subplot.xaxis.plotly_name.replace("axis", "")
     yref = subplot.yaxis.plotly_name.replace("axis", "")
 
-    hover_rows: dict[float, list[str]] = {}
+    hover_rows: dict[float, list[MessageText]] = {}
     added = False
     for station, source_label, is_model in sources:
         periods, north, east = _tipper_arrows(station, part, **arrow_kwargs)
@@ -5295,7 +5307,8 @@ def _add_tipper_arrow_panel(
         azimuths = np.mod(np.degrees(np.arctan2(east, north)), 360.0)
         for period, dn, de, length, azimuth in zip(periods, north, east, lengths, azimuths):
             hover_rows.setdefault(float(period), []).append(
-                f"{source_label}: |W| = {length:.3g}, Азимут = {azimuth:.0f}°"
+                message_text("curves.figure.arrow_value", source=message(f"curves.source.{source_label}"),
+                             length=float(length), azimuth=float(azimuth))
             )
             if length * px_per_unit < 0.5:
                 continue
@@ -5326,16 +5339,19 @@ def _add_tipper_arrow_panel(
 
     # Base dots carry the hover: one point per period for all sources.
     hover_periods = sorted(hover_rows)
+    hover = [
+        join_messages([message_text("curves.figure.arrow_period", period=_format_plain_number(period)),
+                       *hover_rows[period]], "<br>")
+        for period in hover_periods
+    ]
+    text_bindings.append({"path": ["data", len(fig.data), "text"], "messages": [text.source for text in hover]})
     fig.add_trace(
         go.Scatter(
             x=hover_periods,
             y=[0.0] * len(hover_periods),
             mode="markers",
             marker=dict(size=max(3.0, marker_size * 0.6), color=_ARROW_OBS_COLOR),
-            text=[
-                f"T = {_format_plain_number(period)} с<br>" + "<br>".join(hover_rows[period])
-                for period in hover_periods
-            ],
+            text=hover,
             hovertemplate="%{text}<extra></extra>",
             showlegend=False,
         ),
@@ -5493,6 +5509,12 @@ def create_obs_curves_sections_plotly(
             row_heights=row_heights,
             subplot_titles=[group["title"] for group in groups] if view_mode == "single" else None,
         )
+        text_bindings = []
+        if view_mode == "single":
+            for index, group in enumerate(groups):
+                if "arrow_part" in group:
+                    text_bindings.append({"path": ["layout", "annotations", index, "text"],
+                                          **group["title"].source})
 
         x_axis_range = (
             _period_axis_range(primary_data.stations, range_indices, period_min, period_max)
@@ -5571,7 +5593,6 @@ def create_obs_curves_sections_plotly(
         for station_position, primary_station in enumerate(selected_stations_for_view):
             obs_station = primary_station if has_obs else None
             model_station = model_by_obs_id.get(id(obs_station)) if obs_station is not None else primary_station
-            station_caption = _station_caption(primary_station, selected_indices[station_position])
             if view_mode in {"compare", "grid"}:
                 station_block = station_position // cols
                 col = station_position % cols + 1
@@ -5581,6 +5602,7 @@ def create_obs_curves_sections_plotly(
                 row_base = 1
 
             if view_mode in {"compare", "grid"}:
+                station_caption = _observed_station_caption(primary_station, selected_indices[station_position])
                 fig.add_annotation(
                     text=station_caption,
                     x=0.5,
@@ -5596,10 +5618,11 @@ def create_obs_curves_sections_plotly(
                     col=col,
                 )
 
-                STATION_NAMES.bind_figure(
-                    fig, ["layout", "annotations", len(fig.layout.annotations) - 1, "text"],
-                    [primary_station], scalar=True,
-                )
+                path = ["layout", "annotations", len(fig.layout.annotations) - 1, "text"]
+                if isinstance(station_caption, MessageText):
+                    text_bindings.append({"path": path, **station_caption.source})
+                else:
+                    STATION_NAMES.bind_figure(fig, path, [primary_station], scalar=True)
 
             arrow_sources = []
             if obs_station is not None and show_observed:
@@ -5624,6 +5647,7 @@ def create_obs_curves_sections_plotly(
                     if _add_tipper_arrow_panel(
                         fig,
                         arrow_annotations,
+                        text_bindings,
                         row=row,
                         col=col,
                         part=group["arrow_part"],
@@ -5660,6 +5684,7 @@ def create_obs_curves_sections_plotly(
                         show_obs_legend = obs_key not in shown_legend_keys
                         if _add_observed_curve_trace(
                             fig,
+                            text_bindings,
                             station=obs_station,
                             row=row,
                             col=col,
@@ -5686,6 +5711,7 @@ def create_obs_curves_sections_plotly(
                     show_model_legend = model_key not in shown_legend_keys
                     if _add_observed_curve_trace(
                         fig,
+                        text_bindings,
                         station=model_station,
                         row=row,
                         col=col,
@@ -5718,7 +5744,7 @@ def create_obs_curves_sections_plotly(
                 if x_axis_range is not None:
                     x_axis_kwargs["range"] = x_axis_range
                 fig.update_xaxes(
-                    title=LABELS.get("period", "Period, s") if is_bottom_figure_row else "",
+                    title=LABELS.get("period", translate("period", "ru")) if is_bottom_figure_row else "",
                     type="log",
                     showgrid=True,
                     gridcolor="rgba(120,120,120,0.35)",
@@ -5755,12 +5781,9 @@ def create_obs_curves_sections_plotly(
                                 plot_height_px * (domain[1] - domain[0]),
                             )
                         )
+                y_title = group["y_title"] or message_text("rho_app")
                 fig.update_yaxes(
-                    title=(
-                        (group["y_title"] or LABELS.get("rho_app", "Apparent resistivity"))
-                        if col == 1
-                        else ""
-                    ),
+                    title=(group["y_title"] or LABELS.get("rho_app", y_title)) if col == 1 else "",
                     type=group["y_type"],
                     showgrid=True,
                     gridcolor="rgba(120,120,120,0.35)",
@@ -5776,14 +5799,22 @@ def create_obs_curves_sections_plotly(
                     **frame_kwargs,
                     **y_axis_kwargs,
                 )
+                subplot = fig.get_subplot(row, col)
+                if is_bottom_figure_row:
+                    text_bindings.append({"path": ["layout", subplot.xaxis.plotly_name, "title", "text"],
+                                          **message("period")})
+                if col == 1 and isinstance(y_title, MessageText):
+                    text_bindings.append({"path": ["layout", subplot.yaxis.plotly_name, "title", "text"],
+                                          **y_title.source})
 
         title = ""
         if view_mode == "single":
-            title = _station_caption(selected_stations_for_view[0], selected_indices[0])
+            title = _observed_station_caption(selected_stations_for_view[0], selected_indices[0])
         elif view_mode == "compare":
-            title = f"Выбрано пикетов: {len(range_indices)} · страница {page}/{max_page}"
+            title = message_text("curves.compare_title", count=len(range_indices), page=page, pages=max_page)
         elif view_mode == "grid":
-            title = f"Станции {selected_indices[0] + 1}-{selected_indices[-1] + 1} из {len(primary_data.stations)} · страница {page}/{max_page}"
+            title = message_text("curves.grid_title", first=selected_indices[0] + 1, last=selected_indices[-1] + 1,
+                                 count=len(primary_data.stations), page=page, pages=max_page)
 
         if arrow_annotations or arrow_ranges:
             # Entries for the header legend; annotations are not traces.
@@ -5793,12 +5824,14 @@ def create_obs_curves_sections_plotly(
             ):
                 if shown:
                     label = ("", "W", "", "")
+                    name = _curve_label_text(label, source_label)
+                    text_bindings.append({"path": ["data", len(fig.data), "name"], **name.source})
                     fig.add_trace(
                         go.Scatter(
                             x=[None],
                             y=[None],
                             mode="lines",
-                            name=_curve_label_text(label, source_label),
+                            name=name,
                             meta={"legend_label": [*label, source_label]},
                             line=dict(color=color),
                             showlegend=True,
@@ -5817,13 +5850,17 @@ def create_obs_curves_sections_plotly(
             # assets/angle_ticks.js refits the phase tick step on zoom.
             meta={**dict(fig.layout.meta or {}), "observed_curves_title": title, "angle_axes": angle_axes},
         )
-        if view_mode == "single":
+        title_path = ["layout", "meta", "observed_curves_title"]
+        if isinstance(title, MessageText):
+            text_bindings.append({"path": title_path, **title.source})
+        elif view_mode == "single":
             station = selected_stations_for_view[0]
-            STATION_NAMES.bind_figure(
-                fig, ["layout", "meta", "observed_curves_title"], [station], scalar=True,
-            )
+            STATION_NAMES.bind_figure(fig, title_path, [station], scalar=True)
             fig.layout.meta["station_title_key"] = STATION_NAMES.key(station)
             fig.layout.meta["station_title_fallback"] = str(station.name)
+        from mtvis.slice_i18n import bind_figure_text
+
+        bind_figure_text(fig, text_bindings)
         return fig
 
     except Exception as e:

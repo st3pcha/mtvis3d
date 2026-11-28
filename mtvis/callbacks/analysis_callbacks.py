@@ -2,13 +2,14 @@ import csv
 import io
 import math
 import re
+from uuid import uuid4
 
 import dash_mantine_components as dmc
 from dash import Input, Output, State, ctx, dcc, html, no_update
 
 from mtvis.callbacks.visualization_callbacks import _coerce_active_profile, _pick_profile_dataset
 from mtvis.femtic_station_metadata import StationNames, station_label_patch
-from mtvis.i18n import message, message_source
+from mtvis.i18n import ACTIVE_LOCALES, get_labels, message, message_source, render_message, translate
 from mtvis.visualization_i18n import bound_text
 from mtvis.layout.nrms_tab_layout import CONVERGENCE_HINT
 from mtvis.layout.pseudo_section_tab_layout import _SETTINGS_PANEL_WIDTH
@@ -28,7 +29,10 @@ from mtvis.sections_plotting import (
     observed_panel_groups,
 )
 
-OBSERVED_CURVES_HINT = "Загрузите наблюденные или модельные данные на вкладке «3D-визуализация»"
+_CURVES_PLOTLY_RU = {
+    text: translate(key, "ru")
+    for key, text in get_labels("en").items() if key.startswith("curves.modebar.")
+}
 _CLEARED_BUILD_STATE = {"shown": None, "stale": False}
 
 
@@ -79,14 +83,16 @@ def _legend_sample(color, dash, with_marker, open_marker=False):
     )
 
 
-def _legend_label(meta, fallback):
+def _legend_label(meta, fallback, trace_index):
     """«before symbol after» with the source (obs/calc) stacked over the lower index."""
     parts = (meta or {}).get("legend_label") if isinstance(meta, dict) else None
     if not parts or len(parts) != 5:
         return html.Span(fallback)
     before, symbol, lower, after, upper = (str(part) for part in parts)
+    source = {"obs": "vis.observed", "calc": "vis.modelled"}[upper]
     indices = html.Span(
-        [html.Span(upper or " "), html.Span(lower or " ")],
+        [bound_text(message(f"curves.source.{upper}"), f"curves-source-{trace_index}", title=message(source)),
+         html.Span(lower or " ")],
         style={
             "display": "inline-flex",
             "flexDirection": "column",
@@ -332,9 +338,14 @@ def register_analysis_callbacks(
     def _observed_curve_header(fig):
         meta = getattr(getattr(fig, "layout", None), "meta", None) or {}
         title = meta.get("observed_curves_title", "")
+        title_binding = next((binding for binding in meta.get("slice_text_bindings", [])
+                              if binding["path"] == ["layout", "meta", "observed_curves_title"]), None)
+        title_children = title
+        if title_binding:
+            title_children = bound_text(message(title_binding["key"], **title_binding["params"]), "curves-header-title")
         legend_items = []
         seen_names = set()
-        for trace in getattr(fig, "data", []) or []:
+        for index, trace in enumerate(getattr(fig, "data", []) or []):
             if not getattr(trace, "showlegend", False):
                 continue
             name = str(getattr(trace, "name", "") or "").strip()
@@ -351,7 +362,7 @@ def register_analysis_callbacks(
                 html.Div(
                     [
                         _legend_sample(color, dash, with_marker, open_marker),
-                        _legend_label(getattr(trace, "meta", None), name),
+                        _legend_label(trace_meta, name, index),
                     ],
                     style={
                         "display": "inline-flex",
@@ -365,7 +376,7 @@ def register_analysis_callbacks(
         return html.Div(
             [
                 html.Div(
-                    title,
+                    title_children,
                     **{
                         "data-station-key": meta.get("station_title_key"),
                         "data-station-source": meta.get("station_label_source"),
@@ -1232,9 +1243,11 @@ def register_analysis_callbacks(
         has_obs = obs_data is not None and bool(getattr(obs_data, "stations", None))
         has_model = model_data is not None and bool(getattr(model_data, "stations", None))
         if not has_obs and not has_model:
-            return dmc.Text(OBSERVED_CURVES_HINT, size="sm", c="dimmed"), False
+            return dmc.Text(bound_text(message("curves.hint", tab=message("tabs.visualization")),
+                                       "curves-status"), size="sm", c="dimmed"), False
         if not observed_panel_groups(panel_selection):
-            return dmc.Text("Не выбрано ни одной компоненты", size="sm", c="dimmed"), False
+            return dmc.Text(bound_text(message("curves.no_components"), "curves-status"),
+                            size="sm", c="dimmed"), False
 
         try:
             fig_pseudo_section = create_obs_curves_sections_plotly(
@@ -1268,6 +1281,9 @@ def register_analysis_callbacks(
 
             if fig_pseudo_section is not None:
                 graph_width = _percent_value(figure_width)
+                # A new build resets the view as before. Text patches keep this revision.
+                if fig_pseudo_section.layout.uirevision is None:
+                    fig_pseudo_section.update_layout(uirevision=uuid4().hex)
                 return html.Div(
                     [
                         _observed_curve_header(fig_pseudo_section),
@@ -1282,6 +1298,8 @@ def register_analysis_callbacks(
                                 "marginRight": "auto",
                             },
                             config={
+                                "locale": "ru",
+                                "locales": {"ru": {"dictionary": _CURVES_PLOTLY_RU}},
                                 "modeBarButtonsToRemove": ["select2d", "lasso2d"],
                                 "toImageButtonOptions": {
                                     "format": "png",
@@ -1295,11 +1313,12 @@ def register_analysis_callbacks(
                     ]
                 ), False
             return dmc.Alert(
-                "❌ Не удалось построить графики данных", color="red"
+                bound_text(message("curves.empty"), "curves-status"), color="red"
             ), False
 
         except Exception as error:
-            return dmc.Alert(f"❌ Ошибка: {str(error)}", color="red"), False
+            return dmc.Alert(bound_text(message("p1.error", error=message_source(error)),
+                                        "curves-status"), color="red"), False
 
     @app.callback(
         Output("observed-curves-png-row", "style"),
@@ -1316,6 +1335,7 @@ def register_analysis_callbacks(
             Output("observed-curves-station-multiselect", "data"),
             Output("observed-curves-station-multiselect", "value"),
             Output("observed-curves-station-identities", "data"),
+            Output("observed-curves-station-option-messages", "data"),
         ],
         [
             Input("loaded-data-version", "data"),
@@ -1345,17 +1365,22 @@ def register_analysis_callbacks(
             else model_data
         )
         if primary_data is None or not getattr(primary_data, "stations", None):
-            return [], None, [], [], {}
+            return [], None, [], [], {}, {}
 
         names = state.get("station_names", StationNames())
         labels = names.option_labels(primary_data.stations)
         keys = {str(index): names.key(station) or str(station.name)
                 for index, station in enumerate(primary_data.stations)}
         options = []
+        option_messages = {}
         for index, station in enumerate(primary_data.stations):
-            station_name = str(getattr(station, "name", "")).strip()
-            label = labels[index] or station_name or f"Пикет {index + 1}"
-            options.append({"value": str(index), "label": label})
+            value = str(index)
+            label = labels[index]
+            if not label.strip():
+                source = message("curves.station_fallback", site=message("site"), number=index + 1)
+                option_messages[value] = {locale: render_message(source, locale) for locale in ACTIVE_LOCALES}
+                label = option_messages[value]["ru"]
+            options.append({"value": value, "label": label})
         default_value = options[0]["value"] if options else None
         default_values = [option["value"] for option in options[: min(3, len(options))]]
         # Values remain indices; a separate map survives label changes and reordering.
@@ -1370,6 +1395,7 @@ def register_analysis_callbacks(
             options,
             no_update if label_only else (kept_values or default_values),
             keys,
+            option_messages,
         )
 
     @app.callback(

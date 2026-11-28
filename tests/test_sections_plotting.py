@@ -1686,7 +1686,7 @@ def test_observed_curves_full_tensor_legend_one_entry_per_component():
     ]
     legend = [tuple(trace.meta["legend_label"]) for trace in fig.data if trace.showlegend]
     assert legend == [("", "Z", key, "", "obs") for key in ("xy", "yx", "xx", "yy")]
-    zyy_phase = next(trace for trace in fig.data if trace.name == "φ<sup>obs</sup><sub>yy</sub>")
+    zyy_phase = next(trace for trace in fig.data if trace.name == "φ<sup>набл.</sup><sub>yy</sub>")
     assert np.allclose(zyy_phase.y, np.degrees(np.arctan2(-0.5, 1.0)))
 
 

@@ -37,7 +37,7 @@ def _png_config(filename):
     }
 
 
-def _png_export_row(prefix):
+def _png_export_row(prefix, *, resolution="Разрешение"):
     """«Сохранить PNG» under a figure, as on the «Визуализация» tab."""
     return dmc.Group(
         [
@@ -49,7 +49,7 @@ def _png_export_row(prefix):
                 size="xs",
                 leftSection=DashIconify(icon="tabler:photo-down", width=16),
             ),
-            dmc.Text("Разрешение", size="sm", c="dimmed"),
+            dmc.Text(resolution, size="sm", c="dimmed"),
             dmc.SegmentedControl(
                 id=f"{prefix}-png-scale",
                 data=[{"label": f"×{factor}", "value": str(factor)} for factor in (1, 2, 3, 4)],

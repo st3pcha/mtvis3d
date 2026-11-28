@@ -1,5 +1,36 @@
 # HANDOFF
 
+## Checkpoint 2026-11-28 - Observed/modelled curves RU/EN
+
+- Localized the curve controls, station modes and pagination, component and
+  scale settings, appearance, PNG controls, status messages and plot text.
+  Added 82 keys to each of the RU and EN catalogs. Curve modes cover Z
+  resistivity/phase, magnitude/phase and Re/Im, Wzx/Wzy Re/Im and Wiese/Parkinson
+  induction arrows. Source labels, CI hover, units, and Plotly modebar are bound.
+- Reused the static label and choice registry, MessageText and bound_text,
+  slice_text_bindings and the localization.js layout/response hooks. New and
+  late responses use the selected language before insertion. A clientside
+  callback reads the current section and applies a Dash text Patch only when a
+  graph is present. Each new figure gets a UI revision if the builder supplied
+  none, so text and modebar updates share the live zoom and visibility revision.
+- Maintained the lazy/stale flow, observed/modelled pairing, CSV label updates,
+  selected station identities and pages, arrays and error bars, and both PNG
+  export paths. Blank station labels use a translated fallback; named stations
+  use their literal labels. Empty station selections retain the existing defaults.
+  Unavailable components are filtered as before. The existing alert is
+  translated when nothing can be plotted; detailed diagnostics stay literal.
+- Changed observed_curves_tab_layout.py, the shared PNG row in nrms_tab_layout.py,
+  callbacks/{analysis,localization}_callbacks.py, sections_plotting.py,
+  slice_i18n.py, assets/localization.js, locales/{ru,en}.json, the guard and
+  inventory, and tests/{test_observed_curves_i18n,test_localization_callbacks,
+  test_sections_plotting}.py.
+- Focused suite: 159 passed. Final focused recheck: 21 passed. Coverage: 99
+  reviewed fragments, with the curves
+  layout and localization.js added to the guard. Python and JS syntax, encoding
+  scan and git diff --check passed. The Node checks replay real Dash responses.
+  Browser paint, modebar rendering, zoom gestures and actual PNG downloads
+  remain manual checks. Other tabs' P2 and the next localization stage are pending.
+
 ## Checkpoint 2026-11-28 - Persisted EN and empty-page startup
 
 - The three upload buttons already live inside dcc.Upload in the initial layout.

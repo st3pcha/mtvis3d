@@ -7,6 +7,7 @@ from dash import ALL, Input, Output, State, ctx, no_update, set_props
 from mtvis.i18n import render_message, resolve_locale, translate
 from mtvis.callbacks.colorbar_callbacks import auto_placeholders
 from mtvis.layout.main_layout import VIS_PALETTE_LABELS
+from mtvis.layout.observed_curves_tab_layout import CURVE_CHOICE_LABELS, CURVE_TEXT_LABELS
 from mtvis.sections_plotting import SLICE_RASTER_DEFAULT_SIZE
 from mtvis.slice_i18n import slice_text_patch
 from mtvis.visualization_i18n import localize_bound_children
@@ -180,7 +181,7 @@ VISUALIZATION_LABELS = (
       for index in range(5) for bound in ("min", "max")),
 )
 
-TEXT_LABELS = PILOT_LABELS + SECTION_LABELS + VISUALIZATION_LABELS
+TEXT_LABELS = PILOT_LABELS + SECTION_LABELS + VISUALIZATION_LABELS + CURVE_TEXT_LABELS
 CHOICE_LABELS = (
     ("slice-legend-layout", "data", (("vertical", "slice.legend_right"), ("horizontal", "slice.legend_top"))),
     ("pseudo-rms-averaging", "data", (("rms", "pseudo.average_rms"), ("mean", "pseudo.average_mean"))),
@@ -193,7 +194,7 @@ CHOICE_LABELS = (
     ("vis-load-reset-settings", "data", tuple((scope, f"vis.reset.{scope}") for scope in ("nothing", "limits", "all"))),
     ("vis-file-axis-order", "data", (("north_east", "vis.file_x_north"), ("east_north", "vis.file_x_east"))),
     ("colormap-dropdown", "data", VIS_PALETTE_LABELS),
-)
+) + CURVE_CHOICE_LABELS
 
 
 def _label_values(locale):
@@ -216,6 +217,7 @@ DYNAMIC_TEXT_CONTAINERS = (
     "vis-file-set-panel", "profile-stations-info", "clip-to-core-status",
     "profile-selection-status", "vis-load-status", "profile-heatmap-container",
     "slice-build-note", "pseudo-section-container", "pseudo-build-note",
+    "observed-curves-section",
 )
 
 
@@ -236,6 +238,11 @@ def localization_hooks() -> dict[str, str]:
 
 
 def register_localization_callbacks(app) -> None:
+    app.clientside_callback(
+        "() => window.mtvisLocalization.updateObservedCurves()",
+        Input("ui-language", "value"),
+    )
+
     @app.callback(
         Output("vtk-status-message", "children"),
         Input("vtk-status-source", "data"),
