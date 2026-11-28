@@ -81,7 +81,7 @@ def test_dynamic_graph_callback_registry_and_absent_graphs(application, monkeypa
     dependencies = app.server.test_client().get("/_dash-dependencies").get_json()
     assert len({item["output"] for item in dependencies}) == len(dependencies)
     callbacks = [item for item in dependencies
-                 if {"id": container_id, "property": "children"} in item["inputs"]]
+                 if item.get("no_output") and {"id": container_id, "property": "children"} in item["inputs"]]
     assert len(callbacks) == 1
     callback = callbacks[0]
     assert callback["no_output"] and not callback["prevent_initial_call"]

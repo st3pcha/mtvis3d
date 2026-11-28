@@ -14,7 +14,7 @@ import numpy as np
 from dash import html
 
 from mtvis.station_matching import match_station_pairs_by_xy
-from mtvis.i18n import message, render_message
+from mtvis.i18n import MessageText, join_messages, message, render_message
 from mtvis.visualization_i18n import bound_text
 
 DATA_SLOTS = ("obs", "mod")
@@ -310,7 +310,7 @@ def _data_details(dataset, n_files: int):
 
 
 def _names_text(names: list[str]):
-    shown = ", ".join(names[:_MAX_LISTED_NAMES])
+    shown = join_messages(names[:_MAX_LISTED_NAMES], ", ")
     rest = len(names) - _MAX_LISTED_NAMES
     return message("vis.files.more_names", shown=shown, rest=rest) if rest > 0 else shown
 
@@ -348,7 +348,9 @@ def _slot_row(slot: str, state: dict[str, Any], locale: str) -> list:
 
     rows = [
         html.Div(header, style={"display": "flex", "justifyContent": "space-between", "gap": "8px"}),
-        html.Div(bound_text(_names_text(names), f"files-{slot}-names", locale=locale), style=_WRAP_STYLE),
+        html.Div(bound_text(_names_text(names), f"files-{slot}-names", locale=locale,
+                            defer=any(isinstance(name, MessageText) for name in names)),
+                 style=_WRAP_STYLE),
     ]
     if info.get("folder"):
         rows.append(html.Div(info["folder"], style={**_MUTED_STYLE, **_WRAP_STYLE}))
@@ -385,9 +387,10 @@ def build_file_set_panel(state: dict[str, Any] | None, locale: str = "ru") -> li
                 issues.insert(0, state["station_metadata_error"])
             if issues:
                 children.append(html.Div(
-                    bound_text(["; ".join(issues[:3]), message("vis.files.more_issues", rest=len(issues) - 3)
-                                if len(issues) > 3 else ""], "files-name-issues", locale=locale),
-                    title="\n".join(issues), style={**_WARNING_STYLE, "overflowWrap": "anywhere"},
+                    bound_text([join_messages(issues[:3], "; "), message("vis.files.more_issues", rest=len(issues) - 3)
+                                if len(issues) > 3 else ""], "files-name-issues", defer=True,
+                               title=join_messages(issues)),
+                    style={**_WARNING_STYLE, "overflowWrap": "anywhere"},
                 ))
     warnings = file_set_warnings(state, as_messages=True)
     if warnings:

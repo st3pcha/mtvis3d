@@ -1,7 +1,7 @@
 """Explicit-locale translations; the application still uses its original RU labels."""
 
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 import json
 from pathlib import Path
 from string import Formatter
@@ -169,7 +169,42 @@ def translate(
 
 def message(key: str, **params: Any) -> dict[str, Any]:
     """A language-independent text result, with literal values or nested messages."""
-    return {"key": key, "params": params}
+    return {"key": key, "params": message_source(params)}
+
+
+class MessageText(str):
+    """Keep the RU string API of parsers/builders and an explicit UI binding."""
+
+    def __new__(cls, source: Any) -> "MessageText":
+        value = super().__new__(cls, render_message(source, "ru"))
+        value.source = source
+        return value
+
+
+def message_source(value: Any) -> Any:
+    if isinstance(value, MessageText):
+        return value.source
+    if isinstance(value, Exception):
+        return (message_source(value.args[0]) if len(value.args) == 1
+                and isinstance(value.args[0], MessageText) else str(value))
+    if isinstance(value, dict):
+        return {key: message_source(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [message_source(item) for item in value]
+    return value
+
+
+def message_text(key: str, **params: Any) -> MessageText:
+    return MessageText(message(key, **params))
+
+
+def join_messages(values: Iterable[Any], separator: str = "\n") -> MessageText:
+    parts = []
+    for value in values:
+        if parts:
+            parts.append(separator)
+        parts.append(message_source(value))
+    return MessageText(parts)
 
 
 def render_message(value: Any, locale: str) -> Any:

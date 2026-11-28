@@ -44,8 +44,11 @@
     "function": "module",
     "text": "Нарисуйте профиль на вкладке «3D-визуализация»",
     "line": 29,
-    "classification": "deferred_shared",
-    "reason": "Shared slice/pseudosection note; needs a separate message channel to preserve graphs and prevent late RU frames."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.profile_hint"
+    ]
   },
   {
     "file": "mtvis/callbacks/analysis_callbacks.py",
@@ -60,64 +63,88 @@
     "function": "_stale_note",
     "text": "f'Данные или профиль изменились — нажмите «{button_label}»'",
     "line": 39,
-    "classification": "deferred_shared",
-    "reason": "Shared slice/pseudosection note; needs a separate message channel to preserve graphs and prevent late RU frames."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.stale"
+    ]
   },
   {
     "file": "mtvis/callbacks/analysis_callbacks.py",
     "function": "create_heatmap_callback",
     "text": "❌ Загрузите модель",
     "line": 562,
-    "classification": "deferred_slices",
-    "reason": "Existing mixed figure/download Outputs; extract text publication without triggering builder on locale."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.slice.load"
+    ]
   },
   {
     "file": "mtvis/callbacks/analysis_callbacks.py",
     "function": "create_heatmap_callback",
     "text": "Построить разрез",
     "line": 572,
-    "classification": "deferred_slices",
-    "reason": "Existing mixed figure/download Outputs; extract text publication without triggering builder on locale."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "slice.build"
+    ]
   },
   {
     "file": "mtvis/callbacks/analysis_callbacks.py",
     "function": "create_heatmap_callback",
     "text": "❌ Сопротивление на шкале должно быть больше нуля",
     "line": 587,
-    "classification": "deferred_slices",
-    "reason": "Existing mixed figure/download Outputs; extract text publication without triggering builder on locale."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.slice.positive"
+    ]
   },
   {
     "file": "mtvis/callbacks/analysis_callbacks.py",
     "function": "create_heatmap_callback",
     "text": "f'❌ Ошибка: {str(error)}'",
     "line": 682,
-    "classification": "deferred_slices",
-    "reason": "Existing mixed figure/download Outputs; extract text publication without triggering builder on locale."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.error"
+    ]
   },
   {
     "file": "mtvis/callbacks/analysis_callbacks.py",
     "function": "create_pseudo_section_callback",
     "text": "❌ Загрузите model/obs данные",
     "line": 872,
-    "classification": "deferred_pseudo",
-    "reason": "Mixed Graph/Alert container; needs message-only publication and structured builder errors."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.pseudo.load"
+    ]
   },
   {
     "file": "mtvis/callbacks/analysis_callbacks.py",
     "function": "create_pseudo_section_callback",
     "text": "Построить псевдоразрезы",
     "line": 880,
-    "classification": "deferred_pseudo",
-    "reason": "Mixed Graph/Alert container; needs message-only publication and structured builder errors."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "pseudo.build"
+    ]
   },
   {
     "file": "mtvis/callbacks/analysis_callbacks.py",
     "function": "create_pseudo_section_callback",
     "text": "f'❌ Ошибка: {str(error)}'",
     "line": 1001,
-    "classification": "deferred_pseudo",
-    "reason": "Mixed Graph/Alert container; needs message-only publication and structured builder errors."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.error"
+    ]
   },
   {
     "file": "mtvis/callbacks/analysis_callbacks.py",
@@ -308,72 +335,99 @@
     "function": "module",
     "text": "пределы шкал сброшены",
     "line": 126,
-    "classification": "deferred_3d",
-    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.load.reset_limits"
+    ]
   },
   {
     "file": "mtvis/callbacks/visualization_callbacks.py",
     "function": "module",
     "text": "все настройки сброшены",
     "line": 127,
-    "classification": "deferred_3d",
-    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.load.reset_all"
+    ]
   },
   {
     "file": "mtvis/callbacks/visualization_callbacks.py",
     "function": "module",
     "text": "Наблюденные и модельные данные удалены",
     "line": 130,
-    "classification": "deferred_3d",
-    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.load.removed_obs_mod"
+    ]
   },
   {
     "file": "mtvis/callbacks/visualization_callbacks.py",
     "function": "module",
     "text": "Наблюденные данные удалены",
     "line": 131,
-    "classification": "deferred_3d",
-    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.load.removed_obs"
+    ]
   },
   {
     "file": "mtvis/callbacks/visualization_callbacks.py",
     "function": "module",
     "text": "Модельные данные удалены",
     "line": 132,
-    "classification": "deferred_3d",
-    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.load.removed_mod"
+    ]
   },
   {
     "file": "mtvis/callbacks/visualization_callbacks.py",
     "function": "_data_removal_status",
     "text": " при загрузке модели",
     "line": 139,
-    "classification": "deferred_3d",
-    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.load.always"
+    ]
   },
   {
     "file": "mtvis/callbacks/visualization_callbacks.py",
     "function": "_data_removal_status",
     "text": ": модель другого размера",
     "line": 139,
-    "classification": "deferred_3d",
-    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.load.other_size"
+    ]
   },
   {
     "file": "mtvis/callbacks/visualization_callbacks.py",
     "function": "_data_removal_status",
     "text": "файлы сходимости удалены",
     "line": 143,
-    "classification": "deferred_3d",
-    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.load.logs"
+    ]
   },
   {
     "file": "mtvis/callbacks/visualization_callbacks.py",
     "function": "_data_removal_status",
     "text": "профиль удален",
     "line": 145,
-    "classification": "deferred_3d",
-    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.load.profile"
+    ]
   },
   {
     "file": "mtvis/callbacks/visualization_callbacks.py",
@@ -516,144 +570,195 @@
     "function": "load_station_names",
     "text": "f'Имена пунктов МТЗ: {failure}'",
     "line": 1096,
-    "classification": "deferred_3d",
-    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.csv.error"
+    ]
   },
   {
     "file": "mtvis/callbacks/visualization_callbacks.py",
     "function": "_read_path_text",
     "text": "f'Не указан путь к файлу: {what}'",
     "line": 1289,
-    "classification": "deferred_3d",
-    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.load.path"
+    ]
   },
   {
     "file": "mtvis/callbacks/visualization_callbacks.py",
     "function": "_read_path_text",
     "text": "f'Файл не найден: {cleaned}'",
     "line": 1292,
-    "classification": "deferred_3d",
-    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.load.not_found"
+    ]
   },
   {
     "file": "mtvis/callbacks/visualization_callbacks.py",
     "function": "load_visualization_inputs_callback",
     "text": "модель",
     "line": 1340,
-    "classification": "deferred_3d",
-    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "vis.files.lower.grid"
+    ]
   },
   {
     "file": "mtvis/callbacks/visualization_callbacks.py",
     "function": "load_visualization_inputs_callback",
     "text": "Поддерживаются только .rho, .ws и .vtk для модели",
     "line": 1372,
-    "classification": "deferred_3d",
-    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.load.model_type"
+    ]
   },
   {
     "file": "mtvis/callbacks/visualization_callbacks.py",
     "function": "load_visualization_inputs_callback",
     "text": "f'Не удалось прочитать файл модели: {file_name}'",
     "line": 1375,
-    "classification": "deferred_3d",
-    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.load.model_error"
+    ]
   },
   {
     "file": "mtvis/callbacks/visualization_callbacks.py",
     "function": "load_visualization_inputs_callback",
     "text": "мод. данные",
     "line": 1409,
-    "classification": "deferred_3d",
-    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "vis.files.lower.mod"
+    ]
   },
   {
     "file": "mtvis/callbacks/visualization_callbacks.py",
     "function": "_model_files_info",
     "text": "без имени",
     "line": 1420,
-    "classification": "deferred_3d",
-    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.load.unnamed"
+    ]
   },
   {
     "file": "mtvis/callbacks/visualization_callbacks.py",
     "function": "load_visualization_inputs_callback",
     "text": "без имени",
     "line": 1442,
-    "classification": "deferred_3d",
-    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.load.unnamed"
+    ]
   },
   {
     "file": "mtvis/callbacks/visualization_callbacks.py",
     "function": "load_visualization_inputs_callback",
     "text": "Не удалось прочитать FEMTIC result .csv",
     "line": 1452,
-    "classification": "deferred_3d",
-    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.load.result_error"
+    ]
   },
   {
     "file": "mtvis/callbacks/visualization_callbacks.py",
     "function": "load_visualization_inputs_callback",
     "text": "f'FEMTIC result CSV ({len(femtic_texts)} файл.)'",
     "line": 1453,
-    "classification": "deferred_3d",
-    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+    "classification": "internal_metadata",
+    "reason": "Synthetic loaded_model_dat_name metadata, not rendered by the active UI; the file panel uses file_info names and localized counts."
   },
   {
     "file": "mtvis/callbacks/visualization_callbacks.py",
     "function": "load_visualization_inputs_callback",
     "text": "Пропущены не FEMTIC result CSV: ",
     "line": 1460,
-    "classification": "deferred_3d",
-    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.load.ignored"
+    ]
   },
   {
     "file": "mtvis/callbacks/visualization_callbacks.py",
     "function": "load_visualization_inputs_callback",
     "text": "Файл модельных данных не распознан: ",
     "line": 1481,
-    "classification": "deferred_3d",
-    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.load.unrecognized"
+    ]
   },
   {
     "file": "mtvis/callbacks/visualization_callbacks.py",
     "function": "load_visualization_inputs_callback",
     "text": "набл. данные",
     "line": 1494,
-    "classification": "deferred_3d",
-    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "vis.files.lower.obs"
+    ]
   },
   {
     "file": "mtvis/callbacks/visualization_callbacks.py",
     "function": "load_visualization_inputs_callback",
     "text": "f'Не удалось прочитать obs .dat: {file_name}'",
     "line": 1522,
-    "classification": "deferred_3d",
-    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.load.obs_error"
+    ]
   },
   {
     "file": "mtvis/callbacks/visualization_callbacks.py",
     "function": "load_visualization_inputs_callback",
     "text": "f'Имена пунктов МТЗ: {error}'",
     "line": 1533,
-    "classification": "deferred_3d",
-    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.csv.error"
+    ]
   },
   {
     "file": "mtvis/callbacks/visualization_callbacks.py",
     "function": "load_visualization_inputs_callback",
     "text": "Профиль удален: в его коридоре меньше 2 пунктов новых данных",
     "line": 1597,
-    "classification": "deferred_3d",
-    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.load.profile_lost"
+    ]
   },
   {
     "file": "mtvis/callbacks/visualization_callbacks.py",
     "function": "load_visualization_inputs_callback",
     "text": "f'Ошибка загрузки: {error}'",
     "line": 1658,
-    "classification": "deferred_3d",
-    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.load.error"
+    ]
   },
   {
     "file": "mtvis/callbacks/visualization_callbacks.py",
@@ -684,144 +789,198 @@
     "function": "read_femtic_stations_csv",
     "text": "Сначала загрузите наблюдённые данные FEMTIC observe.dat",
     "line": 188,
-    "classification": "deferred_3d",
-    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.csv.observe"
+    ]
   },
   {
     "file": "mtvis/femtic_station_metadata.py",
     "function": "read_femtic_stations_csv",
     "text": "CSV пуст: отсутствует заголовок",
     "line": 198,
-    "classification": "deferred_3d",
-    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.csv.header"
+    ]
   },
   {
     "file": "mtvis/femtic_station_metadata.py",
     "function": "read_femtic_stations_csv",
     "text": "CSV: повторяющиеся названия столбцов",
     "line": 201,
-    "classification": "deferred_3d",
-    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.csv.duplicate_columns"
+    ]
   },
   {
     "file": "mtvis/femtic_station_metadata.py",
     "function": "read_femtic_stations_csv",
     "text": "CSV: отсутствуют столбцы ",
     "line": 204,
-    "classification": "deferred_3d",
-    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.csv.columns"
+    ]
   },
   {
     "file": "mtvis/femtic_station_metadata.py",
     "function": "read_femtic_stations_csv",
     "text": "число полей не соответствует заголовку",
     "line": 213,
-    "classification": "deferred_3d",
-    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.csv.fields"
+    ]
   },
   {
     "file": "mtvis/femtic_station_metadata.py",
     "function": "read_femtic_stations_csv",
     "text": "f'неизвестный station_type {kind!r}'",
     "line": 218,
-    "classification": "deferred_3d",
-    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.csv.type"
+    ]
   },
   {
     "file": "mtvis/femtic_station_metadata.py",
     "function": "read_femtic_stations_csv",
     "text": "f\"ID {site_id} ({kind or 'MT/VTF'}) отсутствует в observe.dat\"",
     "line": 221,
-    "classification": "deferred_3d",
-    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.csv.missing_id"
+    ]
   },
   {
     "file": "mtvis/femtic_station_metadata.py",
     "function": "read_femtic_stations_csv",
     "text": "f'ID {site_id} неоднозначен: укажите station_type MT/VTF'",
     "line": 223,
-    "classification": "deferred_3d",
-    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.csv.ambiguous"
+    ]
   },
   {
     "file": "mtvis/femtic_station_metadata.py",
     "function": "read_femtic_stations_csv",
     "text": "f'повторная строка для {key[0]} ID {site_id}; строки не применены'",
     "line": 227,
-    "classification": "deferred_3d",
-    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.csv.duplicate_row"
+    ]
   },
   {
     "file": "mtvis/femtic_station_metadata.py",
     "function": "read_femtic_stations_csv",
     "text": "f'{key[0]} ID {site_id} повторяется в observe.dat'",
     "line": 230,
-    "classification": "deferred_3d",
-    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.csv.duplicate_id"
+    ]
   },
   {
     "file": "mtvis/femtic_station_metadata.py",
     "function": "read_femtic_stations_csv",
     "text": "f'{field}: требуется конечное число'",
     "line": 239,
-    "classification": "deferred_3d",
-    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.csv.finite"
+    ]
   },
   {
     "file": "mtvis/femtic_station_metadata.py",
     "function": "read_femtic_stations_csv",
     "text": "latitude вне диапазона -90..90",
     "line": 242,
-    "classification": "deferred_3d",
-    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.csv.latitude"
+    ]
   },
   {
     "file": "mtvis/femtic_station_metadata.py",
     "function": "read_femtic_stations_csv",
     "text": "longitude вне диапазона -180..180",
     "line": 244,
-    "classification": "deferred_3d",
-    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.csv.longitude"
+    ]
   },
   {
     "file": "mtvis/femtic_station_metadata.py",
     "function": "read_femtic_stations_csv",
     "text": "f\"{key[0]} ID {site_id}: координаты не совпадают с observe.dat (X север={header['model_x_km']}, Y восток={header['model_y_km']}, км)\"",
     "line": 248,
-    "classification": "deferred_3d",
-    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.csv.coordinates"
+    ]
   },
   {
     "file": "mtvis/femtic_station_metadata.py",
     "function": "read_femtic_stations_csv",
     "text": "f'CSV, строка {line}: {error}'",
     "line": 254,
-    "classification": "deferred_3d",
-    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.csv.line"
+    ]
   },
   {
     "file": "mtvis/femtic_station_metadata.py",
     "function": "read_femtic_stations_csv",
     "text": "f'CSV, строка {reader.line_num}: {error}'",
     "line": 256,
-    "classification": "deferred_3d",
-    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.csv.line"
+    ]
   },
   {
     "file": "mtvis/femtic_station_metadata.py",
     "function": "read_femtic_stations_csv",
     "text": "f'CSV: конфликт {field} у записей одного пункта {keys}; строки не применены'",
     "line": 266,
-    "classification": "deferred_3d",
-    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.csv.conflict"
+    ]
   },
   {
     "file": "mtvis/femtic_station_metadata.py",
     "function": "read_femtic_stations_csv",
     "text": "CSV не содержит записей станций",
     "line": 271,
-    "classification": "deferred_3d",
-    "reason": "CSV validation diagnostics are surfaced by the file panel; separate typed diagnostic codes from parser logic in a dedicated step."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.csv.empty"
+    ]
   },
   {
     "file": "mtvis/sections_plotting.py",
@@ -860,24 +1019,33 @@
     "function": "_station_match_status_messages",
     "text": "f\"⚠ Часть станций сопоставлена по координатам при разных именах ({len(name_mismatches)}): {', '.join(samples)}\"",
     "line": 1734,
-    "classification": "deferred_shared",
-    "reason": "Shared numerical station matching returns formatted diagnostics; keep matching unchanged and add structured text results later."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.match.names"
+    ]
   },
   {
     "file": "mtvis/sections_plotting.py",
     "function": "_station_match_error_messages",
     "text": "f'❌ Не удалось сопоставить по координатам станции model.dat ({len(names)}): {_format_sample_names(names)}'",
     "line": 1747,
-    "classification": "deferred_shared",
-    "reason": "Shared numerical station matching returns formatted diagnostics; keep matching unchanged and add structured text results later."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.match.missing"
+    ]
   },
   {
     "file": "mtvis/sections_plotting.py",
     "function": "_station_match_error_messages",
     "text": "f'❌ Неоднозначное сопоставление станций model.dat по координатам ({len(names)}): {_format_sample_names(names)}'",
     "line": 1753,
-    "classification": "deferred_shared",
-    "reason": "Shared numerical station matching returns formatted diagnostics; keep matching unchanged and add structured text results later."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.match.ambiguous"
+    ]
   },
   {
     "file": "mtvis/sections_plotting.py",
@@ -932,48 +1100,66 @@
     "function": "_create_profile_heatmap_figure",
     "text": "❌ Ошибка: Модель не загружена",
     "line": 3206,
-    "classification": "deferred_slices",
-    "reason": "Scientific builder errors; replace formatted diagnostics with structured results in a separate stage."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.slice.no_model"
+    ]
   },
   {
     "file": "mtvis/sections_plotting.py",
     "function": "_create_profile_heatmap_figure",
     "text": "❌ Ошибка: Для FEMTIC загрузите observe.dat",
     "line": 3215,
-    "classification": "deferred_slices",
-    "reason": "Scientific builder errors; replace formatted diagnostics with structured results in a separate stage."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.slice.observe"
+    ]
   },
   {
     "file": "mtvis/sections_plotting.py",
     "function": "_create_profile_heatmap_figure",
     "text": "❌ Ошибка: Профиль не загружен",
     "line": 3217,
-    "classification": "deferred_slices",
-    "reason": "Scientific builder errors; replace formatted diagnostics with structured results in a separate stage."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.slice.profile"
+    ]
   },
   {
     "file": "mtvis/sections_plotting.py",
     "function": "_create_profile_heatmap_figure",
     "text": "❌ Ошибка: Не найдены данные сопротивления",
     "line": 3265,
-    "classification": "deferred_slices",
-    "reason": "Scientific builder errors; replace formatted diagnostics with structured results in a separate stage."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.slice.resistivity"
+    ]
   },
   {
     "file": "mtvis/sections_plotting.py",
     "function": "_create_profile_heatmap_figure",
     "text": "❌ Ошибка: не удалось упорядочить точки профиля",
     "line": 3308,
-    "classification": "deferred_slices",
-    "reason": "Scientific builder errors; replace formatted diagnostics with structured results in a separate stage."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.slice.order"
+    ]
   },
   {
     "file": "mtvis/sections_plotting.py",
     "function": "_create_profile_heatmap_figure",
     "text": "❌ Ошибка: не удалось построить профильные ячейки",
     "line": 3329,
-    "classification": "deferred_slices",
-    "reason": "Scientific builder errors; replace formatted diagnostics with structured results in a separate stage."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.slice.cells"
+    ]
   },
   {
     "file": "mtvis/sections_plotting.py",
@@ -1028,8 +1214,11 @@
     "function": "_create_profile_heatmap_figure",
     "text": "f'❌ Ошибка создания heatmap: {str(e)}'",
     "line": 3545,
-    "classification": "deferred_slices",
-    "reason": "Scientific builder errors; replace formatted diagnostics with structured results in a separate stage."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.slice.build_error"
+    ]
   },
   {
     "file": "mtvis/sections_plotting.py",
@@ -1108,24 +1297,33 @@
     "function": "create_multiple_pseudo_sections_plotly",
     "text": "❌ Не указаны параметры для отображения",
     "line": 3779,
-    "classification": "deferred_pseudo",
-    "reason": "Scientific builder errors; callers currently publish literal Alert/status text."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.pseudo.parameters"
+    ]
   },
   {
     "file": "mtvis/sections_plotting.py",
     "function": "create_multiple_pseudo_sections_plotly",
     "text": "❌ Не удалось согласовать станции model.dat и obs.dat",
     "line": 3802,
-    "classification": "deferred_pseudo",
-    "reason": "Scientific builder errors; callers currently publish literal Alert/status text."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.pseudo.align"
+    ]
   },
   {
     "file": "mtvis/sections_plotting.py",
     "function": "create_multiple_pseudo_sections_plotly",
     "text": "❌ Нет валидных периодов для построения псевдоразрезов",
     "line": 3809,
-    "classification": "deferred_pseudo",
-    "reason": "Scientific builder errors; callers currently publish literal Alert/status text."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.pseudo.periods"
+    ]
   },
   {
     "file": "mtvis/sections_plotting.py",
@@ -1172,8 +1370,11 @@
     "function": "create_multiple_pseudo_sections_plotly",
     "text": "f'❌ Ошибка построения псевдоразрезов: {str(e)}'",
     "line": 4409,
-    "classification": "deferred_pseudo",
-    "reason": "Scientific builder errors; callers currently publish literal Alert/status text."
+    "classification": "localized_p1",
+    "reason": "Explicit message key and literal parameters; deferred text binding uses the current locale without invoking loading or plotting.",
+    "translation_keys": [
+      "p1.pseudo.build_error"
+    ]
   },
   {
     "file": "mtvis/sections_plotting.py",

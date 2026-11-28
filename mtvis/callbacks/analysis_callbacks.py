@@ -8,6 +8,8 @@ from dash import Input, Output, State, ctx, dcc, html, no_update
 
 from mtvis.callbacks.visualization_callbacks import _coerce_active_profile, _pick_profile_dataset
 from mtvis.femtic_station_metadata import StationNames, station_label_patch
+from mtvis.i18n import message, message_source
+from mtvis.visualization_i18n import bound_text
 from mtvis.layout.nrms_tab_layout import CONVERGENCE_HINT
 from mtvis.layout.pseudo_section_tab_layout import _SETTINGS_PANEL_WIDTH
 from mtvis.misfit_history import (
@@ -26,7 +28,6 @@ from mtvis.sections_plotting import (
     observed_panel_groups,
 )
 
-PROFILE_HINT = "Нарисуйте профиль на вкладке «3D-визуализация»"
 OBSERVED_CURVES_HINT = "Загрузите наблюденные или модельные данные на вкладке «3D-визуализация»"
 _CLEARED_BUILD_STATE = {"shown": None, "stale": False}
 
@@ -35,8 +36,9 @@ def _triggered_only_by_data_version() -> bool:
     return set(getattr(ctx, "triggered_prop_ids", None) or {}) == {"loaded-data-version.data"}
 
 
-def _stale_note(button_label: str) -> str:
-    return f"Данные или профиль изменились — нажмите «{button_label}»"
+def _stale_note(button_key: str):
+    return bound_text(message("p1.stale", button=message(button_key)),
+                      f"stale-{button_key}", defer=True)
 
 
 def _legend_sample(color, dash, with_marker, open_marker=False):
@@ -143,8 +145,9 @@ def observed_panel_selection(
     }
 
 
-def _profile_hint():
-    return dmc.Text(PROFILE_HINT, size="sm", c="dimmed")
+def _profile_hint(target):
+    return dmc.Text(bound_text(message("p1.profile_hint"), target, defer=True),
+                    size="sm", c="dimmed")
 
 
 def _has_drawn_profile(active_profile) -> bool:
@@ -559,17 +562,17 @@ def register_analysis_callbacks(
             return keep
         if action == "clear":
             # No model («Очистить данные»): the figure goes; the button says why.
-            figure = dmc.Alert("❌ Загрузите модель", color="red") if button else ""
+            figure = dmc.Alert(bound_text(message("p1.slice.load"), "slice-message", defer=True), color="red") if button else ""
             return figure, None, *unchanged, "", _CLEARED_BUILD_STATE
         if action == "hint":
-            return _profile_hint(), None, *unchanged, "", _CLEARED_BUILD_STATE
+            return _profile_hint("slice-message"), None, *unchanged, "", _CLEARED_BUILD_STATE
         if action == "stale":
             shown = (build_state or {}).get("shown")
             return (
                 no_update if shown else "",
                 no_update,
                 *unchanged,
-                _stale_note("Построить разрез"),
+                _stale_note("slice.build"),
                 {"shown": shown, "stale": True},
             )
         built_state = {"shown": "drawn" if has_drawn_profile else "auto", "stale": False}
@@ -584,7 +587,7 @@ def register_analysis_callbacks(
         ):
             if button:
                 return dmc.Alert(
-                    "❌ Сопротивление на шкале должно быть больше нуля",
+                    bound_text(message("p1.slice.positive"), "slice-message", defer=True),
                     color="red",
                 ), no_update, *unchanged, no_update, no_update
             return keep
@@ -675,11 +678,11 @@ def register_analysis_callbacks(
                     key=f"profile-{fig.layout.uirevision}-{fig.data[0].colorbar.orientation}",
                     style={"width": "100%", "height": "100%"},
                 ), stored_viewport, *auto_outputs, "", built_state
-            return dmc.Alert(status_msg, color="red"), stored_viewport, *unchanged, "", built_state
+            return dmc.Alert(bound_text(message_source(status_msg), "slice-message", defer=True), color="red"), stored_viewport, *unchanged, "", built_state
 
         except Exception as error:
             return (
-                dmc.Alert(f"❌ Ошибка: {str(error)}", color="red"),
+                dmc.Alert(bound_text(message("p1.error", error=message_source(error)), "slice-message", defer=True), color="red"),
                 no_update,
                 *unchanged,
                 "",
@@ -869,15 +872,15 @@ def register_analysis_callbacks(
             return no_update, no_update, no_update
         if action == "clear":
             # Data removed: the figure goes; the «Построить» button says why.
-            figure = dmc.Alert("❌ Загрузите model/obs данные", color="red") if button else ""
+            figure = dmc.Alert(bound_text(message("p1.pseudo.load"), "pseudo-message", defer=True), color="red") if button else ""
             return figure, "", _CLEARED_BUILD_STATE
         if action == "hint":
-            return _profile_hint(), "", _CLEARED_BUILD_STATE
+            return _profile_hint("pseudo-message"), "", _CLEARED_BUILD_STATE
         if action == "stale":
             shown = (build_state or {}).get("shown")
             return (
                 no_update if shown else "",
-                _stale_note("Построить псевдоразрезы"),
+                _stale_note("pseudo.build"),
                 {"shown": shown, "stale": True},
             )
         built_state = {"shown": "drawn" if has_drawn_profile else "auto", "stale": False}
@@ -956,7 +959,7 @@ def register_analysis_callbacks(
 
             if fig_pseudo_section is None:
                 return (
-                    dmc.Alert(status_msg, color="red", style={"whiteSpace": "pre-line"}),
+                    dmc.Alert(bound_text(message_source(status_msg), "pseudo-message", defer=True), color="red", style={"whiteSpace": "pre-line"}),
                     "",
                     built_state,
                 )
@@ -990,7 +993,7 @@ def register_analysis_callbacks(
                 [
                     graph,
                     dmc.Alert(
-                        status_msg,
+                        bound_text(message_source(status_msg), "pseudo-message", defer=True),
                         color="yellow",
                         style={"marginTop": "12px", "whiteSpace": "pre-line"},
                     ),
@@ -998,7 +1001,7 @@ def register_analysis_callbacks(
             ), "", built_state
 
         except Exception as error:
-            return dmc.Alert(f"❌ Ошибка: {str(error)}", color="red"), "", built_state
+            return dmc.Alert(bound_text(message("p1.error", error=message_source(error)), "pseudo-message", defer=True), color="red"), "", built_state
 
     @app.callback(
         [

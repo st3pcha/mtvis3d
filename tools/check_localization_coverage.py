@@ -84,7 +84,15 @@ def main() -> int:
         print(json.dumps(list(rows.values()), ensure_ascii=False, indent=2))
         return 0
     reviewed = json.loads(REVIEW.read_text(encoding="utf-8"))
-    expected = {signature(row) for row in reviewed}
+    expected = {signature(row) for row in reviewed if row["classification"] != "localized_p1"}
+    for locale in ("ru", "en"):
+        catalog = json.loads((ROOT / f"mtvis/locales/{locale}.json").read_text(encoding="utf-8"))
+        for row in reviewed:
+            if row["classification"] == "localized_p1":
+                for key in row["translation_keys"]:
+                    if key not in catalog:
+                        print(f"MISSING {locale} KEY: {key}")
+                        return 1
     changes = set(rows) ^ expected
     for key in sorted(changes):
         print(("UNREVIEWED: " if key in rows else "STALE REVIEW: ") + " | ".join(key))

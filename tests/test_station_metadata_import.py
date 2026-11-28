@@ -7,6 +7,7 @@ import pytest
 
 from mtvis.femtic_obs_loader import load_femtic_obs_content
 from mtvis.femtic_station_metadata import REQUIRED_FIELDS, read_femtic_stations_csv
+from mtvis.i18n import message_source, render_message
 from test_visualization_loading import _LoadApp, _payload, _runtime
 
 
@@ -149,10 +150,12 @@ def test_manual_upload_repeats_without_touching_observations_or_plot_versions():
 def test_manual_before_observe_and_bad_csv_have_diagnostics():
     app = _LoadApp()
     response = _manual(app, _csv())
-    assert response.status_code == 200 and "Сначала загрузите" in str(response.get_json())
+    assert response.status_code == 200
+    assert "Сначала загрузите" in render_message(message_source(app.runtime.station_metadata_error), "ru")
     app.upload("vis-obs-dat-upload", OBSERVE, "observe.dat")
     response = _manual(app, "bad csv")
-    assert response.status_code == 200 and "отсутствуют столбцы" in str(response.get_json())
+    assert response.status_code == 200
+    assert "отсутствуют столбцы" in render_message(message_source(app.runtime.station_metadata_error), "ru")
     assert app.runtime.station_metadata is None
 
 

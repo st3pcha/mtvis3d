@@ -13,6 +13,7 @@ from plotly.subplots import make_subplots
 from vtk.util.numpy_support import vtk_to_numpy
 
 from mtvis.misfit_history import IMPEDANCE_UNIT, component_label
+from mtvis.i18n import join_messages, message_text
 from mtvis.mt_data_structures import (
     COMPONENT_DISPLAY_ORDER,
     Component,
@@ -1731,8 +1732,7 @@ def _station_match_status_messages(match_result: StationMatchResult | None) -> l
     if len(name_mismatches) > 5:
         samples.append(f"... (+{len(name_mismatches) - 5})")
     return [
-        "⚠ Часть станций сопоставлена по координатам при разных именах "
-        f"({len(name_mismatches)}): {', '.join(samples)}"
+        message_text("p1.match.names", count=len(name_mismatches), names=", ".join(samples))
     ]
 
 
@@ -1744,14 +1744,12 @@ def _station_match_error_messages(match_result: StationMatchResult | None) -> li
     if match_result.unmatched_model:
         names = {str(station.name) for station in match_result.unmatched_model}
         errors.append(
-            "❌ Не удалось сопоставить по координатам станции model.dat "
-            f"({len(names)}): {_format_sample_names(names)}"
+            message_text("p1.match.missing", count=len(names), names=_format_sample_names(names))
         )
     if match_result.ambiguous_model:
         names = {str(item[0].name) for item in match_result.ambiguous_model}
         errors.append(
-            "❌ Неоднозначное сопоставление станций model.dat по координатам "
-            f"({len(names)}): {_format_sample_names(names)}"
+            message_text("p1.match.ambiguous", count=len(names), names=_format_sample_names(names))
         )
     return errors
 
@@ -3203,7 +3201,7 @@ def _create_profile_heatmap_figure(
     """
 
     if cache_dataset is None:
-        return None, "❌ Ошибка: Модель не загружена"
+        return None, message_text("p1.slice.no_model")
 
     station_dataset = (
         obs_data if obs_data is not None and len(obs_data.stations) > 0 else model_data
@@ -3212,9 +3210,9 @@ def _create_profile_heatmap_figure(
         station_dataset is not None
         and station_dataset.metadata.get("source_format") == "FEMTIC_result_csv"
     ):
-        return None, "❌ Ошибка: Для FEMTIC загрузите observe.dat"
+        return None, message_text("p1.slice.observe")
     if station_dataset is None or len(station_dataset.stations) == 0:
-        return None, "❌ Ошибка: Профиль не загружен"
+        return None, message_text("p1.slice.profile")
 
     if colorscale is None:
         colorscale = JET_COLORMAP
@@ -3262,7 +3260,7 @@ def _create_profile_heatmap_figure(
                 resistivity_array = cache_dataset.GetPointData().GetScalars()
 
         if resistivity_array is None:
-            return None, "❌ Ошибка: Не найдены данные сопротивления"
+            return None, message_text("p1.slice.resistivity")
 
         resistivity_data = np.array(
             [
@@ -3305,7 +3303,7 @@ def _create_profile_heatmap_figure(
             is_manual_profile,
         ) = _resolve_heatmap_profile_context(station_dataset, active_profile)
         if profile_points_2d.size == 0:
-            return None, "❌ Ошибка: не удалось упорядочить точки профиля"
+            return None, message_text("p1.slice.order")
 
         logger.info(
             f"Профиль: от ({profile_points_2d[0,0]:.1f}, {profile_points_2d[0,1]:.1f}) до ({profile_points_2d[-1,0]:.1f}, {profile_points_2d[-1,1]:.1f})"
@@ -3326,7 +3324,7 @@ def _create_profile_heatmap_figure(
             station_distances_plot = station_distances_plot - distance_offset
 
         if not profile_cells:
-            return None, "❌ Ошибка: не удалось построить профильные ячейки"
+            return None, message_text("p1.slice.cells")
 
         for cell in profile_cells:
             cell["sampling_geometry"] = _rectilinear_ray_geometry(
@@ -3542,7 +3540,7 @@ def _create_profile_heatmap_figure(
     except Exception as e:
         import traceback
 
-        error_msg = f"❌ Ошибка создания heatmap: {str(e)}"
+        error_msg = message_text("p1.slice.build_error", error=str(e))
         logger.error(error_msg)
         traceback.print_exc()
         return None, error_msg
@@ -3776,7 +3774,7 @@ def create_multiple_pseudo_sections_plotly(
     """
 
     if not params_list:
-        return None, "❌ Не указаны параметры для отображения"
+        return None, message_text("p1.pseudo.parameters")
 
     try:
 
@@ -3791,7 +3789,7 @@ def create_multiple_pseudo_sections_plotly(
         ) = _resolve_aligned_profile_context(model_data, obs_data, active_profile)
         match_errors = _station_match_error_messages(match_result)
         if match_errors:
-            return None, "\n".join(match_errors)
+            return None, join_messages(match_errors)
         diagnostic_messages = _station_match_status_messages(match_result)
         if (
             not ordered_model_stations
@@ -3799,14 +3797,14 @@ def create_multiple_pseudo_sections_plotly(
             or coords.size == 0
             or final_distances.size == 0
         ):
-            return None, "❌ Не удалось согласовать станции model.dat и obs.dat"
+            return None, message_text("p1.pseudo.align")
 
         periods = _selected_periods_for_pseudo_sections(
             ordered_model_stations,
             ordered_obs_stations,
         )
         if periods.size == 0:
-            return None, "❌ Нет валидных периодов для построения псевдоразрезов"
+            return None, message_text("p1.pseudo.periods")
         rms_data = _build_rms_data_for_station_pairs(
             ordered_model_stations,
             ordered_obs_stations,
@@ -4395,9 +4393,11 @@ def create_multiple_pseudo_sections_plotly(
                 top = float(np.clip((marker - low) / (high - low), 0.0, 1.0))
                 _add_section_frame(fig, x_domain_ref, y_domain_ref, 0.0, top, top)
 
-        fig.update_layout(meta={**dict(fig.layout.meta or {}), "slice_text_bindings": text_bindings})
+        from mtvis.slice_i18n import bind_figure_text
+
+        bind_figure_text(fig, text_bindings)
         # Success needs no message; only station-matching warnings are returned.
-        status_msg = "\n".join(diagnostic_messages)
+        status_msg = join_messages(diagnostic_messages)
         if status_msg:
             logger.info(status_msg)
 
@@ -4406,7 +4406,7 @@ def create_multiple_pseudo_sections_plotly(
     except Exception as e:
         import traceback
 
-        error_msg = f"❌ Ошибка построения псевдоразрезов: {str(e)}"
+        error_msg = message_text("p1.pseudo.build_error", error=str(e))
         logger.error(error_msg)
         traceback.print_exc()
         return None, error_msg
