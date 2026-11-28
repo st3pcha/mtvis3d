@@ -19,8 +19,11 @@ GUARDED_FILES = (
     "mtvis/sections_plotting.py",
     "mtvis/vtk_render.py",
     "mtvis/femtic_station_metadata.py",
+    "mtvis/layout/observed_curves_tab_layout.py",
+    "mtvis/assets/localization.js",
     "mtvis/assets/slice_figure_fit.js",
 )
+LOCALIZED = {"localized_p1", "localized_curves"}
 CYRILLIC = re.compile("[А-Яа-яЁё]")
 
 
@@ -84,11 +87,11 @@ def main() -> int:
         print(json.dumps(list(rows.values()), ensure_ascii=False, indent=2))
         return 0
     reviewed = json.loads(REVIEW.read_text(encoding="utf-8"))
-    expected = {signature(row) for row in reviewed if row["classification"] != "localized_p1"}
+    expected = {signature(row) for row in reviewed if row["classification"] not in LOCALIZED}
     for locale in ("ru", "en"):
         catalog = json.loads((ROOT / f"mtvis/locales/{locale}.json").read_text(encoding="utf-8"))
         for row in reviewed:
-            if row["classification"] == "localized_p1":
+            if row["classification"] in LOCALIZED:
                 for key in row["translation_keys"]:
                     if key not in catalog:
                         print(f"MISSING {locale} KEY: {key}")

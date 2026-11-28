@@ -55,8 +55,12 @@
     "function": "module",
     "text": "Загрузите наблюденные или модельные данные на вкладке «3D-визуализация»",
     "line": 30,
-    "classification": "deferred_other",
-    "reason": "Other tab: a later localization stage; no edits here."
+    "classification": "localized_curves",
+    "reason": "Explicit RU/EN binding in the observed/modelled curves presentation.",
+    "translation_keys": [
+      "curves.hint",
+      "tabs.visualization"
+    ]
   },
   {
     "file": "mtvis/callbacks/analysis_callbacks.py",
@@ -151,32 +155,45 @@
     "function": "create_obs_curves_section_callback",
     "text": "Не выбрано ни одной компоненты",
     "line": 1234,
-    "classification": "deferred_other",
-    "reason": "Other tab: a later localization stage; no edits here."
+    "classification": "localized_curves",
+    "reason": "Explicit RU/EN binding in the observed/modelled curves presentation.",
+    "translation_keys": [
+      "curves.no_components"
+    ]
   },
   {
     "file": "mtvis/callbacks/analysis_callbacks.py",
     "function": "create_obs_curves_section_callback",
     "text": "❌ Не удалось построить графики данных",
     "line": 1295,
-    "classification": "deferred_other",
-    "reason": "Other tab: a later localization stage; no edits here."
+    "classification": "localized_curves",
+    "reason": "Explicit RU/EN binding in the observed/modelled curves presentation.",
+    "translation_keys": [
+      "curves.empty"
+    ]
   },
   {
     "file": "mtvis/callbacks/analysis_callbacks.py",
     "function": "create_obs_curves_section_callback",
     "text": "f'❌ Ошибка: {str(error)}'",
     "line": 1299,
-    "classification": "deferred_other",
-    "reason": "Other tab: a later localization stage; no edits here."
+    "classification": "localized_curves",
+    "reason": "Explicit RU/EN binding in the observed/modelled curves presentation.",
+    "translation_keys": [
+      "p1.error"
+    ]
   },
   {
     "file": "mtvis/callbacks/analysis_callbacks.py",
     "function": "refresh_observed_station_options",
     "text": "f'Пикет {index + 1}'",
     "line": 1354,
-    "classification": "deferred_other",
-    "reason": "Other tab: a later localization stage; no edits here."
+    "classification": "localized_curves",
+    "reason": "Explicit RU/EN binding in the observed/modelled curves presentation.",
+    "translation_keys": [
+      "curves.station_fallback",
+      "site"
+    ]
   },
   {
     "file": "mtvis/callbacks/analysis_callbacks.py",
@@ -1381,56 +1398,77 @@
     "function": "module",
     "text": "мВ/(км·нТл)",
     "line": 4417,
-    "classification": "technical",
-    "reason": "Scientific units or exported file column headers; preserve literally."
+    "classification": "localized_curves",
+    "reason": "Explicit RU/EN binding in the observed/modelled curves presentation.",
+    "translation_keys": [
+      "curves.figure.z_magnitude"
+    ]
   },
   {
     "file": "mtvis/sections_plotting.py",
     "function": "observed_panel_groups",
     "text": "f'Индукционные стрелки, {name} W'",
     "line": 4615,
-    "classification": "deferred_other",
-    "reason": "Other tab: a later localization stage; no edits here."
+    "classification": "localized_curves",
+    "reason": "Explicit RU/EN binding in the observed/modelled curves presentation.",
+    "translation_keys": [
+      "curves.figure.arrows",
+      "curves.arrows"
+    ]
   },
   {
     "file": "mtvis/sections_plotting.py",
     "function": "_add_tipper_arrow_panel",
     "text": "f'{source_label}: |W| = {length:.3g}, Азимут = {azimuth:.0f}°'",
     "line": 5298,
-    "classification": "deferred_other",
-    "reason": "Other tab: a later localization stage; no edits here."
+    "classification": "localized_curves",
+    "reason": "Explicit RU/EN binding in the observed/modelled curves presentation.",
+    "translation_keys": [
+      "curves.figure.arrow_value",
+      "curves.source.obs",
+      "curves.source.calc"
+    ]
   },
   {
     "file": "mtvis/sections_plotting.py",
     "function": "_add_tipper_arrow_panel",
     "text": "f'T = {_format_plain_number(period)} с<br>'",
     "line": 5336,
-    "classification": "technical",
-    "reason": "Scientific period notation and unit, without a user-language caption."
+    "classification": "localized_curves",
+    "reason": "Explicit RU/EN binding in the observed/modelled curves presentation.",
+    "translation_keys": [
+      "curves.figure.arrow_period"
+    ]
   },
   {
     "file": "mtvis/sections_plotting.py",
     "function": "create_obs_curves_sections_plotly",
     "text": "f'Выбрано пикетов: {len(range_indices)} · страница {page}/{max_page}'",
     "line": 5784,
-    "classification": "deferred_other",
-    "reason": "Other tab: a later localization stage; no edits here."
+    "classification": "localized_curves",
+    "reason": "Explicit RU/EN binding in the observed/modelled curves presentation.",
+    "translation_keys": [
+      "curves.compare_title"
+    ]
   },
   {
     "file": "mtvis/sections_plotting.py",
     "function": "create_obs_curves_sections_plotly",
     "text": "f'Станции {selected_indices[0] + 1}-{selected_indices[-1] + 1} из {len(primary_data.stations)} · страница {page}/{max_page}'",
     "line": 5786,
-    "classification": "deferred_other",
-    "reason": "Other tab: a later localization stage; no edits here."
+    "classification": "localized_curves",
+    "reason": "Explicit RU/EN binding in the observed/modelled curves presentation.",
+    "translation_keys": [
+      "curves.grid_title"
+    ]
   },
   {
     "file": "mtvis/sections_plotting.py",
     "function": "create_obs_curves_sections_plotly",
     "text": "f'❌ Ошибка создания графиков наблюденных данных: {str(e)}'",
     "line": 5832,
-    "classification": "deferred_other",
-    "reason": "Other tab: a later localization stage; no edits here."
+    "classification": "diagnostic",
+    "reason": "Builder logs the exception and returns None; the callback presents the localized empty-result alert."
   },
   {
     "file": "mtvis/sections_plotting.py",

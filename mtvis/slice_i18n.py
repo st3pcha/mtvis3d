@@ -32,6 +32,8 @@ def bind_slice_text(figure, end_labels, overrides, annotation_start) -> None:
 
 
 def _binding_text(binding, locale):
+    if "messages" in binding:
+        return [render_message(source, locale) for source in binding["messages"]]
     text = render_message(binding, locale)
     if binding.get("wrap"):
         text = text.replace(" ", "<br>", 1)
