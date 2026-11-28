@@ -5,15 +5,22 @@ import json
 
 from dash import Patch, html, no_update
 
-from mtvis.i18n import message, render_message
+from mtvis.i18n import ACTIVE_LOCALES, message, message_source, render_message, resolve_locale
 
 
-def bound_text(value, target, *, locale="ru", title=None, **props):
+def bound_text(value, target, *, locale="ru", title=None, defer=False, **props):
+    value, title = message_source(value), message_source(title)
+    localized = {
+        language: [render_message(value, language), render_message(title, language) or ""]
+        for language in ACTIVE_LOCALES
+    }
+    text, tooltip = localized[resolve_locale(locale)]
     return html.Span(
-        render_message(value, locale),
+        "" if defer else text,
         id={"type": "vis-dynamic-text", "target": target},
-        title=render_message(title, locale) or "",
-        **{"data-i18n": json.dumps({"text": value, "title": title}, ensure_ascii=False)},
+        title="" if defer else tooltip,
+        **{"data-i18n": json.dumps({"text": value, "title": title}, ensure_ascii=False),
+           "data-i18n-presentation": localized},
         **props,
     )
 

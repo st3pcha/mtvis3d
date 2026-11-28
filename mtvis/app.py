@@ -5,7 +5,7 @@ from mtvis.app_logging import get_logger, setup_logging
 from mtvis.app_runtime import AppRuntime
 from mtvis.callbacks.analysis_callbacks import register_analysis_callbacks
 from mtvis.callbacks.colorbar_callbacks import register_colorbar_callbacks
-from mtvis.callbacks.localization_callbacks import register_localization_callbacks
+from mtvis.callbacks.localization_callbacks import localization_hooks, register_localization_callbacks
 from mtvis.callbacks.model_building_callbacks import register_model_building_callbacks
 from mtvis.callbacks.settings_reset_callbacks import register_settings_reset_callbacks
 from mtvis.callbacks.visualization_callbacks import register_visualization_callbacks
@@ -33,7 +33,7 @@ matplotlib.use("Agg")
 setup_logging()
 logger = get_logger(__name__)
 
-app = dash.Dash(__name__, title="MTvis3D")
+app = dash.Dash(__name__, title="MTvis3D", hooks=localization_hooks())
 app.scripts.config.serve_locally = True
 app.css.config.serve_locally = True
 

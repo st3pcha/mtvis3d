@@ -1,5 +1,82 @@
 # HANDOFF
 
+## Checkpoint 2026-11-28 - Persisted EN and empty-page startup
+
+- The three upload buttons already live inside dcc.Upload in the initial layout.
+  Dash 4.1.0 suspends the Upload subtree for async-upload.js. A newly hydrated
+  DashWrapper takes its parent's supplied component snapshot on the first
+  render. This can be the original RU snapshot even after update_labels has
+  written EN to the live layout. The file-set box and heading have separate
+  presentation paths. No callback creates the upload cards.
+- The renderer's layout_post hook applies EN to existing bound labels, empty
+  statuses and automatic placeholders before hydration. It reads the pinned
+  Dash persistence record without changing it or the selector default.
+  request_post applies the current locale to explicit HTML and Plotly text
+  bindings in arriving responses before insertion. Existing Outputs, IDs,
+  ALL handling, set_props patches and data/figure builders are retained.
+- Changed app.py, callbacks/localization_callbacks.py, assets/localization.js,
+  visualization_i18n.py, slice_i18n.py and the existing profile/section figure
+  binding calls. Added Node regressions over the real Flask layout, plus
+  assertions for empty Clear data status and the general Reset response.
+- In-process Flask replay with an empty layout and EN: 122 registered callbacks,
+  62 initially eligible server callbacks, 59 HTTP 200 and 3 HTTP 204. Static
+  dependency layers contained 40 / 9 / 7 / 3 / 1 / 2 callbacks. The measured
+  requests totalled 165 ms sequentially (median 1.26 ms), including ~19 ms
+  across nine locale consumers. The two palette editors cost ~29 ms each and
+  the empty profile source ~17 ms per request. VTK returned the no-model status
+  before geometry, and file parsers and numerical section builders were idle.
+- Key chains: rho intervals / axis controls → 3D update → VTK status;
+  profile source → map presentation, and profile status / section results →
+  dynamic text; slice build → auto-range placeholders. D-Hexa recommendations
+  → plan → active plan → automatic obs-site → active obs-site → validation /
+  metrics is the longest static chain, including when the stores are empty.
+- Warm HTML/layout/dependencies requests were ~3 / 23 / 2 ms. Initial script
+  tags total ~2.13 MB uncompressed, and async-upload.js adds 19.4 kB on demand.
+  A separate importtime run measured ~3.66 s in mtvis.app in a new process.
+  Request replay excludes browser scheduling, script execution and React paint.
+- Clear data empties vis-load-status. General Reset clears runtime and reloads
+  via dcc.Location. The existing removal and settings-reset notices are for
+  automatic actions during loads. No notification or startup optimization added.
+- Focused suite: 244 passed, and four of those tests passed again with the final
+  startup and Clear/Reset assertions. Coverage: 110 reviewed source fragments.
+  Browser paint and the historical 7.5–7.9 s measurement remain unverified on
+  this checkout. Full pytest, browser automation and heavy runs were omitted.
+
+## Checkpoint 2026-11-18 - Remaining P1 messages in 3D, slices and pseudosections
+
+- Localized the inventory's remaining P1 load/remove/reset/path/file/CSV statuses,
+  section empty/profile/stale/parameter/build errors, and pseudosection
+  periods/station-matching/build warnings and errors. Added 58 RU/EN keys.
+- Reused message/render_message and bound_text. MessageText retains the existing
+  RU string API while carrying explicit message descriptors through builders,
+  ValueError and CSV metadata; arbitrary parser diagnostics stay literal.
+- P1 Span children/title are initially empty until the existing sole text
+  presenter renders the current locale, including late load results. Existing
+  computational/container Outputs, no_update/PreventUpdate, scientific paths,
+  figures, data and exports are preserved. No locale Input reaches a builder.
+  The extra text presentation is asynchronous; browser latency was not measured.
+- Updated LOCALIZATION_MESSAGE_INVENTORY.md and its JSON classifications:
+  67 original fragments are localized_p1 with translation_keys, 110 raw fragments
+  remain explicitly reviewed. Synthetic loaded_model_dat_name is internal
+  metadata, not a visible message. Coverage still rejects new/reintroduced raw
+  strings and now rejects missing RU/EN keys for localized_p1 records.
+- Changed: i18n.py, visualization_i18n.py, loaded_file_set.py,
+  femtic_station_metadata.py, sections_plotting.py,
+  callbacks/{analysis,visualization,localization}_callbacks.py, locales/{ru,en}.json;
+  tools/check_localization_coverage.py, tests/{test_p1_message_i18n (new),
+  test_visualization_loading,test_station_metadata_import,
+  test_visualization_dynamic_i18n,test_localization_callbacks}.py,
+  inventory/report and this checkpoint.
+- Validation: 251 focused tests passed (18 dependency deprecation warnings).
+  Covers empty/error/stale states, first EN, RU/EN roundtrips, late results,
+  literal data, forbidden builders/loaders during translation, unique Dash
+  Outputs, optional absent dynamic graphs and numeric Plotly preservation.
+  Coverage: 110 raw fragments reviewed, no gaps; py_compile, encoding scan
+  (49 mtvis files) and git diff --check passed.
+- No remaining inventory P1. P2 PNG/Rho(Z)/JS scaling, detailed parser diagnostics
+  and other tabs remain outside this task. No full pytest, browser/MCP, heavy
+  calculations or commits; no next task started.
+
 ## Checkpoint 2026-11-17 - Conditional-message inventory and no-model status
 
 - Confirmed the reported no-model text originates in vtk_render's HTML

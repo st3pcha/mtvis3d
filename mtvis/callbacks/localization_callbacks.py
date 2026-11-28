@@ -5,6 +5,7 @@ import json
 from dash import ALL, Input, Output, State, ctx, no_update, set_props
 
 from mtvis.i18n import render_message, resolve_locale, translate
+from mtvis.callbacks.colorbar_callbacks import auto_placeholders
 from mtvis.layout.main_layout import VIS_PALETTE_LABELS
 from mtvis.sections_plotting import SLICE_RASTER_DEFAULT_SIZE
 from mtvis.slice_i18n import slice_text_patch
@@ -195,6 +196,45 @@ CHOICE_LABELS = (
 )
 
 
+def _label_values(locale):
+    locale = resolve_locale(locale)
+    params = dict(
+        width=SLICE_RASTER_DEFAULT_SIZE[0],
+        height=SLICE_RASTER_DEFAULT_SIZE[1],
+        profile_selection=translate("vis.profile_selection", locale),
+        draw_open_path=translate("vis.tool.draw_open_path", locale),
+        slices=translate("tabs.slices", locale),
+        pseudo=translate("tabs.pseudo", locale),
+    )
+    return [translate(key, locale, **params) for _cid, _prop, key in TEXT_LABELS] + [
+        [{"label": translate(key, locale), "value": value} for value, key in choices]
+        for _cid, _prop, choices in CHOICE_LABELS
+    ]
+
+
+DYNAMIC_TEXT_CONTAINERS = (
+    "vis-file-set-panel", "profile-stations-info", "clip-to-core-status",
+    "profile-selection-status", "vis-load-status", "profile-heatmap-container",
+    "slice-build-note", "pseudo-section-container", "pseudo-build-note",
+)
+
+
+def localization_hooks() -> dict[str, str]:
+    # Lazy descendants must get the translated props in the initial layout.
+    startup_labels = {}
+    for (component_id, prop, _), value in zip(TEXT_LABELS + CHOICE_LABELS, _label_values("en")):
+        startup_labels.setdefault(component_id, {})[prop] = value
+    for prefix in ("", "slice-"):
+        for bound, text in zip(("min", "max"), auto_placeholders(None, "en")):
+            startup_labels.setdefault(f"{prefix}value-{bound}", {})["placeholder"] = text
+    labels_json = json.dumps(startup_labels).replace("<", "\\u003c")
+    containers_json = json.dumps([*DYNAMIC_TEXT_CONTAINERS, "vtk-status-message"])
+    return {
+        "layout_post": f"layout => window.mtvisLocalization.prepareLayout(layout, {labels_json})",
+        "request_post": f"(_payload, response) => window.mtvisLocalization.prepareResponse(response, {containers_json})",
+    }
+
+
 def register_localization_callbacks(app) -> None:
     @app.callback(
         Output("vtk-status-message", "children"),
@@ -210,13 +250,9 @@ def register_localization_callbacks(app) -> None:
         Output({"type": "vis-dynamic-text", "target": ALL}, "title"),
         Input("ui-language", "value"),
         Input({"type": "vis-dynamic-text", "target": ALL}, "data-i18n"),
-        Input("vis-file-set-panel", "children"),
-        Input("profile-stations-info", "children"),
-        Input("clip-to-core-status", "children"),
-        Input("profile-selection-status", "children"),
+        *[Input(component_id, "children") for component_id in DYNAMIC_TEXT_CONTAINERS],
     )
     def update_visualization_dynamic_text(locale, bindings, *_arrivals):
-        # shortcut: late results need an arrival patch; use client rendering to prevent that flicker.
         # Missing bindings keep their ALL slot.
         texts, titles = [], []
         for binding in bindings or []:
@@ -276,13 +312,4 @@ def register_localization_callbacks(app) -> None:
         Input("ui-language", "value"),
     )
     def update_labels(locale):
-        locale = resolve_locale(locale)
-        return [translate(key, locale, width=SLICE_RASTER_DEFAULT_SIZE[0],
-                          height=SLICE_RASTER_DEFAULT_SIZE[1],
-                          profile_selection=translate("vis.profile_selection", locale),
-                          draw_open_path=translate("vis.tool.draw_open_path", locale),
-                          slices=translate("tabs.slices", locale), pseudo=translate("tabs.pseudo", locale))
-                for _component_id, _prop, key in TEXT_LABELS] + [
-            [{"label": translate(key, locale), "value": value} for value, key in choices]
-            for _component_id, _prop, choices in CHOICE_LABELS
-        ]
+        return _label_values(locale)

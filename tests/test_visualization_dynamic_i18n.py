@@ -42,7 +42,7 @@ def _callback(app, name):
 def _post_text(app, nodes, locale, trigger="ui-language.value"):
     key, spec = next((key, spec) for key, spec in app.callback_map.items()
                      if "vis-dynamic-text" in key)
-    values = [locale, [node.get("data-i18n") for node in nodes], [], "", "", ""]
+    values = [locale, [node.get("data-i18n") for node in nodes]] + [""] * (len(spec["inputs"]) - 2)
     response = app.server.test_client().post("/_dash-update-component", json={
         "output": key,
         "outputs": [[{"id": node["id"], "property": prop} for node in nodes]
@@ -341,7 +341,13 @@ def test_actual_load_clip_profile_reset_outputs_use_selected_language(monkeypatc
         ("vis-station-names-upload", "filename"): "stations.csv",
     }, "vis-station-names-upload.contents")
     assert names.status_code == 200, names.get_data(as_text=True)
-    _assert_initial_language(names.get_json()["response"]["vis-file-set-panel"]["children"], locale)
+    names_nodes = _bound_nodes(names.get_json()["response"]["vis-file-set-panel"]["children"])
+    issue = next(node for node in names_nodes if node["id"]["target"] == "files-name-issues")
+    assert issue["children"] == "" and issue["title"] == ""
+    shown = _post_text(load_app.app, names_nodes, locale, "vis-file-set-panel.children")
+    assert shown["files-name-issues"]["children"] == translate(
+        "p1.csv.error", locale, error="list index out of range")
+    _assert_initial_language([{"props": node} for node in names_nodes if node is not issue], locale)
     cleared = load_app.call("vis-file-set-panel.children", language, "vis-clear-loaded-data.n_clicks")
     assert cleared.status_code == 200, cleared.get_data(as_text=True)
     for component_id in ("vis-file-set-panel", "profile-stations-info"):

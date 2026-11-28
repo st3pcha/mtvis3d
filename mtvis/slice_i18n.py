@@ -2,7 +2,7 @@
 
 from dash import Patch, no_update
 
-from mtvis.i18n import render_message, translate
+from mtvis.i18n import ACTIVE_LOCALES, render_message, resolve_locale, translate
 
 
 def bind_slice_text(figure, end_labels, overrides, annotation_start) -> None:
@@ -28,16 +28,30 @@ def bind_slice_text(figure, end_labels, overrides, annotation_start) -> None:
                 bindings.append({"path": ["layout", "annotations", annotation_index, "text"],
                                  "key": "compass_points", "compass": compass.index(text)})
             annotation_index += 1
+    bind_figure_text(figure, bindings)
+
+
+def _binding_text(binding, locale):
+    text = render_message(binding, locale)
+    if binding.get("wrap"):
+        text = text.replace(" ", "<br>", 1)
+    if "compass" in binding:
+        text = f"<b>{text.split(',')[binding['compass']].strip()}</b>"
+    return text
+
+
+def bind_figure_text(figure, bindings) -> None:
+    bindings = [
+        {**binding, "presentation": {locale: _binding_text(binding, locale) for locale in ACTIVE_LOCALES}}
+        for binding in bindings
+    ]
     figure.update_layout(meta={**dict(figure.layout.meta or {}), "slice_text_bindings": bindings})
 
 
 def _translations(bindings, locale):
+    locale = resolve_locale(locale)
     for binding in bindings:
-        text = render_message(binding, locale)
-        if binding.get("wrap"):
-            text = text.replace(" ", "<br>", 1)
-        if "compass" in binding:
-            text = f"<b>{text.split(',')[binding['compass']].strip()}</b>"
+        text = (binding["presentation"][locale] if "presentation" in binding else _binding_text(binding, locale))
         yield binding["path"], text
 
 

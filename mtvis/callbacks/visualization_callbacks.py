@@ -17,8 +17,8 @@ from mtvis.app_runtime import REMOVE_DATA_ALWAYS, REMOVE_DATA_IF_OTHER_SIZE
 from mtvis.callbacks.settings_reset_callbacks import RESET_ALL, RESET_LIMITS, RESET_NOTHING
 from mtvis.layout.main_layout import RHO_INTERVAL_COUNT, _rho_interval_row_style
 from mtvis.loaded_file_set import build_file_set_panel
-from mtvis.i18n import message, render_message, translate
-from mtvis.slice_i18n import slice_text_patch
+from mtvis.i18n import join_messages, message, message_source, message_text, render_message, translate
+from mtvis.slice_i18n import bind_figure_text, slice_text_patch
 from mtvis.visualization_i18n import (
     apply_text_patch, bound_text, combined_text_patch, station_status_message,
 )
@@ -123,26 +123,26 @@ def _pick_profile_dataset(model_data, obs_data):
 
 _STATE_DATA_KEYS = {"obs": "obs_data", "mod": "model_data"}
 _RESET_STATUS = {
-    RESET_LIMITS: "пределы шкал сброшены",
-    RESET_ALL: "все настройки сброшены",
+    RESET_LIMITS: message_text("p1.load.reset_limits"),
+    RESET_ALL: message_text("p1.load.reset_all"),
 }
 _REMOVED_DATA_TEXT = {
-    ("obs", "mod"): "Наблюденные и модельные данные удалены",
-    ("obs",): "Наблюденные данные удалены",
-    ("mod",): "Модельные данные удалены",
+    ("obs", "mod"): message_text("p1.load.removed_obs_mod"),
+    ("obs",): message_text("p1.load.removed_obs"),
+    ("mod",): message_text("p1.load.removed_mod"),
 }
 
 
 def _data_removal_status(removed, remove_data, log_removed, profile_removed) -> list[str]:
     """Status parts after the remove-data option emptied obs/mod slots."""
     reason = (
-        " при загрузке модели" if remove_data == REMOVE_DATA_ALWAYS else ": модель другого размера"
+        message_text("p1.load.always" if remove_data == REMOVE_DATA_ALWAYS else "p1.load.other_size")
     )
-    parts = [_REMOVED_DATA_TEXT[tuple(slot for slot in ("obs", "mod") if slot in removed)] + reason]
+    parts = [join_messages([_REMOVED_DATA_TEXT[tuple(slot for slot in ("obs", "mod") if slot in removed)], reason], "")]
     if log_removed:
-        parts.append("файлы сходимости удалены")
+        parts.append(message_text("p1.load.logs"))
     if profile_removed:
-        parts.append("профиль удален")
+        parts.append(message_text("p1.load.profile"))
     return parts
 
 
@@ -293,11 +293,12 @@ def _load_status_block(lines: list[tuple[str, bool]]):
     if len(lines) == 1:
         text, is_error = lines[0]
         style = {**_LOAD_STATUS_BOX_STYLE, "color": _LOAD_ERROR_COLOR} if is_error else _LOAD_STATUS_BOX_STYLE
-        return html.Div(text, style=style)
+        return html.Div(bound_text(text, "load-status-0", defer=True), style=style)
     return html.Div(
         [
-            html.Div(text, style={"color": _LOAD_ERROR_COLOR} if is_error else None)
-            for text, is_error in lines
+            html.Div(bound_text(text, f"load-status-{index}", defer=True),
+                     style={"color": _LOAD_ERROR_COLOR} if is_error else None)
+            for index, (text, is_error) in enumerate(lines)
         ],
         style=_LOAD_STATUS_BOX_STYLE,
     )
@@ -376,9 +377,9 @@ def _build_empty_profile_selection_figure(message: str, key=None) -> go.Figure:
     fig.update_xaxes(visible=False)
     fig.update_yaxes(visible=False)
     if key:
-        fig.update_layout(meta={"slice_text_bindings": [
+        bind_figure_text(fig, [
             {"path": ["layout", "annotations", 0, "text"], "key": key},
-        ]})
+        ])
     return fig
 
 
@@ -643,7 +644,7 @@ def _build_profile_selection_figure(
         scaleanchor="x",
         scaleratio=1,
     )
-    fig.update_layout(meta={**dict(fig.layout.meta or {}), "slice_text_bindings": bindings})
+    bind_figure_text(fig, bindings)
     return fig
 
 
@@ -1093,7 +1094,7 @@ def register_visualization_callbacks(
             text = base64.b64decode(contents.split(",", 1)[1], validate=True).decode("utf-8-sig")
             metadata = read_femtic_stations_csv(text, observed, filename or "stations.csv")
         except (ValueError, IndexError, UnicodeError) as failure:
-            error = f"Имена пунктов МТЗ: {failure}"
+            error = message_text("p1.csv.error", error=message_source(failure))
         if not commit_station_metadata(ticket, observed, metadata, error):
             return no_update, None, no_update
         state = get_runtime_state()
@@ -1283,13 +1284,13 @@ def register_visualization_callbacks(
             "vis-obs-dat-path",
             "vis-obs-dat-path-btn",
         )
-        def _read_path_text(raw_path: str, what: str) -> tuple[str, Path]:
+        def _read_path_text(raw_path: str, what: dict) -> tuple[str, Path]:
             cleaned = (raw_path or "").strip().strip('"').strip("'").strip()
             if not cleaned:
-                raise ValueError(f"Не указан путь к файлу: {what}")
+                raise ValueError(message_text("p1.load.path", what=what))
             file_path = Path(cleaned)
             if not file_path.is_file():
-                raise ValueError(f"Файл не найден: {cleaned}")
+                raise ValueError(message_text("p1.load.not_found", path=cleaned))
             return file_path.read_text(encoding="utf-8"), file_path
 
         if not any(
@@ -1337,7 +1338,7 @@ def register_visualization_callbacks(
                     [file_name], _upload_size_bytes(grid_contents), grid_last_modified
                 )
             elif grid_path_triggered and grid_path:
-                grid_text, grid_file = _read_path_text(grid_path, "модель")
+                grid_text, grid_file = _read_path_text(grid_path, message("vis.files.lower.grid"))
                 file_name = grid_file.name
                 grid_stat = grid_file.stat()
                 grid_info = _file_info(
@@ -1369,10 +1370,10 @@ def register_visualization_callbacks(
                         swap_xy_to_internal=swap_xy_to_internal,
                     )
                 else:
-                    raise ValueError("Поддерживаются только .rho, .ws и .vtk для модели")
+                    raise ValueError(message_text("p1.load.model_type"))
 
                 if new_grid is None:
-                    raise ValueError(f"Не удалось прочитать файл модели: {file_name}")
+                    raise ValueError(message_text("p1.load.model_error", name=file_name))
 
                 loaded_slots["grid"] = (new_grid, file_name)
                 file_infos["grid"] = {**grid_info, "axis_order": file_axis_order}
@@ -1406,7 +1407,7 @@ def register_visualization_callbacks(
                     len(model_texts) - len(model_modified)
                 )
             elif model_dat_path_triggered and model_dat_path:
-                path_text, model_file = _read_path_text(model_dat_path, "мод. данные")
+                path_text, model_file = _read_path_text(model_dat_path, message("vis.files.lower.mod"))
                 model_texts = [path_text]
                 names_list = [model_file.name]
                 model_stat = model_file.stat()
@@ -1417,7 +1418,7 @@ def register_visualization_callbacks(
             def _model_files_info(indices, axis_order=None):
                 modified = [model_modified[i] for i in indices if model_modified[i]]
                 return _file_info(
-                    [names_list[i] or "без имени" for i in indices],
+                    [names_list[i] or message_text("p1.load.unnamed") for i in indices],
                     sum(model_sizes[i] for i in indices),
                     max(modified) if modified else None,
                     model_folder,
@@ -1439,7 +1440,7 @@ def register_visualization_callbacks(
                 if femtic_items:
                     femtic_texts = [text for text, _name in femtic_items]
                     ignored_names = [
-                        str(name or "без имени")
+                        name or message_text("p1.load.unnamed")
                         for (_text, name), is_femtic in zip(model_items, femtic_flags)
                         if not is_femtic
                     ]
@@ -1449,7 +1450,7 @@ def register_visualization_callbacks(
                         source_name="FEMTIC result CSV",
                     )
                     if new_model_data is None or not new_model_data.stations:
-                        raise ValueError("Не удалось прочитать FEMTIC result .csv")
+                        raise ValueError(message_text("p1.load.result_error"))
                     loaded_model_dat_name = f"FEMTIC result CSV ({len(femtic_texts)} файл.)"
                     loaded_slots["mod"] = (new_model_data, loaded_model_dat_name)
                     file_infos["mod"] = _model_files_info(
@@ -1457,7 +1458,7 @@ def register_visualization_callbacks(
                     )
                     if ignored_names:
                         status_messages.append(
-                            "Пропущены не FEMTIC result CSV: " + ", ".join(ignored_names[:5])
+                            message_text("p1.load.ignored", names=join_messages(ignored_names[:5], ", "))
                         )
                 else:
                     skipped_names = []
@@ -1478,8 +1479,7 @@ def register_visualization_callbacks(
                         skipped_names.append(str(file_name))
                     else:
                         status_messages.append(
-                            "Файл модельных данных не распознан: "
-                            + ", ".join(skipped_names[:5])
+                            message_text("p1.load.unrecognized", names=", ".join(skipped_names[:5]))
                         )
 
             obs_dat_text = None
@@ -1491,7 +1491,7 @@ def register_visualization_callbacks(
                     [file_name], _upload_size_bytes(obs_dat_contents), obs_dat_last_modified
                 )
             elif obs_dat_path_triggered and obs_dat_path:
-                obs_dat_text, obs_file = _read_path_text(obs_dat_path, "набл. данные")
+                obs_dat_text, obs_file = _read_path_text(obs_dat_path, message("vis.files.lower.obs"))
                 file_name = obs_file.name
                 obs_stat = obs_file.stat()
                 obs_info = _file_info(
@@ -1519,7 +1519,7 @@ def register_visualization_callbacks(
                         swap_xy_to_internal=swap_xy_to_internal,
                     )
                 if new_obs_data is None or not new_obs_data.stations:
-                    raise ValueError(f"Не удалось прочитать obs .dat: {file_name}")
+                    raise ValueError(message_text("p1.load.obs_error", name=file_name))
                 loaded_slots["obs"] = (new_obs_data, file_name)
                 file_infos["obs"] = {**obs_info, "axis_order": file_axis_order}
                 if obs_file is not None and new_obs_data.metadata.get("source_format") == "FEMTIC_observe":
@@ -1530,7 +1530,7 @@ def register_visualization_callbacks(
                                 sidecar.read_text(encoding="utf-8-sig"), new_obs_data, sidecar.name,
                             )
                     except (OSError, UnicodeError, ValueError) as error:
-                        station_metadata_error = f"Имена пунктов МТЗ: {error}"
+                        station_metadata_error = message_text("p1.csv.error", error=message_source(error))
 
             remove_data = remove_data or REMOVE_DATA_IF_OTHER_SIZE
             commit_result = commit_loaded_slots(
@@ -1594,7 +1594,7 @@ def register_visualization_callbacks(
             ):
                 profile_value = _default_active_profile(corridor_width)
                 status_messages.insert(
-                    0, "Профиль удален: в его коридоре меньше 2 пунктов новых данных"
+                    0, message_text("p1.load.profile_lost")
                 )
 
             # «При загрузке модели сбрасывать»: groups B/C by the reset callback.
@@ -1609,8 +1609,7 @@ def register_visualization_callbacks(
                 status_messages.append(_RESET_STATUS[reset_scope])
 
             # The file-set panel shows what was loaded; the status keeps only notes.
-            status_text = "; ".join(status_messages)
-            status_text = status_text[:1].upper() + status_text[1:]
+            status_text = join_messages(status_messages, "; ")
             status_block = _load_status_block(load_status_batch.add(status_text))
 
             # Grid-dependent settings (group A) are kept for a model of the same size.
@@ -1655,7 +1654,7 @@ def register_visualization_callbacks(
         except Exception as error:
             logger.exception("Ошибка загрузки файлов визуализации: %s", error)
             status_block = _load_status_block(
-                load_status_batch.add(f"Ошибка загрузки: {error}", is_error=True)
+                load_status_batch.add(message_text("p1.load.error", error=message_source(error)), is_error=True)
             )
             no_change = [no_update] * 21
             return tuple([status_block] + no_change + list(emptied_uploads))
