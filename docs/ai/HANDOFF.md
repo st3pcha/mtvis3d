@@ -1,5 +1,34 @@
 # HANDOFF
 
+## Checkpoint 2026-11-28 - nRMS RU/EN
+
+- Localized the nRMS settings, period/decade selector, panel controls, PNG rows
+  and messages for missing data, unmatched stations, unavailable components
+  and periods, empty results, and errors. An alert identifies the existing
+  first-decade fallback when the selected decade has no valid misfits.
+- Covered offset symbols, single-component bubbles, component mini-maps,
+  and separate or combined charts by period and station. The supported
+  components are Zxx, Zxy, Zyx, Zyy, Wzx and Wzy. Period bins and Z/W station
+  summaries keep the existing RMS aggregation. Named stations keep literal
+  captions. A station with a blank name uses its ordinal, such as `#1`.
+- Reused the text registry, bound_text, Plotly bindings and localization.js
+  hooks. Startup and late response hooks present the current language before
+  insertion. A clientside Patch updates only bound text and the modebar locale.
+  Graph builders and period options have no language Input. The existing
+  uirevision and CSV station-label patches are retained.
+- Added 49 keys per RU/EN catalog. Changed layout/nrms_tab_layout.py,
+  callbacks/{analysis,localization}_callbacks.py, sections_plotting.py,
+  assets/localization.js, locales/{ru,en}.json, the coverage guard and inventory,
+  and tests/{test_nrms_i18n,test_localization_callbacks}.py.
+- Focused regressions passed (138 passed, 1 skipped for unavailable
+  convergence reference data, and 13 existing nRMS plotting tests passed
+  separately). The guard reviewed 84 source fragments. Python and JS syntax,
+  UTF-8 scan and git diff --check passed.
+- Manual acceptance covers first paint with persisted EN, late build or empty
+  result after switching language, zoom and trace visibility, CSV label
+  updates, modebar tooltips and both PNG export paths. Convergence, iteration
+  misfits and other tabs remain outside this stage.
+
 ## Checkpoint 2026-11-28 - Observed/modelled curves RU/EN
 
 - Localized the curve controls, station modes and pagination, component and

@@ -31,6 +31,7 @@ from mtvis.profile_slice_geometry import (
     get_unstructured_canonical_profile_slice as _get_unstructured_canonical_profile_slice,
     rasterize_canonical_profile_slice as _rasterize_canonical_profile_slice,
 )
+from mtvis.slice_i18n import bind_figure_text, localize_slice_figure
 from mtvis.station_matching import (
     DEFAULT_XY_TOLERANCE_KM,
     StationMatchResult,
@@ -4393,8 +4394,6 @@ def create_multiple_pseudo_sections_plotly(
                 top = float(np.clip((marker - low) / (high - low), 0.0, 1.0))
                 _add_section_frame(fig, x_domain_ref, y_domain_ref, 0.0, top, top)
 
-        from mtvis.slice_i18n import bind_figure_text
-
         bind_figure_text(fig, text_bindings)
         # Success needs no message; only station-matching warnings are returned.
         status_msg = join_messages(diagnostic_messages)
@@ -4710,11 +4709,6 @@ def _observed_station_gaps(font_size: float, tick_font_size: float) -> tuple[int
     within = 14
     between = 5 + int(round(1.6 * tick_font_size)) + int(round(1.3 * font_size)) + 6 + 30
     return within, max(between, 3 * within)
-
-
-def _station_caption(station: Any, index: int) -> str:
-    station_name = STATION_NAMES.label(station).strip()
-    return station_name if station_name else f"{LABELS.get('site', 'Site')} {index + 1}"
 
 
 def _observed_station_caption(station: Any, index: int) -> str:
@@ -5858,8 +5852,6 @@ def create_obs_curves_sections_plotly(
             STATION_NAMES.bind_figure(fig, title_path, [station], scalar=True)
             fig.layout.meta["station_title_key"] = STATION_NAMES.key(station)
             fig.layout.meta["station_title_fallback"] = str(station.name)
-        from mtvis.slice_i18n import bind_figure_text
-
         bind_figure_text(fig, text_bindings)
         return fig
 
@@ -5974,12 +5966,12 @@ def _rms_map_period_title(
     decade_periods: list[float] | None,
 ) -> str:
     if period_mode == "period" and selected_period is not None:
-        return f"Период {_format_rms_title_period(selected_period)} с"
+        return message_text("nrms.map_period_title", period=_format_rms_title_period(selected_period))
     if period_mode == "decade" and decade_periods:
         low, high = min(decade_periods), max(decade_periods)
         if _periods_match(low, high):
-            return f"Период {_format_rms_title_period(low)} с"
-        return f"Периоды {_format_rms_title_period(low)} – {_format_rms_title_period(high)} с"
+            return message_text("nrms.map_period_title", period=_format_rms_title_period(low))
+        return message_text("nrms.map_range_title", low=_format_rms_title_period(low), high=_format_rms_title_period(high))
     return ""
 
 
@@ -6116,10 +6108,11 @@ def create_inversion_rms_plotly(
     ordered_model_stations = [
         model_by_obs_id.get(id(obs_station)) for obs_station in ordered_obs_stations
     ]
-    station_labels = [
-        _station_caption(obs_station, index)
-        for index, obs_station in enumerate(ordered_obs_stations)
+    station_fallbacks = [
+        str(station.name) if str(station.name).strip() else f"#{index + 1}"
+        for index, station in enumerate(ordered_obs_stations)
     ]
+    station_keys = [STATION_NAMES.key(station) for station in ordered_obs_stations]
 
     station_component_values: dict[str, list[float]] = {label: [] for _, label, _ in _RMS_COMPONENTS}
     station_period_component_values: dict[str, list[dict[float, float]]] = {
@@ -6172,7 +6165,8 @@ def create_inversion_rms_plotly(
             panels,
             all_periods=all_periods,
             period_component_values=period_component_values,
-            station_labels=station_labels,
+            station_fallbacks=station_fallbacks,
+            station_keys=station_keys,
             stations=ordered_obs_stations,
             station_component_values=station_component_values,
             station_z_values=station_z_values,
@@ -6204,11 +6198,10 @@ def create_inversion_rms_plotly(
             ],
             dtype=float,
         )
-        x_title = "Расстояние, км"
-        y_title = "Расстояние, км"
+        x_key = y_key = "distance"
     else:
-        x_title = "Долгота, °"
-        y_title = "Широта, °"
+        x_key, y_key = "nrms.longitude", "nrms.latitude"
+    x_title, y_title = translate(x_key, "ru"), translate(y_key, "ru")
 
     ranges = np.nanmax(coords, axis=0) - np.nanmin(coords, axis=0)
     base_offset = max(float(np.nanmax(ranges)) * 0.015, 0.001)
@@ -6226,6 +6219,7 @@ def create_inversion_rms_plotly(
         selected_period = all_periods[selected_index]
 
     selected_decade_periods: list[float] | None = None
+    selected_decade_unavailable = False
     if map_period_mode == "decade" and all_periods:
         decade_groups = _rms_period_groups(all_periods, "decade")
         selected_decade_start = _period_decade_start(_coerce_period(map_period))
@@ -6243,6 +6237,7 @@ def create_inversion_rms_plotly(
                     selected_decade_periods = group_periods
                     break
             if selected_decade_periods is None:
+                selected_decade_unavailable = True
                 selected_decade_periods = decade_groups[0][1]
 
     def map_values_for(label: str) -> np.ndarray:
@@ -6296,6 +6291,7 @@ def create_inversion_rms_plotly(
     h_space = _RMS_MAP_GRID_SPACING[0] if cols > 1 else 0.0
     v_space = _RMS_MAP_GRID_SPACING[1] if rows > 1 else 0.0
     fig = make_subplots(rows=rows, cols=cols, horizontal_spacing=h_space, vertical_spacing=v_space)
+    text_bindings = []
 
     def map_cell(index: int) -> tuple[int, int]:
         return (index // cols + 1, index % cols + 1) if is_grid else (1, 1)
@@ -6313,13 +6309,13 @@ def create_inversion_rms_plotly(
         outlinecolor="#64748b",
     )
     bubble_colorscale = _rms_colorscale(colorscale, map_bubble_opacity)
-    visible_station_mask = np.zeros(len(station_labels), dtype=bool)
+    visible_station_mask = np.zeros(len(station_fallbacks), dtype=bool)
     colorbar_added = False
     for index, label in enumerate(map_labels):
         values = map_values_for(label)
         if not _has_finite_values(values):
             continue
-        finite_mask = np.isfinite(values) if values.size == len(station_labels) else np.zeros(len(station_labels), dtype=bool)
+        finite_mask = np.isfinite(values) if values.size == len(station_fallbacks) else np.zeros(len(station_fallbacks), dtype=bool)
         visible_station_mask |= finite_mask
         show_scale = not colorbar_added
         colorbar_added = True
@@ -6359,15 +6355,19 @@ def create_inversion_rms_plotly(
                     colorbar=colorbar if show_scale else None,
                     showscale=show_scale,
                 ),
-                hovertemplate=f"{label}<br>%{{text}}<br>nRMS=%{{marker.color:.3g}}<extra></extra>",
-                text=np.asarray(station_labels, dtype=object)[finite_mask],
             ),
             row=row,
             col=col,
         )
-        STATION_NAMES.bind_figure(
-            fig, ["data", len(fig.data) - 1, "text"],
-            [station for station, keep in zip(ordered_obs_stations, finite_mask) if keep],
+        trace_index = len(fig.data) - 1
+        text_bindings.append({
+            "path": ["data", trace_index, "hovertemplate"],
+            **message("nrms.map_hover", component=label, station=message("nrms.mt_station")),
+        })
+        STATION_NAMES.bind_keys(
+            fig, ["data", trace_index, "text"],
+            [key for key, keep in zip(station_keys, finite_mask) if keep],
+            [name for name, keep in zip(station_fallbacks, finite_mask) if keep],
         )
         if map_render_mode != "offset_symbols":
             xref, yref = _subplot_domain_refs(fig, row, col)
@@ -6390,15 +6390,14 @@ def create_inversion_rms_plotly(
             )
 
     if show_station_labels:
-        for coord, station_label, station in zip(
+        for coord, fallback, key in zip(
             coords[visible_station_mask],
-            np.asarray(station_labels, dtype=object)[visible_station_mask],
-            [station for station, keep in zip(ordered_obs_stations, visible_station_mask) if keep],
+            [name for name, keep in zip(station_fallbacks, visible_station_mask) if keep],
+            [key for key, keep in zip(station_keys, visible_station_mask) if keep],
         ):
             fig.add_annotation(
                 x=float(coord[0]),
                 y=float(coord[1]) + label_offset * 1.1,
-                text=station_label,
                 textangle=-35,
                 showarrow=False,
                 xanchor="center",
@@ -6407,9 +6406,9 @@ def create_inversion_rms_plotly(
                 row=1,
                 col=1,
             )
-            STATION_NAMES.bind_figure(
+            STATION_NAMES.bind_keys(
                 fig, ["layout", "annotations", len(fig.layout.annotations) - 1, "text"],
-                [station], scalar=True,
+                [key], [fallback], scalar=True,
             )
 
     # One map: equal scale shrinks the box instead of widening the ranges,
@@ -6454,6 +6453,8 @@ def create_inversion_rms_plotly(
     fig.update_yaxes(tickformat="~g", exponentformat="none")
 
     title = _rms_map_period_title(map_period_mode, selected_period, selected_decade_periods)
+    if isinstance(title, MessageText):
+        text_bindings.append({"path": ["layout", "title", "text"], **title.source})
     margin = dict(
         l=round(4.6 * font_size + 22),
         r=round(3.4 * font_size + 56),
@@ -6462,6 +6463,7 @@ def create_inversion_rms_plotly(
     )
     if is_grid:
         # One axis title per side for the whole grid.
+        axis_annotation = len(fig.layout.annotations)
         fig.add_annotation(
             text=x_title,
             x=0.5,
@@ -6487,9 +6489,17 @@ def create_inversion_rms_plotly(
             showarrow=False,
             font=dict(size=font_size + 1),
         )
+        text_bindings.extend([
+            {"path": ["layout", "annotations", axis_annotation, "text"], "key": x_key},
+            {"path": ["layout", "annotations", axis_annotation + 1, "text"], "key": y_key},
+        ])
     else:
         fig.update_xaxes(title_font_size=font_size + 1)
         fig.update_yaxes(title_font_size=font_size + 1)
+        text_bindings.extend([
+            {"path": ["layout", "xaxis", "title", "text"], "key": x_key},
+            {"path": ["layout", "yaxis", "title", "text"], "key": y_key},
+        ])
 
     width_fraction = (1.0 - (cols - 1) * h_space) / cols
     height_fraction = (1.0 - (rows - 1) * v_space) / rows
@@ -6515,6 +6525,18 @@ def create_inversion_rms_plotly(
             }
         },
     )
+    if not colorbar_added:
+        if not all_periods:
+            notice = message("nrms.no_valid_misfits")
+        elif map_render_mode == "component_bubbles" and not _has_finite_values(station_component_values[map_component]):
+            notice = message("nrms.no_component_data", component=map_component)
+        else:
+            notice = message("nrms.no_map_period_data")
+        fig.layout.meta["nrms_notice"] = notice
+    elif selected_decade_unavailable:
+        fig.layout.meta["nrms_notice"] = message("nrms.map_decade_fallback")
+    bind_figure_text(fig, text_bindings)
+    localize_slice_figure(fig, "ru")
     return fig
 
 
@@ -6523,7 +6545,8 @@ def _create_inversion_rms_charts(
     *,
     all_periods: list[float],
     period_component_values: dict[str, dict[float, list[float]]],
-    station_labels: list[str],
+    station_fallbacks: list[str],
+    station_keys: list[str | None],
     stations: list[StationData],
     station_component_values: dict[str, list[float]],
     station_z_values: list[float],
@@ -6540,11 +6563,14 @@ def _create_inversion_rms_charts(
     figure_style: dict,
 ) -> go.Figure:
     """«По периодам» and «По станциям» side by side."""
-    titles = {"period": "nRMS по периодам", "station": "nRMS по станциям"}
+    text_bindings = [
+        {"path": ["layout", "annotations", index, "text"], "key": f"nrms.{panel}_title"}
+        for index, panel in enumerate(panels)
+    ]
     fig = make_subplots(
         rows=1,
         cols=len(panels),
-        subplot_titles=[titles[panel] for panel in panels],
+        subplot_titles=[translate(binding["key"], "ru") for binding in text_bindings],
         horizontal_spacing=0.07,
         column_widths=[1, 2] if len(panels) == 2 else None,
     )
@@ -6563,6 +6589,7 @@ def _create_inversion_rms_charts(
             for _label, group_periods in period_groups
         ]
         period_legend_items: list[tuple[str, str]] = []
+        period_label = message("nrms.decade" if period_aggregation == "decade" else "nrms.period")
         for _, label, color in _RMS_COMPONENTS:
             period_values = period_component_values[label]
             if not period_values:
@@ -6588,13 +6615,19 @@ def _create_inversion_rms_charts(
                 row=period_row,
                 col=period_col,
             )
+            text_bindings.append({
+                "path": ["data", len(fig.data) - 1, "hovertemplate"],
+                **message("nrms.period_hover", period=period_label),
+            })
             period_legend_items.append((label, color))
         fig.update_xaxes(
-            title=LABELS.get("period", "Period, s"),
+            title=translate("period", "ru"),
             type="category",
             row=period_row,
             col=period_col,
         )
+        period_axis = fig.get_subplot(period_row, period_col).xaxis.plotly_name
+        text_bindings.append({"path": ["layout", period_axis, "title", "text"], "key": "period"})
         _add_subplot_legend_annotation(fig, period_row, period_col, period_legend_items, font_size=font_size)
 
     if "station" in positions:
@@ -6615,8 +6648,6 @@ def _create_inversion_rms_charts(
                 go.Bar(
                     x=categories,
                     y=values,
-                    customdata=station_labels,
-                    hovertemplate="%{customdata}<br>nRMS=%{y:.3g}<extra>%{fullData.name}</extra>",
                     name=f"nRMS {name}" if station_summary_mode == "components" else name,
                     marker_color=color,
                     showlegend=False,
@@ -6624,17 +6655,23 @@ def _create_inversion_rms_charts(
                 row=station_row,
                 col=station_col,
             )
-            STATION_NAMES.bind_figure(
-                fig, ["data", len(fig.data) - 1, "customdata"], stations,
+            trace_index = len(fig.data) - 1
+            text_bindings.append({
+                "path": ["data", trace_index, "hovertemplate"],
+                **message("nrms.station_hover", station=message("nrms.mt_station")),
+            })
+            STATION_NAMES.bind_keys(
+                fig, ["data", trace_index, "customdata"], station_keys, station_fallbacks,
             )
             station_legend_items.append((name, color))
         fig.update_xaxes(
-            title=LABELS.get("site", "Site"), tickangle=45, type="category",
-            tickmode="array", tickvals=categories, ticktext=station_labels,
+            title=translate("nrms.mt_station", "ru"), tickangle=45, type="category",
+            tickmode="array", tickvals=categories,
             row=station_row, col=station_col,
         )
-        axis_key = "xaxis" + (fig.data[-1].xaxis or "x")[1:]
-        STATION_NAMES.bind_figure(fig, ["layout", axis_key, "ticktext"], stations)
+        axis_key = fig.get_subplot(station_row, station_col).xaxis.plotly_name
+        STATION_NAMES.bind_keys(fig, ["layout", axis_key, "ticktext"], station_keys, station_fallbacks)
+        text_bindings.append({"path": ["layout", axis_key, "title", "text"], "key": "nrms.mt_station"})
         _add_subplot_legend_annotation(fig, station_row, station_col, station_legend_items, font_size=font_size)
 
     fig.update_xaxes(ticks="outside", automargin=True, title_font_size=font_size + 1, **axis_style)
@@ -6660,6 +6697,10 @@ def _create_inversion_rms_charts(
         ),
         barmode="group",
     )
+    if not all_periods:
+        fig.update_layout(meta={**dict(fig.layout.meta or {}), "nrms_notice": message("nrms.no_valid_misfits")})
+    bind_figure_text(fig, text_bindings)
+    localize_slice_figure(fig, "ru")
     return fig
 
 

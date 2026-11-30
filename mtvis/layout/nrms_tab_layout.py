@@ -2,6 +2,7 @@ from dash import dcc, html
 import dash_mantine_components as dmc
 from dash_iconify import DashIconify
 
+from mtvis.i18n import get_labels, translate
 from mtvis.layout.main_layout import _clip_bounds_grid
 from mtvis.layout.pseudo_section_tab_layout import _SETTINGS_PANEL_WIDTH, _section_title
 from mtvis.sections_plotting import SLICE_FONT_FAMILY_DEFAULT, SLICE_FONT_FAMILY_OPTIONS
@@ -20,6 +21,69 @@ _RMS_COLORSCALES = [
 ]
 
 _HIDDEN = {"display": "none"}
+
+_RMS_PREFIX = "inversion-rms-"
+_RMS_LABELS = {
+    "map-render-mode": "nrms.map_view",
+    "map-component": "nrms.component",
+    "map-period-index": "nrms.index",
+    "map-symbol-size": "nrms.symbol_size",
+    "map-symbol-spacing": "nrms.symbol_spacing",
+    "map-bubble-radius": "nrms.bubble_radius",
+    "map-bubble-opacity": "nrms.opacity",
+    "map-bubble-line-width": "nrms.outline",
+    "show-station-labels": "nrms.station_labels",
+    "panel-map": "nrms.map",
+    "panel-period": "nrms.by_period",
+    "panel-station": "nrms.by_station",
+    "colorscale": "slice.palette",
+    "font-family": "sections.font",
+    "font-size": "nrms.font_size",
+    "figure-width": "curves.figure_width",
+    "figure-height": "nrms.figure_height",
+}
+_RMS_CAPTIONS = {
+    "map-title": "nrms.map",
+    "map-period-mode-caption": "nrms.periods",
+    "panels-title": "curves.panels",
+    "scale-title": "nrms.scale",
+    "range-caption": "nrms.limits",
+    "range-from": "sections.from",
+    "range-to": "sections.to",
+    "period-title": "nrms.by_period",
+    "period-aggregation-caption": "nrms.grouping",
+    "station-title": "nrms.by_station",
+    "summary-mode-caption": "nrms.show",
+    "appearance-title": "sections.appearance",
+    "exponent-format-caption": "curves.exponent_format",
+    "map-png-resolution-caption": "vis.png_resolution",
+    "side-png-resolution-caption": "vis.png_resolution",
+}
+_RMS_CHOICES = {
+    "map-render-mode": (
+        ("offset_symbols", "nrms.offset_symbols"),
+        ("component_bubbles", "nrms.component_bubbles"),
+        ("component_bubble_maps", "nrms.component_bubble_maps"),
+    ),
+    "map-period-mode": (("all", "nrms.all"), ("decade", "nrms.decade"), ("period", "nrms.single_period")),
+    "period-aggregation": (("decade", "nrms.decade_rms"), ("period", "nrms.each_period")),
+    "summary-mode": (("summary", "nrms.z_and_w"), ("components", "curves.components")),
+    "exponent-format": (
+        ("none", "curves.exp_none"), ("E", "curves.exp_e"), ("power", "nrms.exp_power"),
+        ("SI", "curves.exp_si"), ("B", "nrms.exp_b"),
+    ),
+}
+NRMS_TEXT_LABELS = (
+    *((_RMS_PREFIX + suffix, "label", key) for suffix, key in _RMS_LABELS.items()),
+    *((_RMS_PREFIX + suffix, "children", key) for suffix, key in _RMS_CAPTIONS.items()),
+    *((f"{_RMS_PREFIX}{panel}-png-button", "children", "vis.png_save") for panel in ("map", "side")),
+)
+NRMS_CHOICE_LABELS = tuple((_RMS_PREFIX + suffix, "data", choices) for suffix, choices in _RMS_CHOICES.items())
+NRMS_GRAPH_IDS = tuple(f"{_RMS_PREFIX}{panel}-graph" for panel in ("map", "side"))
+PLOTLY_RU_DICTIONARY = {
+    text: translate(key, "ru")
+    for key, text in get_labels("en").items() if key.startswith("curves.modebar.")
+}
 
 CONVERGENCE_HINT = "Загрузите файлы ModEM .log или FEMTIC .cnv кнопкой «Импортировать .log / .cnv» справа."
 
@@ -94,6 +158,18 @@ def _number(component_id, label, value, min_value, max_value, step, decimals=Fal
     )
 
 
+def _rms_label(suffix):
+    return translate(_RMS_LABELS[suffix], "ru")
+
+
+def _rms_caption(suffix):
+    return html.Span(translate(_RMS_CAPTIONS[suffix], "ru"), id=_RMS_PREFIX + suffix)
+
+
+def _rms_choices(suffix):
+    return [(value, translate(key, "ru")) for value, key in _RMS_CHOICES[suffix]]
+
+
 def _rms_settings():
     map_section = html.Div(
         id="inversion-rms-map-settings",
@@ -101,23 +177,19 @@ def _rms_settings():
             gap=10,
             children=[
                 dmc.Divider(),
-                _section_title("Карта"),
+                _section_title(_rms_caption("map-title")),
                 dmc.Select(
                     id="inversion-rms-map-render-mode",
-                    label="Вид",
+                    label=_rms_label("map-render-mode"),
                     value="component_bubble_maps",
-                    data=[
-                        {"value": "offset_symbols", "label": "Компоненты рядом"},
-                        {"value": "component_bubbles", "label": "Одна компонента"},
-                        {"value": "component_bubble_maps", "label": "Карты по компонентам"},
-                    ],
+                    data=[{"value": value, "label": label} for value, label in _rms_choices("map-render-mode")],
                     clearable=False,
                     allowDeselect=False,
                 ),
                 html.Div(
                     dmc.Select(
                         id="inversion-rms-map-component",
-                        label="Компонента",
+                        label=_rms_label("map-component"),
                         value="Zxy",
                         data=["Zxx", "Zxy", "Zyx", "Zyy", "Wzx", "Wzy"],
                         clearable=False,
@@ -127,11 +199,11 @@ def _rms_settings():
                     style=_HIDDEN,
                 ),
                 _captioned(
-                    "Периоды",
+                    _rms_caption("map-period-mode-caption"),
                     _segmented(
                         "inversion-rms-map-period-mode",
                         "all",
-                        [("all", "Все"), ("decade", "Декада"), ("period", "Один период")],
+                        _rms_choices("map-period-mode"),
                     ),
                 ),
                 dmc.Grid(
@@ -139,7 +211,7 @@ def _rms_settings():
                         dmc.GridCol(
                             dmc.Select(
                                 id="inversion-rms-map-period",
-                                label="Период, с",
+                                label=translate("period", "ru"),
                                 data=[],
                                 value=None,
                                 clearable=False,
@@ -150,7 +222,7 @@ def _rms_settings():
                             span=8,
                         ),
                         dmc.GridCol(
-                            _number("inversion-rms-map-period-index", "Номер", 1, 1, 1, 1),
+                            _number("inversion-rms-map-period-index", _rms_label("map-period-index"), 1, 1, 1, 1),
                             id="inversion-rms-map-period-index-col",
                             style=_HIDDEN,
                             span=4,
@@ -161,13 +233,13 @@ def _rms_settings():
                 dmc.Grid(
                     [
                         dmc.GridCol(
-                            _number("inversion-rms-map-symbol-size", "Размер символа, px", 8, 2, 60, 1),
+                            _number("inversion-rms-map-symbol-size", _rms_label("map-symbol-size"), 8, 2, 60, 1),
                             span=12,
                         ),
                         dmc.GridCol(
                             _number(
                                 "inversion-rms-map-symbol-spacing",
-                                "Расстояние между символами",
+                                _rms_label("map-symbol-spacing"),
                                 1.0,
                                 0,
                                 10,
@@ -184,13 +256,13 @@ def _rms_settings():
                 dmc.Grid(
                     [
                         dmc.GridCol(
-                            _number("inversion-rms-map-bubble-radius", "Радиус круга, px", 5, 2, 120, 1),
+                            _number("inversion-rms-map-bubble-radius", _rms_label("map-bubble-radius"), 5, 2, 120, 1),
                             span=6,
                         ),
                         dmc.GridCol(
                             _number(
                                 "inversion-rms-map-bubble-opacity",
-                                "Непрозрачность",
+                                _rms_label("map-bubble-opacity"),
                                 0.8,
                                 0.05,
                                 1,
@@ -202,7 +274,7 @@ def _rms_settings():
                         dmc.GridCol(
                             _number(
                                 "inversion-rms-map-bubble-line-width",
-                                "Контур, px",
+                                _rms_label("map-bubble-line-width"),
                                 0.7,
                                 0,
                                 10,
@@ -217,7 +289,7 @@ def _rms_settings():
                 ),
                 dmc.Checkbox(
                     id="inversion-rms-show-station-labels",
-                    label="Подписи станций",
+                    label=_rms_label("show-station-labels"),
                     checked=False,
                 ),
             ],
@@ -229,24 +301,23 @@ def _rms_settings():
         children=dmc.Stack(
             gap=14,
             children=[
-                _section_title("Панели"),
+                _section_title(_rms_caption("panels-title")),
                 dmc.CheckboxGroup(
                     id="inversion-rms-panels",
                     value=["map", "period", "station"],
                     children=dmc.Group(
                         [
-                            dmc.Checkbox(label="Карта", value="map"),
-                            dmc.Checkbox(label="По периодам", value="period"),
-                            dmc.Checkbox(label="По станциям", value="station"),
+                            dmc.Checkbox(id=f"inversion-rms-panel-{panel}", label=_rms_label(f"panel-{panel}"), value=panel)
+                            for panel in ("map", "period", "station")
                         ],
                         gap="md",
                     ),
                 ),
                 dmc.Divider(),
-                _section_title("Шкала nRMS"),
+                _section_title(_rms_caption("scale-title")),
                 _clip_bounds_grid(
                     "inversion-rms-range",
-                    "Пределы",
+                    translate(_RMS_CAPTIONS["range-caption"], "ru"),
                     [
                         (
                             "nRMS",
@@ -265,11 +336,14 @@ def _rms_settings():
                             ],
                         )
                     ],
+                    from_text=translate("sections.from", "ru"),
+                    to_text=translate("sections.to", "ru"),
+                    text_ids=True,
                 ),
                 html.Div(
                     dmc.Select(
                         id="inversion-rms-colorscale",
-                        label="Палитра",
+                        label=_rms_label("colorscale"),
                         value="RdYlGn_r",
                         data=_RMS_COLORSCALES,
                         clearable=False,
@@ -284,13 +358,13 @@ def _rms_settings():
                         gap=10,
                         children=[
                             dmc.Divider(),
-                            _section_title("По периодам"),
+                            _section_title(_rms_caption("period-title")),
                             _captioned(
-                                "Группировка",
+                                _rms_caption("period-aggregation-caption"),
                                 _segmented(
                                     "inversion-rms-period-aggregation",
                                     "decade",
-                                    [("decade", "Среднее по декадам"), ("period", "Каждый период")],
+                                    _rms_choices("period-aggregation"),
                                 ),
                             ),
                         ],
@@ -302,26 +376,26 @@ def _rms_settings():
                         gap=10,
                         children=[
                             dmc.Divider(),
-                            _section_title("По станциям"),
+                            _section_title(_rms_caption("station-title")),
                             _captioned(
-                                "Показать",
+                                _rms_caption("summary-mode-caption"),
                                 _segmented(
                                     "inversion-rms-summary-mode",
                                     "summary",
-                                    [("summary", "Z и W"), ("components", "Компоненты")],
+                                    _rms_choices("summary-mode"),
                                 ),
                             ),
                         ],
                     ),
                 ),
                 dmc.Divider(),
-                _section_title("Оформление"),
+                _section_title(_rms_caption("appearance-title")),
                 dmc.Grid(
                     [
                         dmc.GridCol(
                             dmc.Select(
                                 id="inversion-rms-font-family",
-                                label="Шрифт",
+                                label=_rms_label("font-family"),
                                 value=SLICE_FONT_FAMILY_DEFAULT,
                                 data=[dict(option) for option in SLICE_FONT_FAMILY_OPTIONS],
                                 clearable=False,
@@ -329,21 +403,21 @@ def _rms_settings():
                             ),
                             span=6,
                         ),
-                        dmc.GridCol(_number("inversion-rms-font-size", "Размер шрифта, px", 14, 6, 40, 1), span=6),
-                        dmc.GridCol(_number("inversion-rms-figure-width", "Ширина рисунка, %", 100, 20, 100, 5), span=6),
+                        dmc.GridCol(_number("inversion-rms-font-size", _rms_label("font-size"), 14, 6, 40, 1), span=6),
+                        dmc.GridCol(_number("inversion-rms-figure-width", _rms_label("figure-width"), 100, 20, 100, 5), span=6),
                         dmc.GridCol(
-                            _number("inversion-rms-figure-height", "Высота графиков, px", 400, 200, 4000, 20),
+                            _number("inversion-rms-figure-height", _rms_label("figure-height"), 400, 200, 4000, 20),
                             span=6,
                         ),
                     ],
                     gutter="md",
                 ),
                 _captioned(
-                    "Запись степеней",
+                    _rms_caption("exponent-format-caption"),
                     _segmented(
                         "inversion-rms-exponent-format",
                         "power",
-                        [("none", "нет"), ("E", "E"), ("power", "10ⁿ"), ("SI", "SI"), ("B", "B")],
+                        _rms_choices("exponent-format"),
                     ),
                 ),
             ],
@@ -695,6 +769,7 @@ def _misfit_history_settings():
 
 
 def build_nrms_tab_layout():
+    plotly_locale = {"locale": "ru", "locales": {"ru": {"dictionary": PLOTLY_RU_DICTIONARY}}}
     rms_figures = html.Div(
         id="nrms-rms-figures",
         children=[
@@ -704,17 +779,17 @@ def build_nrms_tab_layout():
                 figure={},
                 responsive=True,
                 style=_HIDDEN,
-                config=_png_config("mt_inversion_rms_map"),
+                config={**_png_config("mt_inversion_rms_map"), **plotly_locale},
             ),
-            _png_export_row("inversion-rms-map"),
+            _png_export_row("inversion-rms-map", resolution=_rms_caption("map-png-resolution-caption")),
             dcc.Graph(
                 id="inversion-rms-side-graph",
                 figure={},
                 responsive=True,
                 style=_HIDDEN,
-                config=_png_config("mt_inversion_rms_panels"),
+                config={**_png_config("mt_inversion_rms_panels"), **plotly_locale},
             ),
-            _png_export_row("inversion-rms-side"),
+            _png_export_row("inversion-rms-side", resolution=_rms_caption("side-png-resolution-caption")),
         ],
         style={"containerType": "inline-size"},
     )

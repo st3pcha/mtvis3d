@@ -19,11 +19,15 @@ GUARDED_FILES = (
     "mtvis/sections_plotting.py",
     "mtvis/vtk_render.py",
     "mtvis/femtic_station_metadata.py",
+    "mtvis/layout/nrms_tab_layout.py",
     "mtvis/layout/observed_curves_tab_layout.py",
     "mtvis/assets/localization.js",
     "mtvis/assets/slice_figure_fit.js",
 )
-LOCALIZED = {"localized_p1", "localized_curves"}
+SCOPED_FUNCTIONS = {
+    "mtvis/layout/nrms_tab_layout.py": {"_rms_settings", "_rms_label", "_rms_caption", "_rms_choices", "build_nrms_tab_layout"},
+}
+LOCALIZED = {"localized_p1", "localized_curves", "localized_nrms"}
 CYRILLIC = re.compile("[А-Яа-яЁё]")
 
 
@@ -82,7 +86,10 @@ def main() -> int:
     parser.add_argument("--all", action="store_true", help="List all production candidates for manual review")
     args = parser.parse_args()
     paths = sorted((ROOT / "mtvis").rglob("*.py")) + sorted((ROOT / "mtvis/assets").glob("*.js")) if args.all else [ROOT / name for name in GUARDED_FILES]
-    rows = {signature(row): row for path in paths for row in source_messages(path)}
+    rows = {
+        signature(row): row for path in paths for row in source_messages(path)
+        if args.all or row["file"] not in SCOPED_FUNCTIONS or row["function"] in SCOPED_FUNCTIONS[row["file"]]
+    }
     if args.all:
         print(json.dumps(list(rows.values()), ensure_ascii=False, indent=2))
         return 0

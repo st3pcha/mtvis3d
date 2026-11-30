@@ -200,56 +200,63 @@
     "function": "update_rms_map_period_controls_visibility",
     "text": "Декада, с",
     "line": 1386,
-    "classification": "deferred_other",
-    "reason": "Other tab: a later localization stage; no edits here."
+    "classification": "localized_nrms",
+    "reason": "Replaced by an explicit nRMS presentation binding.",
+    "translation_keys": ["nrms.decade_seconds"]
   },
   {
     "file": "mtvis/callbacks/analysis_callbacks.py",
     "function": "update_rms_map_period_controls_visibility",
     "text": "Номер",
     "line": 1386,
-    "classification": "deferred_other",
-    "reason": "Other tab: a later localization stage; no edits here."
+    "classification": "localized_nrms",
+    "reason": "Replaced by an explicit nRMS presentation binding.",
+    "translation_keys": ["nrms.index"]
   },
   {
     "file": "mtvis/callbacks/analysis_callbacks.py",
     "function": "update_rms_map_period_controls_visibility",
     "text": "Период, с",
     "line": 1387,
-    "classification": "deferred_other",
-    "reason": "Other tab: a later localization stage; no edits here."
+    "classification": "localized_nrms",
+    "reason": "Replaced by an explicit nRMS presentation binding.",
+    "translation_keys": ["period"]
   },
   {
     "file": "mtvis/callbacks/analysis_callbacks.py",
     "function": "create_rms_section_callback",
     "text": "Загрузите obs.dat для построения nRMS",
     "line": 1583,
-    "classification": "deferred_other",
-    "reason": "Other tab: a later localization stage; no edits here."
+    "classification": "localized_nrms",
+    "reason": "Replaced by an explicit nRMS presentation binding.",
+    "translation_keys": ["nrms.load_obs"]
   },
   {
     "file": "mtvis/callbacks/analysis_callbacks.py",
     "function": "create_rms_section_callback",
     "text": "Загрузите model.dat для построения nRMS",
     "line": 1585,
-    "classification": "deferred_other",
-    "reason": "Other tab: a later localization stage; no edits here."
+    "classification": "localized_nrms",
+    "reason": "Replaced by an explicit nRMS presentation binding.",
+    "translation_keys": ["nrms.load_model"]
   },
   {
     "file": "mtvis/callbacks/analysis_callbacks.py",
     "function": "create_rms_section_callback",
     "text": "❌ Не удалось рассчитать RMS для совпадающих станций",
     "line": 1623,
-    "classification": "deferred_other",
-    "reason": "Other tab: a later localization stage; no edits here."
+    "classification": "localized_nrms",
+    "reason": "Replaced by an explicit nRMS presentation binding.",
+    "translation_keys": ["nrms.no_matching_stations"]
   },
   {
     "file": "mtvis/callbacks/analysis_callbacks.py",
     "function": "create_rms_section_callback",
     "text": "f'❌ Ошибка RMS: {str(error)}'",
     "line": 1641,
-    "classification": "deferred_other",
-    "reason": "Other tab: a later localization stage; no edits here."
+    "classification": "localized_nrms",
+    "reason": "Replaced by an explicit nRMS presentation binding.",
+    "translation_keys": ["p1.error"]
   },
   {
     "file": "mtvis/callbacks/analysis_callbacks.py",
@@ -1475,64 +1482,96 @@
     "function": "_rms_map_period_title",
     "text": "f'Период {_format_rms_title_period(selected_period)} с'",
     "line": 5940,
-    "classification": "deferred_other",
-    "reason": "Other tab: a later localization stage; no edits here."
+    "classification": "localized_nrms",
+    "reason": "Replaced by an explicit nRMS presentation binding.",
+    "translation_keys": ["nrms.map_period_title"]
   },
   {
     "file": "mtvis/sections_plotting.py",
     "function": "_rms_map_period_title",
     "text": "f'Период {_format_rms_title_period(low)} с'",
     "line": 5944,
-    "classification": "deferred_other",
-    "reason": "Other tab: a later localization stage; no edits here."
+    "classification": "localized_nrms",
+    "reason": "Replaced by an explicit nRMS presentation binding.",
+    "translation_keys": ["nrms.map_period_title"]
   },
   {
     "file": "mtvis/sections_plotting.py",
     "function": "_rms_map_period_title",
     "text": "f'Периоды {_format_rms_title_period(low)} – {_format_rms_title_period(high)} с'",
     "line": 5945,
-    "classification": "deferred_other",
-    "reason": "Other tab: a later localization stage; no edits here."
+    "classification": "localized_nrms",
+    "reason": "Replaced by an explicit nRMS presentation binding.",
+    "translation_keys": ["nrms.map_range_title"]
   },
   {
     "file": "mtvis/sections_plotting.py",
     "function": "create_inversion_rms_plotly",
     "text": "Расстояние, км",
     "line": 6171,
-    "classification": "deferred_other",
-    "reason": "Other tab: a later localization stage; no edits here."
+    "classification": "localized_nrms",
+    "reason": "Replaced by an explicit nRMS presentation binding.",
+    "translation_keys": ["distance"]
   },
   {
     "file": "mtvis/sections_plotting.py",
     "function": "create_inversion_rms_plotly",
     "text": "Долгота, °",
     "line": 6173,
-    "classification": "deferred_other",
-    "reason": "Other tab: a later localization stage; no edits here."
+    "classification": "localized_nrms",
+    "reason": "Replaced by an explicit nRMS presentation binding.",
+    "translation_keys": ["nrms.longitude"]
   },
   {
     "file": "mtvis/sections_plotting.py",
     "function": "create_inversion_rms_plotly",
     "text": "Широта, °",
     "line": 6174,
-    "classification": "deferred_other",
-    "reason": "Other tab: a later localization stage; no edits here."
+    "classification": "localized_nrms",
+    "reason": "Replaced by an explicit nRMS presentation binding.",
+    "translation_keys": ["nrms.latitude"]
   },
   {
     "file": "mtvis/sections_plotting.py",
     "function": "_create_inversion_rms_charts",
     "text": "nRMS по периодам",
     "line": 6506,
-    "classification": "deferred_other",
-    "reason": "Other tab: a later localization stage; no edits here."
+    "classification": "localized_nrms",
+    "reason": "Replaced by an explicit nRMS presentation binding.",
+    "translation_keys": ["nrms.period_title"]
   },
   {
     "file": "mtvis/sections_plotting.py",
     "function": "_create_inversion_rms_charts",
     "text": "nRMS по станциям",
     "line": 6506,
-    "classification": "deferred_other",
-    "reason": "Other tab: a later localization stage; no edits here."
+    "classification": "localized_nrms",
+    "reason": "Replaced by an explicit nRMS presentation binding.",
+    "translation_keys": ["nrms.station_title"]
+  },
+  {
+    "file": "mtvis/layout/nrms_tab_layout.py",
+    "function": "_rms_settings",
+    "text": "Среднее по декадам",
+    "classification": "localized_nrms",
+    "reason": "Both locales label the existing RMS aggregation explicitly.",
+    "translation_keys": ["nrms.decade_rms"]
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "_create_inversion_rms_charts",
+    "text": "Site",
+    "classification": "localized_nrms",
+    "reason": "The chart axis and hover use the nRMS tab's MT station terminology.",
+    "translation_keys": ["nrms.mt_station", "nrms.period_hover", "nrms.station_hover"]
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "create_inversion_rms_plotly",
+    "text": "nRMS map hover and empty result",
+    "classification": "localized_nrms",
+    "reason": "Explicit bindings cover station hover, empty results and the existing decade fallback.",
+    "translation_keys": ["nrms.map_hover", "nrms.no_valid_misfits", "nrms.no_component_data", "nrms.no_map_period_data", "nrms.map_decade_fallback"]
   },
   {
     "file": "mtvis/sections_plotting.py",
