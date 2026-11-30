@@ -43,6 +43,19 @@
         return getLayout("ui-language")?.props?.value === "en" ? "en" : "ru";
     }
 
+    function updateGraphText(graph, language) {
+        if (!graph?.figure) return;
+        const props = {};
+        const operations = Array.from(figureTextChanges(graph.figure, language),
+            ({path, text}) => assignment(path, text));
+        if (operations.length) props.figure = patch(operations);
+        const locale = plotlyLocale(language);
+        if (graph.config && graph.config.locale !== locale) {
+            props.config = patch([assignment(["locale"], locale)]);
+        }
+        if (Object.keys(props).length) window.dash_clientside.set_props(graph.id, props);
+    }
+
     function* optionLabelChanges(options, messages, language) {
         for (const [index, option] of (options || []).entries()) {
             const label = messages?.[option.value]?.[language];
@@ -51,7 +64,7 @@
     }
 
     window.mtvisLocalization = {
-        prepareLayout(layout, labels) {
+        prepareLayout(layout, labels, directGraphs = []) {
             // Dash 4.1 runs layout_post before its own persistence pass. Read
             // the same saved edit here without changing the selector's default.
             let saved;
@@ -64,10 +77,11 @@
             visit(layout, props => {
                 Object.assign(props, labels[props.id]);
                 presentText(props, props, "en");
+                if (directGraphs.includes(props.id) && props.config) props.config.locale = plotlyLocale("en");
             });
         },
 
-        prepareResponse(response, containers) {
+        prepareResponse(response, containers, directGraphs = []) {
             const getLayout = window.dash_component_api.getLayout;
             const language = currentLanguage(getLayout);
             for (const id of containers) {
@@ -85,10 +99,19 @@
                 }
             }
             presentFigure(response?.["profile-selection-graph"]?.figure, language);
+            for (const id of directGraphs) presentFigure(response?.[id]?.figure, language);
             for (const [id, props] of Object.entries(response || {})) {
                 if (id.startsWith('{"target":') && id.endsWith(',"type":"vis-dynamic-text"}')) {
                     presentText(props, getLayout(JSON.parse(id))?.props, language);
                 }
+            }
+        },
+
+        updateNrmsFigures(graphIds) {
+            const getLayout = window.dash_component_api.getLayout;
+            const language = currentLanguage(getLayout);
+            for (const child of getLayout("nrms-rms-figures")?.props?.children || []) {
+                if (graphIds.includes(child?.props?.id)) updateGraphText(child.props, language);
             }
         },
 
@@ -100,17 +123,7 @@
             const language = currentLanguage(getLayout);
             const section = getLayout("observed-curves-section")?.props?.children?.props?.children;
             const graph = Array.isArray(section) && section.find(node => node?.props?.id === curveGraph)?.props;
-            if (graph?.figure) {
-                const props = {};
-                const operations = Array.from(figureTextChanges(graph.figure, language),
-                    ({path, text}) => assignment(path, text));
-                if (operations.length) props.figure = patch(operations);
-                const locale = plotlyLocale(language);
-                if (graph.config && graph.config.locale !== locale) {
-                    props.config = patch([assignment(["locale"], locale)]);
-                }
-                if (Object.keys(props).length) setProps(curveGraph, props);
-            }
+            updateGraphText(graph, language);
             const messages = getLayout(curveOptionMessages)?.props?.data;
             if (!messages || !Object.keys(messages).length) return;
             for (const id of curveSelectors) {

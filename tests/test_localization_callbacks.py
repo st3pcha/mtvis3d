@@ -48,7 +48,7 @@ def test_selector_and_registered_outputs_are_text_only(application):
     dependencies = app.server.test_client().get("/_dash-dependencies").get_json()
     assert len({item["output"] for item in dependencies}) == len(dependencies)
     consumers = [item for item in dependencies if {"id": "ui-language", "property": "value"} in item["inputs"]]
-    assert len(consumers) == 10
+    assert len(consumers) == 11
     consumers = [item for item in consumers if "tab-model-building-label.children" in item["output"]]
     assert len(consumers) == 1
     assert not consumers[0]["prevent_initial_call"]

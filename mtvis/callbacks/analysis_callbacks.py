@@ -9,9 +9,9 @@ from dash import Input, Output, State, ctx, dcc, html, no_update
 
 from mtvis.callbacks.visualization_callbacks import _coerce_active_profile, _pick_profile_dataset
 from mtvis.femtic_station_metadata import StationNames, station_label_patch
-from mtvis.i18n import ACTIVE_LOCALES, get_labels, message, message_source, render_message, translate
+from mtvis.i18n import ACTIVE_LOCALES, message, message_source, render_message, translate
 from mtvis.visualization_i18n import bound_text
-from mtvis.layout.nrms_tab_layout import CONVERGENCE_HINT
+from mtvis.layout.nrms_tab_layout import CONVERGENCE_HINT, PLOTLY_RU_DICTIONARY
 from mtvis.layout.pseudo_section_tab_layout import _SETTINGS_PANEL_WIDTH
 from mtvis.misfit_history import (
     DEFAULT_PERIOD_RTOL,
@@ -29,10 +29,6 @@ from mtvis.sections_plotting import (
     observed_panel_groups,
 )
 
-_CURVES_PLOTLY_RU = {
-    text: translate(key, "ru")
-    for key, text in get_labels("en").items() if key.startswith("curves.modebar.")
-}
 _CLEARED_BUILD_STATE = {"shown": None, "stale": False}
 
 
@@ -1299,7 +1295,7 @@ def register_analysis_callbacks(
                             },
                             config={
                                 "locale": "ru",
-                                "locales": {"ru": {"dictionary": _CURVES_PLOTLY_RU}},
+                                "locales": {"ru": {"dictionary": PLOTLY_RU_DICTIONARY}},
                                 "modeBarButtonsToRemove": ["select2d", "lasso2d"],
                                 "toImageButtonOptions": {
                                     "format": "png",
@@ -1402,18 +1398,12 @@ def register_analysis_callbacks(
         [
             Output("inversion-rms-map-period-col", "style"),
             Output("inversion-rms-map-period-index-col", "style"),
-            Output("inversion-rms-map-period", "label"),
-            Output("inversion-rms-map-period-index", "label"),
         ],
         Input("inversion-rms-map-period-mode", "value"),
     )
     def update_rms_map_period_controls_visibility(period_mode):
-        is_period = period_mode == "period"
-        is_decade = period_mode == "decade"
-        show_selector = is_period or is_decade
-        if is_decade:
-            return _visible_style(True), _visible_style(True), "Декада, с", "Номер"
-        return _visible_style(show_selector), _visible_style(show_selector), "Период, с", "Номер"
+        visible = _visible_style(period_mode in ("period", "decade"))
+        return visible, visible
 
     @app.callback(
         [
@@ -1504,7 +1494,7 @@ def register_analysis_callbacks(
         return options, selected, len(values)
 
     def _rms_map_graph_style(map_fig, width_percent):
-        size = ((map_fig.to_dict().get("layout") or {}).get("meta") or {}).get("rmsMapSize")
+        size = map_fig.layout.meta["rmsMapSize"]
         slope, offset = float(size["a"]), float(size["b"])
         # Height follows the width (equal x/y scale, no empty margins); a map taller
         # than the window gets narrower instead. cqw: the figures block width.
@@ -1516,6 +1506,9 @@ def register_analysis_callbacks(
             "marginLeft": "auto",
             "marginRight": "auto",
         }
+
+    def _rms_alert(source, color):
+        return dmc.Alert(bound_text(source, "nrms-status", defer=True), color=color)
 
     @app.callback(
         Output("rms-analysis-message", "children"),
@@ -1609,9 +1602,9 @@ def register_analysis_callbacks(
         obs_data = state["obs_data"]
         model_data = state["model_data"]
         if obs_data is None or not getattr(obs_data, "stations", None):
-            return (dmc.Alert("Загрузите obs.dat для построения nRMS", color="gray"), *cleared[1:])
+            return (_rms_alert(message("nrms.load_obs"), "gray"), *cleared[1:])
         if model_data is None or not getattr(model_data, "stations", None):
-            return (dmc.Alert("Загрузите model.dat для построения nRMS", color="gray"), *cleared[1:])
+            return (_rms_alert(message("nrms.load_model"), "gray"), *cleared[1:])
 
         selected_panels = panels or ["map", "period", "station"]
         chart_panels = [panel for panel in selected_panels if panel in {"period", "station"}]
@@ -1639,17 +1632,20 @@ def register_analysis_callbacks(
             font_size=font_size,
         )
         try:
+            notice = None
             map_fig, map_style = {}, hidden
             if "map" in selected_panels:
                 map_fig = create_inversion_rms_plotly(obs_data, model_data, selected_panels=["map"], **figure_kwargs)
                 if map_fig is None:
-                    return (dmc.Alert("❌ Не удалось рассчитать RMS для совпадающих станций", color="red"), *cleared[1:])
+                    return (_rms_alert(message("nrms.no_matching_stations"), "red"), *cleared[1:])
                 map_style = _rms_map_graph_style(map_fig, graph_width)
+                notice = map_fig.layout.meta.get("nrms_notice")
             side_fig, side_style = {}, hidden
             if chart_panels:
                 side_fig = create_inversion_rms_plotly(obs_data, model_data, selected_panels=chart_panels, **figure_kwargs)
                 if side_fig is None:
-                    return (dmc.Alert("❌ Не удалось рассчитать RMS для совпадающих станций", color="red"), *cleared[1:])
+                    return (_rms_alert(message("nrms.no_matching_stations"), "red"), *cleared[1:])
+                notice = notice or side_fig.layout.meta.get("nrms_notice")
                 side_style = {
                     "width": f"{graph_width}%",
                     "height": f"{_figure_height_px(figure_height, default=400, minimum=200)}px",
@@ -1658,7 +1654,7 @@ def register_analysis_callbacks(
                     "marginTop": "12px",
                 }
             return (
-                "",
+                _rms_alert(notice, "gray") if notice else "",
                 map_fig,
                 map_style,
                 side_fig,
@@ -1667,7 +1663,7 @@ def register_analysis_callbacks(
                 _visible_style(side_style is not hidden),
             )
         except Exception as error:
-            return (dmc.Alert(f"❌ Ошибка RMS: {str(error)}", color="red"), *cleared[1:])
+            return (_rms_alert(message("p1.error", error=error), "red"), *cleared[1:])
 
     # «Сохранить PNG» under the nRMS figures: the figure as shown, times the scale.
     for prefix, filename in (
