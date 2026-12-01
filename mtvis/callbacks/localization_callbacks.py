@@ -7,7 +7,10 @@ from dash import ALL, Input, Output, State, ctx, no_update, set_props
 from mtvis.i18n import render_message, resolve_locale, translate
 from mtvis.callbacks.colorbar_callbacks import auto_placeholders
 from mtvis.layout.main_layout import VIS_PALETTE_LABELS
-from mtvis.layout.nrms_tab_layout import NRMS_CHOICE_LABELS, NRMS_GRAPH_IDS, NRMS_TEXT_LABELS
+from mtvis.layout.nrms_tab_layout import (
+    CONVERGENCE_CHOICE_LABELS, CONVERGENCE_GRAPH_IDS, CONVERGENCE_TEXT_LABELS,
+    NRMS_CHOICE_LABELS, NRMS_GRAPH_IDS, NRMS_TEXT_LABELS,
+)
 from mtvis.layout.observed_curves_tab_layout import CURVE_CHOICE_LABELS, CURVE_TEXT_LABELS
 from mtvis.sections_plotting import SLICE_RASTER_DEFAULT_SIZE
 from mtvis.slice_i18n import slice_text_patch
@@ -182,7 +185,10 @@ VISUALIZATION_LABELS = (
       for index in range(5) for bound in ("min", "max")),
 )
 
-TEXT_LABELS = PILOT_LABELS + SECTION_LABELS + VISUALIZATION_LABELS + CURVE_TEXT_LABELS + NRMS_TEXT_LABELS
+TEXT_LABELS = (
+    PILOT_LABELS + SECTION_LABELS + VISUALIZATION_LABELS + CURVE_TEXT_LABELS
+    + NRMS_TEXT_LABELS + CONVERGENCE_TEXT_LABELS
+)
 CHOICE_LABELS = (
     ("slice-legend-layout", "data", (("vertical", "slice.legend_right"), ("horizontal", "slice.legend_top"))),
     ("pseudo-rms-averaging", "data", (("rms", "pseudo.average_rms"), ("mean", "pseudo.average_mean"))),
@@ -195,7 +201,7 @@ CHOICE_LABELS = (
     ("vis-load-reset-settings", "data", tuple((scope, f"vis.reset.{scope}") for scope in ("nothing", "limits", "all"))),
     ("vis-file-axis-order", "data", (("north_east", "vis.file_x_north"), ("east_north", "vis.file_x_east"))),
     ("colormap-dropdown", "data", VIS_PALETTE_LABELS),
-) + CURVE_CHOICE_LABELS + NRMS_CHOICE_LABELS
+) + CURVE_CHOICE_LABELS + NRMS_CHOICE_LABELS + CONVERGENCE_CHOICE_LABELS
 
 
 def _label_values(locale):
@@ -220,6 +226,7 @@ DYNAMIC_TEXT_CONTAINERS = (
     "slice-build-note", "pseudo-section-container", "pseudo-build-note",
     "observed-curves-section",
     "rms-analysis-message",
+    "nlcg-log-section", "misfit-history-section",
 )
 
 
@@ -234,11 +241,11 @@ def localization_hooks() -> dict[str, str]:
     startup_labels["inversion-rms-map-period"] = {"label": translate("period", "en")}
     labels_json = json.dumps(startup_labels).replace("<", "\\u003c")
     containers_json = json.dumps([*DYNAMIC_TEXT_CONTAINERS, "vtk-status-message"])
-    nrms_graphs = json.dumps(NRMS_GRAPH_IDS)
+    direct_graphs = json.dumps(NRMS_GRAPH_IDS + CONVERGENCE_GRAPH_IDS)
     return {
-        "layout_post": f"layout => window.mtvisLocalization.prepareLayout(layout, {labels_json}, {nrms_graphs})",
+        "layout_post": f"layout => window.mtvisLocalization.prepareLayout(layout, {labels_json}, {direct_graphs})",
         "request_post": (
-            f"(_payload, response) => window.mtvisLocalization.prepareResponse(response, {containers_json}, {nrms_graphs})"
+            f"(_payload, response) => window.mtvisLocalization.prepareResponse(response, {containers_json}, {direct_graphs})"
         ),
     }
 
@@ -246,7 +253,8 @@ def localization_hooks() -> dict[str, str]:
 def register_localization_callbacks(app) -> None:
     app.clientside_callback(
         "() => { window.mtvisLocalization.updateObservedCurves(); "
-        f"window.mtvisLocalization.updateNrmsFigures({json.dumps(NRMS_GRAPH_IDS)}); }}",
+        f"window.mtvisLocalization.updateNrmsFigures({json.dumps(NRMS_GRAPH_IDS)}); "
+        f"window.mtvisLocalization.updateDirectFigures({json.dumps(CONVERGENCE_GRAPH_IDS)}); }}",
         Input("ui-language", "value"),
     )
     period_labels = {

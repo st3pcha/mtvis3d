@@ -95,7 +95,7 @@ def _clientside_callback(app, spec):
     return [script, function["namespace"], function["function_name"]]
 
 
-def test_saved_en_and_static_round_trip_keep_controls_and_convergence(application):
+def test_saved_en_and_static_round_trip_keep_nrms_controls(application):
     app = application.app
     client = app.server.test_client()
     dependencies = client.get("/_dash-dependencies").get_json()
@@ -120,11 +120,9 @@ function registered([script, namespace, name]) {
 }
 const periodLabel = registered(input.callback);
 index(input.layout);
-const convergence = structuredClone(propsById.get("convergence-tab-row"));
 const original = structuredClone(input.layout);
 prepareLayout(input.layout);
 index(input.layout);
-assert.deepEqual(propsById.get("convergence-tab-row"), convergence);
 for (const [id, props] of Object.entries(input.labels.en)) {
     for (const [prop, text] of Object.entries(props)) assert.deepEqual(propsById.get(id)[prop], text, id);
 }
@@ -404,6 +402,10 @@ for (const id of input.graphs) {
 }
 const baselines = new Map(input.graphs.map(id => [id, structuredClone(propsById.get(id))]));
 window.dash_clientside.set_props = (id, props) => {
+    if (!input.graphs.includes(id)) {
+        assert.deepEqual(Object.keys(props), ["config"]);
+        return;
+    }
     const graph = propsById.get(id);
     const allowed = graph.figure.layout.meta.slice_text_bindings.map(binding => JSON.stringify(binding.path));
     for (const [prop, patch] of Object.entries(props)) {

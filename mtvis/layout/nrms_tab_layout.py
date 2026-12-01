@@ -2,10 +2,11 @@ from dash import dcc, html
 import dash_mantine_components as dmc
 from dash_iconify import DashIconify
 
-from mtvis.i18n import get_labels, translate
+from mtvis.i18n import get_labels, message, translate
 from mtvis.layout.main_layout import _clip_bounds_grid
 from mtvis.layout.pseudo_section_tab_layout import _SETTINGS_PANEL_WIDTH, _section_title
 from mtvis.sections_plotting import SLICE_FONT_FAMILY_DEFAULT, SLICE_FONT_FAMILY_OPTIONS
+from mtvis.visualization_i18n import bound_text
 
 _RMS_COLORSCALES = [
     "Jet",
@@ -85,7 +86,109 @@ PLOTLY_RU_DICTIONARY = {
     for key, text in get_labels("en").items() if key.startswith("curves.modebar.")
 }
 
-CONVERGENCE_HINT = "Загрузите файлы ModEM .log или FEMTIC .cnv кнопкой «Импортировать .log / .cnv» справа."
+_CONVERGENCE_LABELS = {
+    "nlcg-log-show-only-nrms": "convergence.only_nrms",
+    "nlcg-log-label-by-alpha": "convergence.alpha_labels",
+    "nlcg-log-font-family": "sections.font",
+    "nlcg-log-font-size": "nrms.font_size",
+    "nlcg-log-figure-width": "curves.figure_width",
+    "nlcg-log-figure-height": "convergence.figure_height",
+    "nlcg-log-line-width": "curves.line_width",
+    "nlcg-log-marker-size": "curves.marker_size",
+    "misfit-history-q67-fraction": "history.q67_fraction",
+    "misfit-history-q75-fraction": "history.q75_fraction",
+    "misfit-history-period-rtol": "history.period_tolerance",
+    "misfit-history-log-tolerance": "history.log_tolerance",
+    "misfit-history-grouping": "history.grouping",
+    "misfit-history-statistics": "history.norms",
+    "misfit-history-norm": "history.norm",
+    "misfit-history-overall": "history.overall",
+    "misfit-history-shared-y": "history.shared_y",
+    "misfit-history-show-n": "history.show_n",
+    "misfit-history-show-error": "history.show_error",
+    "misfit-history-components": "history.components",
+    "misfit-history-stations": "history.stations",
+    "misfit-history-final-iteration": "history.iteration_marker",
+    "misfit-history-columns": "curves.columns",
+    "misfit-history-vertical-gap": "history.vertical_gap",
+    "misfit-history-horizontal-gap": "history.horizontal_gap",
+    "misfit-history-row-height": "history.row_height",
+    "misfit-history-line-width": "curves.line_width",
+    "misfit-history-marker-size": "history.marker_size",
+}
+_CONVERGENCE_CAPTIONS = {
+    "nlcg-log-title": "convergence.title",
+    "nlcg-log-upload-button": "convergence.upload",
+    "nlcg-log-appearance-title": "sections.appearance",
+    "nlcg-log-exponent-caption": "convergence.exponents",
+    "nlcg-log-png-button": "vis.png_save",
+    "nlcg-log-png-resolution": "vis.png_resolution",
+    "misfit-history-advanced-title": "history.advanced",
+    "misfit-history-rank-help": "history.rank_help",
+    "misfit-history-title": "history.title",
+    "misfit-history-upload-button": "history.upload",
+    "misfit-history-upload-help": "history.upload_help",
+    "misfit-history-quantity-caption": "history.quantity",
+    "misfit-history-mode-caption": "history.display",
+    "misfit-history-view-caption": "nrms.map_view",
+    "misfit-history-bands-help": "history.bands_help",
+    "misfit-history-combine-caption": "history.within_group",
+    "misfit-history-ranges-caption": "history.limits",
+    "misfit-history-ranges-from": "sections.from",
+    "misfit-history-ranges-to": "sections.to",
+    "misfit-history-ranges-axis-0": "period",
+    "misfit-history-ranges-axis-1": "history.iterations",
+    "misfit-history-y-scale-caption": "history.y_scale",
+    "misfit-history-scale-help": "history.scale_help",
+    "misfit-history-csv-button": "history.save_csv",
+    "misfit-history-png-button": "vis.png_save",
+    "misfit-history-png-resolution": "vis.png_resolution",
+}
+_CONVERGENCE_CHOICES = {
+    "nlcg-log-exponent-format": (
+        ("none", "convergence.exp_none"),
+        ("E", "curves.exp_e"),
+        ("power", "nrms.exp_power"),
+        ("SI", "curves.exp_si"),
+        ("B", "nrms.exp_b"),
+    ),
+    "misfit-history-quantity": (
+        ("RMS", "history.normalized_choice"),
+        ("MSF", "history.msf_choice"),
+    ),
+    "misfit-history-mode": (
+        ("norms", "history.all_norms"),
+        ("groups", "history.one_norm"),
+    ),
+    "misfit-history-grouping": (
+        ("component_part", "history.group_component_part"),
+        ("component", "history.group_component"),
+        ("main_additional", "history.group_main_additional"),
+        ("type", "history.group_type"),
+        ("part", "history.group_part"),
+        ("single", "history.group_single"),
+        ("decade", "history.group_decade"),
+    ),
+    "misfit-history-view": (
+        ("bands", "history.bands"),
+        ("lines", "history.lines"),
+    ),
+    "misfit-history-combine": (
+        ("separate", "history.separate"),
+        ("combine", "history.combine"),
+    ),
+    "misfit-history-y-scale": (
+        ("auto", "history.auto"),
+        ("log", "history.log"),
+        ("linear", "history.linear"),
+    ),
+}
+CONVERGENCE_TEXT_LABELS = (
+    *((cid, "label", key) for cid, key in _CONVERGENCE_LABELS.items()),
+    *((cid, "children", key) for cid, key in _CONVERGENCE_CAPTIONS.items()),
+)
+CONVERGENCE_CHOICE_LABELS = tuple((cid, "data", choices) for cid, choices in _CONVERGENCE_CHOICES.items())
+CONVERGENCE_GRAPH_IDS = ("nlcg-log-graph", "misfit-history-graph")
 
 
 def _png_config(filename):
@@ -101,12 +204,12 @@ def _png_config(filename):
     }
 
 
-def _png_export_row(prefix, *, resolution="Разрешение"):
+def _png_export_row(prefix, *, resolution):
     """«Сохранить PNG» under a figure, as on the «Визуализация» tab."""
     return dmc.Group(
         [
             dmc.Button(
-                "Сохранить PNG",
+                translate("vis.png_save", "ru"),
                 id=f"{prefix}-png-button",
                 variant="default",
                 className="vis-secondary-btn",
@@ -425,36 +528,53 @@ def _rms_settings():
     )
 
 
+def _convergence_label(component_id):
+    return translate(_CONVERGENCE_LABELS[component_id], "ru")
+
+
+def _convergence_caption(component_id):
+    return translate(_CONVERGENCE_CAPTIONS[component_id], "ru")
+
+
+def _convergence_text(component_id):
+    return html.Span(_convergence_caption(component_id), id=component_id)
+
+
+def _convergence_options(component_id):
+    return [(value, translate(key, "ru")) for value, key in _CONVERGENCE_CHOICES[component_id]]
+
+
 def _convergence_settings():
     return dmc.Stack(
         gap=14,
         children=[
-            _section_title("Сходимость инверсии"),
+            _section_title(_convergence_text("nlcg-log-title")),
             dcc.Upload(
                 id="nlcg-log-upload",
                 multiple=True,
                 accept=".log,.LOG,.txt,.TXT,.cnv,.CNV",
                 children=dmc.Button(
-                    "Импортировать .log / .cnv",
+                    _convergence_caption("nlcg-log-upload-button"),
+                    id="nlcg-log-upload-button",
                     variant="outline",
                     size="sm",
                     fullWidth=True,
                 ),
             ),
-            dmc.Checkbox(id="nlcg-log-show-only-nrms", label="Только nRMS", checked=False),
+            dmc.Checkbox(id="nlcg-log-show-only-nrms", label=_convergence_label("nlcg-log-show-only-nrms"), checked=False),
             html.Div(
-                dmc.Checkbox(id="nlcg-log-label-by-alpha", label="Подписи по α", checked=False),
+                dmc.Checkbox(id="nlcg-log-label-by-alpha", label=_convergence_label("nlcg-log-label-by-alpha"), checked=False),
                 id="nlcg-log-label-by-alpha-col",
                 style=_HIDDEN,
             ),
             dmc.Divider(),
-            _section_title("Оформление"),
+            _section_title(_convergence_text("nlcg-log-appearance-title")),
             dmc.Grid(
                 [
                     dmc.GridCol(
                         dmc.Select(
                             id="nlcg-log-font-family",
-                            label="Шрифт",
+                            label=_convergence_label("nlcg-log-font-family"),
                             value=SLICE_FONT_FAMILY_DEFAULT,
                             data=[dict(option) for option in SLICE_FONT_FAMILY_OPTIONS],
                             clearable=False,
@@ -462,23 +582,23 @@ def _convergence_settings():
                         ),
                         span=6,
                     ),
-                    dmc.GridCol(_number("nlcg-log-font-size", "Размер шрифта, px", 14, 6, 40, 1), span=6),
-                    dmc.GridCol(_number("nlcg-log-figure-width", "Ширина рисунка, %", 100, 20, 100, 5), span=6),
-                    dmc.GridCol(_number("nlcg-log-figure-height", "Высота рисунка, px", 780, 280, 3000, 20), span=6),
+                    dmc.GridCol(_number("nlcg-log-font-size", _convergence_label("nlcg-log-font-size"), 14, 6, 40, 1), span=6),
+                    dmc.GridCol(_number("nlcg-log-figure-width", _convergence_label("nlcg-log-figure-width"), 100, 20, 100, 5), span=6),
+                    dmc.GridCol(_number("nlcg-log-figure-height", _convergence_label("nlcg-log-figure-height"), 780, 280, 3000, 20), span=6),
                     dmc.GridCol(
-                        _number("nlcg-log-line-width", "Толщина линии", 2, 0.5, 8, 0.5, decimals=True),
+                        _number("nlcg-log-line-width", _convergence_label("nlcg-log-line-width"), 2, 0.5, 8, 0.5, decimals=True),
                         span=6,
                     ),
-                    dmc.GridCol(_number("nlcg-log-marker-size", "Размер маркера", 5, 1, 18, 1), span=6),
+                    dmc.GridCol(_number("nlcg-log-marker-size", _convergence_label("nlcg-log-marker-size"), 5, 1, 18, 1), span=6),
                 ],
                 gutter="md",
             ),
             _captioned(
-                "Запись степеней",
+                _convergence_text("nlcg-log-exponent-caption"),
                 _segmented(
                     "nlcg-log-exponent-format",
                     "power",
-                    [("none", "нет"), ("E", "E"), ("power", "10ⁿ"), ("SI", "SI"), ("B", "B")],
+                    _convergence_options("nlcg-log-exponent-format"),
                 ),
             ),
             _misfit_history_settings(),
@@ -505,30 +625,31 @@ def _misfit_history_settings():
         children=dmc.AccordionItem(
             value="advanced",
             children=[
-                dmc.AccordionControl("Дополнительно"),
+                dmc.AccordionControl(_convergence_caption("misfit-history-advanced-title"), id="misfit-history-advanced-title"),
                 dmc.AccordionPanel(
                     dmc.Stack(
                         gap=10,
                         children=[
                             dmc.Text(
-                                "Ранги legacy-норм по убыванию: Q67 = w[int(0.33·N+0.5)], Q75 = w[int(0.25·N+0.5)]",
+                                _convergence_caption("misfit-history-rank-help"),
+                                id="misfit-history-rank-help",
                                 size="xs",
                                 c="dimmed",
                             ),
                             dmc.Grid(
                                 [
                                     dmc.GridCol(
-                                        _number("misfit-history-q67-fraction", "Доля для Q67", 0.33, 0.01, 0.99, 0.01, decimals=True),
+                                        _number("misfit-history-q67-fraction", _convergence_label("misfit-history-q67-fraction"), 0.33, 0.01, 0.99, 0.01, decimals=True),
                                         span=6,
                                     ),
                                     dmc.GridCol(
-                                        _number("misfit-history-q75-fraction", "Доля для Q75", 0.25, 0.01, 0.99, 0.01, decimals=True),
+                                        _number("misfit-history-q75-fraction", _convergence_label("misfit-history-q75-fraction"), 0.25, 0.01, 0.99, 0.01, decimals=True),
                                         span=6,
                                     ),
                                     dmc.GridCol(
                                         dmc.NumberInput(
                                             id="misfit-history-period-rtol",
-                                            label="Допуск периода (отн.)",
+                                            label=_convergence_label("misfit-history-period-rtol"),
                                             value=5.5e-6,
                                             min=0,
                                             step=1e-6,
@@ -541,7 +662,7 @@ def _misfit_history_settings():
                                     dmc.GridCol(
                                         dmc.NumberInput(
                                             id="misfit-history-log-tolerance",
-                                            label="Допуск RMS к журналу",
+                                            label=_convergence_label("misfit-history-log-tolerance"),
                                             value=1e-5,
                                             min=0,
                                             step=1e-6,
@@ -564,48 +685,44 @@ def _misfit_history_settings():
         gap=14,
         children=[
             dmc.Divider(),
-            _section_title("Невязки по итерациям"),
+            _section_title(_convergence_text("misfit-history-title")),
             dcc.Upload(
                 id="misfit-history-upload",
                 multiple=True,
                 accept=".dat,.DAT,.csv,.CSV",
                 children=dmc.Button(
-                    "Импортировать отклики .dat / .csv",
+                    _convergence_caption("misfit-history-upload-button"),
+                    id="misfit-history-upload-button",
                     variant="outline",
                     size="sm",
                     fullWidth=True,
                 ),
             ),
             dmc.Text(
-                "ModEM: отклики *_NNN.dat всех итераций, наблюдения — загруженный obs.dat. "
-                "FEMTIC: result_*_iterN.csv, наблюдения и ошибки — из тех же файлов.",
+                _convergence_caption("misfit-history-upload-help"),
+                id="misfit-history-upload-help",
                 size="xs",
                 c="dimmed",
             ),
             _captioned(
-                "Величина",
+                _convergence_text("misfit-history-quantity-caption"),
                 _segmented(
                     "misfit-history-quantity",
                     "RMS",
-                    [("RMS", "|Δ|/σ"), ("MSF", "|Δ| (MSF) и σ (ERR)")],
+                    _convergence_options("misfit-history-quantity"),
                 ),
             ),
             _captioned(
-                "Представление",
-                _segmented("misfit-history-mode", "norms", [("norms", "Все нормы"), ("groups", "Одна норма, группы")]),
+                _convergence_text("misfit-history-mode-caption"),
+                _segmented("misfit-history-mode", "norms", _convergence_options("misfit-history-mode")),
             ),
             dmc.Select(
                 id="misfit-history-grouping",
-                label="Группировка панелей",
+                label=_convergence_label("misfit-history-grouping"),
                 value="component_part",
                 data=[
-                    {"value": "component_part", "label": "По компонентам, Re и Im отдельно"},
-                    {"value": "component", "label": "По компонентам (Re + Im)"},
-                    {"value": "main_additional", "label": "Главные / Дополнительные / W"},
-                    {"value": "type", "label": "По типу данных (Z, W, M)"},
-                    {"value": "part", "label": "Re / Im"},
-                    {"value": "single", "label": "Общий график"},
-                    {"value": "decade", "label": "По декадам периодов"},
+                    {"value": value, "label": label}
+                    for value, label in _convergence_options("misfit-history-grouping")
                 ],
                 clearable=False,
                 allowDeselect=False,
@@ -617,7 +734,7 @@ def _misfit_history_settings():
                     children=[
                         dmc.CheckboxGroup(
                             id="misfit-history-statistics",
-                            label="Нормы",
+                            label=_convergence_label("misfit-history-statistics"),
                             value=["Q25", "Q33", "MED", "Q67", "Q75", "L2"],
                             children=dmc.Group(
                                 [
@@ -628,16 +745,16 @@ def _misfit_history_settings():
                             ),
                         ),
                         _captioned(
-                            "Вид",
+                            _convergence_text("misfit-history-view-caption"),
                             _segmented(
                                 "misfit-history-view",
                                 "bands",
-                                [("bands", "Полосы"), ("lines", "Линии")],
+                                _convergence_options("misfit-history-view"),
                             ),
                         ),
                         dmc.Text(
-                            "Полосы: Q10–Q90, Q25–Q75, Q33–Q67 при обеих отмеченных границах; MED и L2 — линии. "
-                            "Компоненты группы объединяются в одну выборку.",
+                            _convergence_caption("misfit-history-bands-help"),
+                            id="misfit-history-bands-help",
                             size="xs",
                             c="dimmed",
                         ),
@@ -652,18 +769,18 @@ def _misfit_history_settings():
                     children=[
                         dmc.Select(
                             id="misfit-history-norm",
-                            label="Норма",
+                            label=_convergence_label("misfit-history-norm"),
                             value="L2",
                             data=["Q10", "Q25", "Q33", "MED", "Q67", "Q75", "Q90", "L2"],
                             clearable=False,
                             allowDeselect=False,
                         ),
                         _captioned(
-                            "Внутри группы",
+                            _convergence_text("misfit-history-combine-caption"),
                             _segmented(
                                 "misfit-history-combine",
                                 "separate",
-                                [("separate", "Отдельные линии"), ("combine", "Объединить")],
+                                _convergence_options("misfit-history-combine"),
                             ),
                         ),
                     ],
@@ -671,11 +788,11 @@ def _misfit_history_settings():
             ),
             dmc.Group(
                 [
-                    dmc.Checkbox(id="misfit-history-overall", label="OVERALL", checked=True),
-                    dmc.Checkbox(id="misfit-history-shared-y", label="Общая шкала Y", checked=True),
-                    dmc.Checkbox(id="misfit-history-show-n", label="N в заголовках", checked=False),
+                    dmc.Checkbox(id="misfit-history-overall", label=_convergence_label("misfit-history-overall"), checked=True),
+                    dmc.Checkbox(id="misfit-history-shared-y", label=_convergence_label("misfit-history-shared-y"), checked=True),
+                    dmc.Checkbox(id="misfit-history-show-n", label=_convergence_label("misfit-history-show-n"), checked=False),
                     html.Div(
-                        dmc.Checkbox(id="misfit-history-show-error", label="Линии ERR (σ)", checked=True),
+                        dmc.Checkbox(id="misfit-history-show-error", label=_convergence_label("misfit-history-show-error"), checked=True),
                         id="misfit-history-show-error-col",
                         style=_HIDDEN,
                     ),
@@ -684,14 +801,14 @@ def _misfit_history_settings():
             ),
             dmc.MultiSelect(
                 id="misfit-history-components",
-                label="Компоненты (пусто — все)",
+                label=_convergence_label("misfit-history-components"),
                 data=[],
                 value=[],
                 clearable=True,
             ),
             dmc.MultiSelect(
                 id="misfit-history-stations",
-                label="Пункты (пусто — все)",
+                label=_convergence_label("misfit-history-stations"),
                 data=[],
                 value=[],
                 searchable=True,
@@ -699,18 +816,19 @@ def _misfit_history_settings():
             ),
             _clip_bounds_grid(
                 "misfit-history-ranges",
-                "Пределы (пусто — без ограничения)",
+                _convergence_caption("misfit-history-ranges-caption"),
                 [
-                    _optional_bounds("misfit-history-period", "Период, с", 0.1, True),
-                    _optional_bounds("misfit-history-iteration", "Итерации", 1, False),
+                    _optional_bounds("misfit-history-period", _convergence_caption("misfit-history-ranges-axis-0"), 0.1, True),
+                    _optional_bounds("misfit-history-iteration", _convergence_caption("misfit-history-ranges-axis-1"), 1, False),
                 ],
+                text_ids=True,
             ),
             dmc.Grid(
                 [
                     dmc.GridCol(
                         dmc.NumberInput(
                             id="misfit-history-final-iteration",
-                            label="Отметка итерации",
+                            label=_convergence_label("misfit-history-final-iteration"),
                             value=None,
                             min=0,
                             step=1,
@@ -719,45 +837,46 @@ def _misfit_history_settings():
                         ),
                         span=6,
                     ),
-                    dmc.GridCol(_number("misfit-history-columns", "Столбцов", 4, 1, 6, 1), span=6),
+                    dmc.GridCol(_number("misfit-history-columns", _convergence_label("misfit-history-columns"), 4, 1, 6, 1), span=6),
                     dmc.GridCol(
-                        _number("misfit-history-vertical-gap", "Промежуток по вертикали, px", 95, 20, 300, 5),
+                        _number("misfit-history-vertical-gap", _convergence_label("misfit-history-vertical-gap"), 95, 20, 300, 5),
                         span=6,
                     ),
                     dmc.GridCol(
-                        _number("misfit-history-horizontal-gap", "Промежуток по горизонтали, %", 8, 1, 30, 1),
+                        _number("misfit-history-horizontal-gap", _convergence_label("misfit-history-horizontal-gap"), 8, 1, 30, 1),
                         span=6,
                     ),
                     dmc.GridCol(
-                        _number("misfit-history-row-height", "Высота строки, px", 250, 150, 1000, 10),
+                        _number("misfit-history-row-height", _convergence_label("misfit-history-row-height"), 250, 150, 1000, 10),
                         span=6,
                     ),
                     dmc.GridCol(
-                        _number("misfit-history-line-width", "Толщина линии", 2, 0.5, 8, 0.5, decimals=True),
+                        _number("misfit-history-line-width", _convergence_label("misfit-history-line-width"), 2, 0.5, 8, 0.5, decimals=True),
                         span=6,
                     ),
                     dmc.GridCol(
-                        _number("misfit-history-marker-size", "Маркер (0 — нет)", 0, 0, 18, 1),
+                        _number("misfit-history-marker-size", _convergence_label("misfit-history-marker-size"), 0, 0, 18, 1),
                         span=6,
                     ),
                 ],
                 gutter="md",
             ),
             _captioned(
-                "Ось Y",
+                _convergence_text("misfit-history-y-scale-caption"),
                 _segmented(
                     "misfit-history-y-scale",
                     "auto",
-                    [("auto", "Авто"), ("log", "log"), ("linear", "linear")],
+                    _convergence_options("misfit-history-y-scale"),
                 ),
             ),
             dmc.Text(
-                "Авто: |Δ|/σ и невязки Z — log; невязки W и M — linear.",
+                _convergence_caption("misfit-history-scale-help"),
+                id="misfit-history-scale-help",
                 size="xs",
                 c="dimmed",
             ),
             dmc.Button(
-                "Сохранить таблицу CSV",
+                _convergence_caption("misfit-history-csv-button"),
                 id="misfit-history-csv-button",
                 variant="default",
                 size="xs",
@@ -797,30 +916,43 @@ def build_nrms_tab_layout():
 
 
 def build_convergence_tab_layout():
+    plotly_locale = {"locale": "ru", "locales": {"ru": {"dictionary": PLOTLY_RU_DICTIONARY}}}
     figure = html.Div(
         [
-            html.Div(id="nlcg-log-section", style={"width": "100%"}, children=dmc.Text(CONVERGENCE_HINT, size="sm", c="dimmed")),
+            html.Div(
+                id="nlcg-log-section",
+                style={"width": "100%"},
+                children=convergence_hint("convergence.hint", "nlcg-log-hint"),
+            ),
             dcc.Graph(
                 id="nlcg-log-graph",
                 figure={},
                 responsive=True,
                 style=_HIDDEN,
-                config=_png_config("convergence_history"),
+                config={**_png_config("convergence_history"), **plotly_locale},
             ),
-            _png_export_row("nlcg-log"),
-            html.Div(id="misfit-history-section", style={"width": "100%", "marginTop": "16px"}),
+            _png_export_row("nlcg-log", resolution=_convergence_text("nlcg-log-png-resolution")),
+            html.Div(
+                id="misfit-history-section",
+                style={"width": "100%", "marginTop": "16px"},
+                children=convergence_hint("history.hint", "misfit-history-hint"),
+            ),
             dcc.Graph(
                 id="misfit-history-graph",
                 figure={},
                 responsive=True,
                 style=_HIDDEN,
-                config=_png_config("misfit_history"),
+                config={**_png_config("misfit_history"), **plotly_locale},
             ),
-            _png_export_row("misfit-history"),
+            _png_export_row("misfit-history", resolution=_convergence_text("misfit-history-png-resolution")),
             dcc.Download(id="misfit-history-download"),
         ],
     )
     return _figures_and_settings_row("convergence-tab", figure, _convergence_settings())
+
+
+def convergence_hint(key: str, target: str):
+    return dmc.Text(bound_text(message(key), target), size="sm", c="dimmed")
 
 
 def _figures_and_settings_row(prefix, figures, settings):

@@ -77,7 +77,10 @@
             visit(layout, props => {
                 Object.assign(props, labels[props.id]);
                 presentText(props, props, "en");
-                if (directGraphs.includes(props.id) && props.config) props.config.locale = plotlyLocale("en");
+                if (directGraphs.includes(props.id)) {
+                    presentFigure(props.figure, "en");
+                    if (props.config) props.config.locale = plotlyLocale("en");
+                }
             });
         },
 
@@ -105,6 +108,12 @@
                     presentText(props, getLayout(JSON.parse(id))?.props, language);
                 }
             }
+        },
+
+        updateDirectFigures(graphIds) {
+            const getLayout = window.dash_component_api.getLayout;
+            const language = currentLanguage(getLayout);
+            for (const id of graphIds) updateGraphText(getLayout(id)?.props, language);
         },
 
         updateNrmsFigures(graphIds) {

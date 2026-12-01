@@ -17,6 +17,7 @@ GUARDED_FILES = (
     "mtvis/callbacks/visualization_callbacks.py",
     "mtvis/callbacks/analysis_callbacks.py",
     "mtvis/sections_plotting.py",
+    "mtvis/misfit_history.py",
     "mtvis/vtk_render.py",
     "mtvis/femtic_station_metadata.py",
     "mtvis/layout/nrms_tab_layout.py",
@@ -25,9 +26,14 @@ GUARDED_FILES = (
     "mtvis/assets/slice_figure_fit.js",
 )
 SCOPED_FUNCTIONS = {
-    "mtvis/layout/nrms_tab_layout.py": {"_rms_settings", "_rms_label", "_rms_caption", "_rms_choices", "build_nrms_tab_layout"},
+    "mtvis/layout/nrms_tab_layout.py": {
+        "_rms_settings", "_rms_label", "_rms_caption", "_rms_choices", "build_nrms_tab_layout",
+        "_convergence_settings", "_misfit_history_settings", "_convergence_label", "_convergence_caption",
+        "_convergence_text", "_convergence_options", "_optional_bounds", "_png_export_row",
+        "build_convergence_tab_layout", "convergence_hint",
+    },
 }
-LOCALIZED = {"localized_p1", "localized_curves", "localized_nrms"}
+LOCALIZED = {"localized_p1", "localized_curves", "localized_nrms", "localized_convergence"}
 CYRILLIC = re.compile("[А-Яа-яЁё]")
 
 

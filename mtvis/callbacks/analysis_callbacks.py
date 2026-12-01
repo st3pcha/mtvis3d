@@ -9,9 +9,9 @@ from dash import Input, Output, State, ctx, dcc, html, no_update
 
 from mtvis.callbacks.visualization_callbacks import _coerce_active_profile, _pick_profile_dataset
 from mtvis.femtic_station_metadata import StationNames, station_label_patch
-from mtvis.i18n import ACTIVE_LOCALES, message, message_source, render_message, translate
+from mtvis.i18n import ACTIVE_LOCALES, message, message_source, message_text, render_message, translate
 from mtvis.visualization_i18n import bound_text
-from mtvis.layout.nrms_tab_layout import CONVERGENCE_HINT, PLOTLY_RU_DICTIONARY
+from mtvis.layout.nrms_tab_layout import PLOTLY_RU_DICTIONARY, convergence_hint
 from mtvis.layout.pseudo_section_tab_layout import _SETTINGS_PANEL_WIDTH
 from mtvis.misfit_history import (
     DEFAULT_PERIOD_RTOL,
@@ -1736,23 +1736,22 @@ def register_analysis_callbacks(
             return no_update, no_update, no_update, no_update
         hidden = {"display": "none"}
         if not contents:
-            return dmc.Text(CONVERGENCE_HINT, size="sm", c="dimmed"), {}, hidden, hidden
+            return convergence_hint("convergence.hint", "nlcg-log-hint"), {}, hidden, hidden
 
-        def failed(message):
-            return dmc.Alert(message, color="red"), {}, hidden, hidden
+        def failed(key, **params):
+            return dmc.Alert(bound_text(message(key, **params), "nlcg-log-error"), color="red"), {}, hidden, hidden
 
         try:
             content_items = contents if isinstance(contents, list) else [contents]
             filename_items = filename if isinstance(filename, list) else [filename]
-            if len(filename_items) < len(content_items):
-                filename_items.extend([None] * (len(content_items) - len(filename_items)))
+            filename_items = filename_items + [None] * (len(content_items) - len(filename_items))
 
             file_types = []
             for item_name in filename_items[: len(content_items)]:
                 lower_name = (item_name or "").lower()
                 file_types.append("cnv" if lower_name.endswith(".cnv") else "log")
             if len(set(file_types)) > 1:
-                return failed("Загрузите либо только файлы ModEM .log, либо только FEMTIC .cnv")
+                return failed("convergence.mixed")
 
             convergence_files = []
             source_type = file_types[0] if file_types else "log"
@@ -1764,7 +1763,10 @@ def register_analysis_callbacks(
                     else parse_modular_nlcg_log(text_item)
                 )
                 if not iterations_item:
-                    return failed(f"В файле {item_name} не найдены итерации")
+                    return failed(
+                        "convergence.no_iterations",
+                        filename=item_name or message("convergence.uploaded_file", suffix=""),
+                    )
                 alpha_values = [
                     row.get("alpha")
                     for row in iterations_item
@@ -1777,6 +1779,7 @@ def register_analysis_callbacks(
                     {
                         "filename": item_name or "uploaded file",
                         "label": item_name or "uploaded file",
+                        "label_source": None if item_name else message("convergence.uploaded_file", suffix=""),
                         "alpha_label": alpha_label,
                         "source_type": source_type,
                         "iterations": iterations_item,
@@ -1792,8 +1795,15 @@ def register_analysis_callbacks(
                     file_info["label"] = (
                         f"{base_label} ({count})" if count > 1 else base_label
                     )
+                    if file_info.get("alpha_label"):
+                        file_info["label_source"] = None
+                    elif file_info.get("label_source") and count > 1:
+                        file_info["label_source"] = message("convergence.uploaded_file", suffix=f" ({count})")
+        except Exception as error:
+            return failed("convergence.read_error", details=str(error))
 
-            height = _figure_height_px(figure_height, maximum=3000)
+        height = _figure_height_px(figure_height, maximum=3000)
+        try:
             fig = create_nlcg_log_figure(
                 convergence_files,
                 figure_height=height,
@@ -1804,37 +1814,43 @@ def register_analysis_callbacks(
                 marker_size=marker_size,
                 exponent_format=exponent_format,
             )
-            if fig is None:
-                return failed("Не удалось построить графики сходимости")
-
-            total_iterations = sum(len(item["iterations"]) for item in convergence_files)
-            last = convergence_files[-1]["iterations"][-1]
-            last_rms = last.get("rms")
-            last_rms_text = f"{float(last_rms):.4g}" if last_rms is not None else "n/a"
-            summary = dmc.Alert(
-                f"Файлов: {len(convergence_files)}, итераций: {total_iterations}, последняя nRMS: {last_rms_text}",
-                color="blue",
-                style={"marginBottom": "10px"},
-            )
-            graph_style = {
-                "width": _percent_width(figure_width),
-                "height": f"{height}px",
-                "marginLeft": "auto",
-                "marginRight": "auto",
-            }
-            return summary, fig, graph_style, {}
         except Exception as error:
-            return failed(f"❌ Ошибка чтения Modular_NLCG.log: {str(error)}")
+            return failed("convergence.plot_error", details=str(error))
+        if fig is None or not fig.data:
+            return failed("convergence.build_error")
+        if fig.layout.uirevision is None:
+            fig.update_layout(uirevision=uuid4().hex)
+
+        last_rms = convergence_files[-1]["iterations"][-1].get("rms")
+        summary = dmc.Alert(
+            bound_text(message(
+                "convergence.summary",
+                files=len(convergence_files),
+                iterations=sum(len(item["iterations"]) for item in convergence_files),
+                metric="RMS" if source_type == "cnv" else "nRMS",
+                last=f"{float(last_rms):.4g}" if last_rms is not None else message("convergence.not_available"),
+            ), "nlcg-log-summary"),
+            color="blue",
+            style={"marginBottom": "10px"},
+        )
+        graph_style = {
+            "width": _percent_width(figure_width),
+            "height": f"{height}px",
+            "marginLeft": "auto",
+            "marginRight": "auto",
+        }
+        return summary, fig, graph_style, {}
 
     # «Невязки по итерациям»: parsed responses are kept until the files, the
     # period tolerance or the loaded observations change; filters only re-run norms.
     misfit_cache = {"key": None, "history": None, "statistics": None}
 
     def _misfit_history(contents, filenames, period_rtol, data_version):
-        key = (tuple(filenames), tuple(len(item or "") for item in contents), period_rtol, data_version)
+        key = (tuple(filenames), tuple(contents), period_rtol, data_version)
         if misfit_cache["key"] != key:
             named_texts = [
-                (name or "uploaded", decode_uploaded_text(item)) for item, name in zip(contents, filenames)
+                (name or message_text("convergence.uploaded_file", suffix=""), decode_uploaded_text(item))
+                for item, name in zip(contents, filenames)
             ]
             misfit_cache.update(key=None, history=None, statistics=None)
             history = history_from_files(named_texts, get_runtime_state()["obs_data"], period_rtol=period_rtol)
@@ -1949,7 +1965,13 @@ def register_analysis_callbacks(
         hidden = {"display": "none"}
         if not contents:
             misfit_cache.update(key=None, history=None, statistics=None)
-            return None, {}, hidden, hidden, [], []
+            return convergence_hint("history.hint", "misfit-history-hint"), {}, hidden, hidden, [], []
+        component_options, station_options = [], []
+
+        def failed(key, **params):
+            alert = dmc.Alert(bound_text(message(key, **params), "misfit-history-error"), color="red")
+            return alert, {}, hidden, hidden, component_options, station_options
+
         content_items = contents if isinstance(contents, list) else [contents]
         name_items = filenames if isinstance(filenames, list) else [filenames]
         name_items = list(name_items) + [None] * (len(content_items) - len(name_items))
@@ -1959,10 +1981,11 @@ def register_analysis_callbacks(
             history = _misfit_history(content_items, name_items, rtol, data_version)
         except Exception as error:
             misfit_cache.update(statistics=None)
-            return dmc.Alert(f"❌ Невязки по итерациям: {error}", color="red"), {}, hidden, hidden, [], []
+            return failed("history.read_error", details=error)
 
         component_options = [{"value": name, "label": name} for name in history.components]
         station_options = [{"value": name, "label": name} for name in history.stations]
+        selected_components = [name for name in components or [] if name in history.components]
 
         def fraction(value, default):
             number = _optional_number(value)
@@ -1971,7 +1994,7 @@ def register_analysis_callbacks(
         try:
             statistics = history_statistics(
                 history,
-                components=[name for name in components or [] if name in history.components],
+                components=selected_components,
                 stations=[name for name in stations or [] if name in history.stations],
                 period_range=(_optional_number(period_min), _optional_number(period_max)),
                 iteration_range=(_optional_number(iteration_min), _optional_number(iteration_max)),
@@ -1984,61 +2007,81 @@ def register_analysis_callbacks(
             )
         except ValueError as error:
             misfit_cache.update(statistics=None)
-            return dmc.Alert(f"❌ {error}", color="red"), {}, hidden, hidden, component_options, station_options
+            return failed("history.error_detail", details=error)
+        except Exception as error:
+            misfit_cache.update(statistics=None)
+            return failed("history.calculate_error", details=error)
         misfit_cache["statistics"] = statistics
 
         try:
             comparison = compare_with_log(statistics, _convergence_log_rows(log_contents, log_filenames))
         except Exception:
             comparison = None
-        source_label = "FEMTIC" if history.source_type == "femtic" else "ModEM"
         lines = [
-            f"{source_label}: итераций {len(history.iterations)} "
-            f"({history.iterations[0]}–{history.iterations[-1]}), "
-            f"комплексных наблюдений {len(history.keys)}, N = {statistics['full_N']}; "
-            f"в выборке N = {statistics['overall']['N']}",
+            message(
+                "history.summary",
+                source="FEMTIC" if history.source_type == "femtic" else "ModEM",
+                files=len(content_items),
+                iterations=len(history.iterations),
+                first=history.iterations[0],
+                last=history.iterations[-1],
+                observations=len(history.keys),
+                total=statistics["full_N"],
+                selected=statistics["overall"]["N"],
+            ),
             *history.notes,
         ]
         color = "blue"
+        if unavailable := [name for name in components or [] if name not in selected_components]:
+            key = "history.unavailable_components" if selected_components else "history.component_fallback"
+            lines.append(message(key, components=", ".join(unavailable)))
+            color = "yellow"
         if comparison is not None:
             tolerance = _optional_number(log_tolerance)
             tolerance = tolerance if tolerance is not None and tolerance >= 0 else 1e-5
             matched = comparison["max_difference"] <= tolerance
-            lines.append(
-                f"Пересчёт RMS и журнал: итераций {comparison['count']}, "
-                f"max |Δ| = {comparison['max_difference']:.3g} "
-                + ("— совпадает" if matched else f"— больше допуска {tolerance:g}")
-            )
-            color = "blue" if matched else "yellow"
+            lines.append(message(
+                "history.log_match" if matched else "history.log_mismatch",
+                iterations=comparison["count"], difference=comparison["max_difference"], tolerance=tolerance,
+            ))
+            if not matched:
+                color = "yellow"
         summary = dmc.Alert(
-            [html.Div(line) for line in lines],
+            [html.Div(bound_text(line, f"misfit-history-summary-{index}")) for index, line in enumerate(lines)],
             color=color,
             style={"marginBottom": "10px"},
         )
-        fig = create_misfit_history_figure(
-            statistics,
-            mode="groups" if mode == "groups" else "norms",
-            quantity=quantity or "RMS",
-            selected_statistics=selected_statistics,
-            norm=norm or "L2",
-            view=view or "bands",
-            show_overall=bool(show_overall),
-            shared_y=bool(shared_y),
-            show_n=bool(show_n),
-            show_error=show_error is not False,
-            vertical_gap_px=vertical_gap,
-            horizontal_gap_percent=horizontal_gap,
-            log_comparison=comparison,
-            final_iteration=_optional_number(final_iteration),
-            columns=columns,
-            row_height=row_height,
-            y_scale=y_scale or "auto",
-            font_family=font_family,
-            font_size=font_size,
-            line_width=line_width,
-            marker_size=marker_size,
-            exponent_format=exponent_format,
-        )
+        try:
+            fig = create_misfit_history_figure(
+                statistics,
+                mode="groups" if mode == "groups" else "norms",
+                quantity=quantity or "RMS",
+                selected_statistics=selected_statistics,
+                norm=norm or "L2",
+                view=view or "bands",
+                show_overall=bool(show_overall),
+                shared_y=bool(shared_y),
+                show_n=bool(show_n),
+                show_error=show_error is not False,
+                vertical_gap_px=vertical_gap,
+                horizontal_gap_percent=horizontal_gap,
+                log_comparison=comparison,
+                final_iteration=_optional_number(final_iteration),
+                columns=columns,
+                row_height=row_height,
+                y_scale=y_scale or "auto",
+                font_family=font_family,
+                font_size=font_size,
+                line_width=line_width,
+                marker_size=marker_size,
+                exponent_format=exponent_format,
+            )
+        except Exception as error:
+            return failed("history.build_error", details=error)
+        if fig is None:
+            return failed("history.empty_figure")
+        if fig.layout.uirevision is None:
+            fig.update_layout(uirevision=uuid4().hex)
         graph_style = {
             "width": _percent_width(figure_width),
             "height": f"{fig.layout.height}px",
