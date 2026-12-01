@@ -1760,9 +1760,9 @@ def register_analysis_callbacks(
                 iterations_item = (
                     parse_femtic_cnv(text_item)
                     if source_type == "cnv"
-                    else parse_modular_nlcg_log(text_item)
+                    else parse_modular_nlcg_log(text_item, include_events=True)
                 )
-                if not iterations_item:
+                if not any(row.get("event") in {None, "start", "accepted"} for row in iterations_item):
                     return failed(
                         "convergence.no_iterations",
                         filename=item_name or message("convergence.uploaded_file", suffix=""),
@@ -1770,7 +1770,7 @@ def register_analysis_callbacks(
                 alpha_values = [
                     row.get("alpha")
                     for row in iterations_item
-                    if row.get("alpha") is not None
+                    if source_type == "cnv" and row.get("alpha") is not None
                 ]
                 alpha_label = None
                 if alpha_values:
@@ -1821,12 +1821,15 @@ def register_analysis_callbacks(
         if fig.layout.uirevision is None:
             fig.update_layout(uirevision=uuid4().hex)
 
-        last_rms = convergence_files[-1]["iterations"][-1].get("rms")
+        last_rms = next(row.get("rms") for row in reversed(convergence_files[-1]["iterations"])
+                        if row.get("event") in {None, "start", "accepted"})
+        iteration_count = sum(row.get("event") in {None, "accepted"}
+                              for item in convergence_files for row in item["iterations"])
         summary = dmc.Alert(
             bound_text(message(
                 "convergence.summary",
                 files=len(convergence_files),
-                iterations=sum(len(item["iterations"]) for item in convergence_files),
+                iterations=iteration_count,
                 metric="RMS" if source_type == "cnv" else "nRMS",
                 last=f"{float(last_rms):.4g}" if last_rms is not None else message("convergence.not_available"),
             ), "nlcg-log-summary"),

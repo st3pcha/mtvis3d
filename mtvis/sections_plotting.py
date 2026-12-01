@@ -6704,6 +6704,171 @@ def _create_inversion_rms_charts(
     return fig
 
 
+def _create_modem_convergence_figure(files, figure_height, show_only_nrms, style):
+    iteration_title = message("convergence.iteration")
+    penalty_title = message("convergence.model_norm")
+    specs = [
+        ("rms", "nRMS", iteration_title, "#2563eb", False, "solid"),
+        ("rms", "nRMS", penalty_title, "#dc2626", False, "solid"),
+        ("f", message("convergence.penalty"), iteration_title, "#16a34a", True, "solid"),
+        ("m2", penalty_title, iteration_title, "#7c3aed", False, "solid"),
+        ("rms_squared", message("convergence.rms_squared"), iteration_title, "#ea580c", False, "solid"),
+        ("weighted_model_penalty", message("convergence.weighted_penalty"), iteration_title, "#ea580c", False, "dash"),
+        ("lambda", message("convergence.regularization"), iteration_title, "#475569", True, "solid"),
+    ]
+    positions = [(1, 1), (1, 2), (2, 1), (2, 2), (3, 1), (3, 1), (3, 2)]
+    if show_only_nrms:
+        specs, positions = specs[:1], positions[:1]
+    rows, cols = positions[-1]
+    fig = make_subplots(rows=rows, cols=cols, vertical_spacing=0.12, horizontal_spacing=0.12)
+    bindings = []
+    states = [
+        [point for point in file["iterations"] if point.get("event") != "trial"] for file in files
+    ]
+    steps = [point["iteration"] for points in states for point in points]
+    if not steps:
+        return None
+    ticks = _iteration_tickvals(min(steps), max(steps))
+    multi = len(files) > 1
+    file_colors = ["#2563eb", "#dc2626", "#16a34a", "#7c3aed", "#ea580c", "#0891b2", "#be123c", "#4b5563"]
+
+    def display(value):
+        return f"{value:.9g}" if value is not None else "—"
+
+    def hover_state(point):
+        event = point.get("event", "accepted")
+        if event == "lambda_change":
+            return message("convergence.lambda_update", old=display(point.get("previous_lambda")),
+                           f=display(point.get("f")), m2=display(point.get("m2")), rms=display(point.get("rms")))
+        return message(f"convergence.event_{event}")
+
+    state_symbols = {"lambda_change": "diamond", "start": "square-open"}
+    shown_files = set()
+    for (field, title, x_title, panel_color, prefer_log, dash), (row, col) in zip(specs, positions):
+        trajectory = (row, col) == (1, 2)
+        contribution = (row, col) == (3, 1)
+        parameters = field in {"f", "weighted_model_penalty", "lambda"}
+        values = []
+        for file_index, (file, points) in enumerate(zip(files, states)):
+            label = file.get("label_source") or file.get("label") or file.get("filename") or message(
+                "convergence.file_number", number=file_index + 1
+            )
+            color = file_colors[file_index % len(file_colors)] if multi else panel_color
+            group = str(file_index)
+            x, y, symbols, details, events = [], [], [], [], []
+            changes_x, changes_y = [], []
+            previous = None
+            for point in points:
+                event = point.get("event", "accepted")
+                iteration = point["iteration"]
+                if event in {"restart", "restart_pending"}:
+                    if field == "lambda" and x and x[-1] == iteration and y[-1] is not None:
+                        if symbols[-1] != "diamond":
+                            symbols[-1] = "x-open"
+                        events[-1] = [events[-1], "<br>", hover_state(point)]
+                    if parameters and event == "restart_pending":
+                        previous = None
+                        x.append(None)
+                        y.append(None)
+                        symbols.append("circle")
+                        details.append(None)
+                        events.append("")
+                    continue
+                changed = event == "lambda_change"
+                if changed and not parameters:
+                    continue
+                value = point.get(field)
+                if previous is not None:
+                    gap = (point.get("session") != previous.get("session")
+                           or iteration > previous["iteration"] + 1)
+                    unmarked_update = (parameters and not changed and point.get("lambda") is not None
+                                       and previous.get("lambda") is not None
+                                       and point["lambda"] != previous["lambda"])
+                    recalculated = changed and field != "lambda"
+                    if recalculated and not gap and previous.get(field) is not None and value is not None:
+                        changes_x.extend([iteration, iteration, None])
+                        changes_y.extend([previous[field], value, None])
+                    if gap or unmarked_update or recalculated:
+                        x.append(None)
+                        y.append(None)
+                        symbols.append("circle")
+                        details.append(None)
+                        events.append("")
+                f = point.get("f")
+                share = value / f if contribution and value is not None and value >= 0 and f is not None and f > 0 else None
+                x.append(point.get("m2") if trajectory else iteration)
+                y.append(value)
+                symbols.append(state_symbols.get(event, "circle"))
+                details.append([iteration, point.get("session", 1), display(point.get("lambda")),
+                                f"{share:.2%}" if share is not None and np.isfinite(share) else "—"])
+                events.append(hover_state(point))
+                previous = point
+
+            if not any(a is not None and b is not None for a, b in zip(x, y)):
+                continue
+            values.extend(value for value in y if value is not None)
+            if changes_x:
+                fig.add_trace(go.Scatter(
+                    x=changes_x, y=changes_y, mode="lines", legendgroup=group, showlegend=False,
+                    line=dict(color=color, dash="dot"), hoverinfo="skip",
+                ), row=row, col=col)
+
+            index = len(fig.data)
+            fig.add_trace(go.Scatter(
+                x=x, y=y, customdata=details, mode="lines+markers", connectgaps=False,
+                line=dict(color=color, dash=dash, shape="hv" if field == "lambda" else "linear"),
+                marker=dict(color=color, symbol=symbols),
+                name=render_message(label, "ru"), legendgroup=group,
+                showlegend=multi and file_index not in shown_files,
+            ), row=row, col=col)
+            shown_files.add(file_index)
+            if isinstance(label, dict):
+                bindings.append({"path": ["data", index, "name"], **label})
+            bindings.extend([
+                {"path": ["data", index, "text"], "messages": events},
+                {"path": ["data", index, "hovertemplate"], **message(
+                    "convergence.contribution_hover" if contribution else
+                    "convergence.trajectory_hover" if trajectory else "convergence.modem_hover",
+                    value=title, name=label,
+                )},
+            ])
+
+        if field == "rms_squared":
+            continue  # Both contributions share the same axes.
+        subplot = fig.get_subplot(row, col)
+        y_title = message("convergence.contributions") if contribution else title
+        for axis, label in ((subplot.xaxis, x_title if row == rows or trajectory else ""),
+                            (subplot.yaxis, y_title)):
+            axis.title.text = render_message(label, "ru")
+            if isinstance(label, dict):
+                bindings.append({"path": ["layout", axis.plotly_name, "title", "text"], **label})
+        subplot.xaxis.update(type="linear", tickmode=None if trajectory else "array",
+                             tickvals=None if trajectory else ticks)
+        subplot.yaxis.update(type="log" if prefer_log and values and min(values) > 0 else "linear",
+                             title_standoff=16, showexponent="all")
+
+    if not show_only_nrms:
+        for row, col, key in [(1, 2, "trajectory"), (3, 1, "contribution_styles")]:
+            axis = fig.get_subplot(row, col).xaxis.plotly_name.replace("axis", "")
+            fig.add_annotation(text="", x=0.5, y=1, xref=f"{axis} domain", yref=f"y{axis[1:]} domain",
+                               yanchor="bottom", yshift=3, showarrow=False)
+            bindings.append({"path": ["layout", "annotations", len(fig.layout.annotations) - 1, "text"],
+                             "key": f"convergence.{key}"})
+    axes = dict(tickformat="~g", showgrid=True, gridcolor="rgba(120,120,120,0.30)",
+                griddash="dot", showline=True, mirror=True, linecolor="#64748b")
+    fig.update_xaxes(**axes)
+    fig.update_yaxes(**axes)
+    fig.update_layout(
+        height=_coerce_int(figure_height, 780, 280, 3000), autosize=True,
+        margin=dict(l=110, r=70, t=40, b=70), plot_bgcolor="white", paper_bgcolor="white",
+        showlegend=multi, legend=dict(orientation="h", yanchor="bottom", y=1.06, xanchor="left", x=0.0),
+    )
+    _style_convergence_figure(fig, **style)
+    bind_figure_text(fig, bindings)
+    localize_slice_figure(fig, "ru")
+    return fig
+
+
 def create_nlcg_log_figure(
     iterations: list[dict[str, Any]],
     *,
@@ -6749,17 +6914,15 @@ def create_nlcg_log_figure(
         localize_slice_figure(fig, "ru")
         return fig
 
-    if isinstance(iterations[0], dict) and "iterations" in iterations[0]:
+    if "iterations" in iterations[0] and iterations[0].get("source_type") != "log":
         convergence_files = iterations
-        is_modem = convergence_files[0].get("source_type") == "log"
-        # ModEM aliases the existing f, m² and λ samples into the multi-file plot fields.
-        misfit_title = message("convergence.penalty" if is_modem else "convergence.data_misfit")
-        roughness_title = message("convergence.model_norm" if is_modem else "convergence.roughness")
-        objective_title = message("convergence.penalty" if is_modem else "convergence.objective")
-        damping_title = message("convergence.regularization" if is_modem else "convergence.damping")
+        misfit_title = message("convergence.data_misfit")
+        roughness_title = message("convergence.roughness")
+        objective_title = message("convergence.objective")
+        damping_title = message("convergence.damping")
         figure_height = _coerce_int(figure_height, 780, 280, 3000)
         plot_specs = [
-            ("rms_iteration", "nRMS" if is_modem else "RMS", iteration_title, "rms", "#2563eb", False, False),
+            ("rms_iteration", "RMS", iteration_title, "rms", "#2563eb", False, False),
             ("misfit_roughness", misfit_title, roughness_title, "data_misfit", "#dc2626", True, True),
             ("data_misfit", misfit_title, iteration_title, "data_misfit", "#16a34a", True, False),
             ("model_roughness", roughness_title, iteration_title, "model_roughness", "#7c3aed", True, False),
@@ -6787,7 +6950,6 @@ def create_nlcg_log_figure(
             for row in file_info.get("iterations", [])
             if row.get("iteration") is not None
         ] or [1]
-        # FEMTIC .cnv starts with iteration 0 (the starting model), ModEM logs with 1.
         x_tickvals = _iteration_tickvals(min(iteration_numbers), max(iteration_numbers))
         fig = make_subplots(
             rows=rows,
@@ -6887,95 +7049,9 @@ def create_nlcg_log_figure(
         )
         return finish(fig)
 
-    figure_height = _coerce_int(figure_height, 780, 280, 3000)
-    x = [row["iteration"] for row in iterations]
-    series = [
-        ("rms", "nRMS", "#2563eb", False),
-        ("f", message("convergence.penalty"), "#dc2626", True),
-        ("m2", message("convergence.model_norm"), "#16a34a", True),
-        ("alpha", message("convergence.step"), "#7c3aed", False),
-        ("lambda", message("convergence.regularization"), "#ea580c", True),
-        ("elapsed_seconds", message("convergence.elapsed"), "#475569", False),
-    ]
-    if show_only_nrms:
-        series = [series[0]]
-    rows = max(1, int(np.ceil(len(series) / 2)))
-    cols = 1 if len(series) == 1 else 2
-    max_iteration = max(max(x), 1)
-    x_tickvals = _iteration_tickvals(1, max_iteration)
-    fig = make_subplots(
-        rows=rows,
-        cols=cols,
-        vertical_spacing=0.12 if rows > 1 else 0.05,
-        horizontal_spacing=0.10,
-    )
-    for index, (key, title, color, is_log_y) in enumerate(series):
-        row = index // cols + 1
-        col = index % cols + 1
-        y = [item.get(key) for item in iterations]
-        if all(value is None for value in y):
-            continue
-        bind_trace(len(fig.data), iteration_title, title, title, legend_name="")
-        fig.add_trace(
-            go.Scatter(
-                x=x,
-                y=y,
-                mode="lines+markers",
-                name=render_message(title, "ru"),
-                line=dict(color=color, width=2),
-                marker=dict(size=6),
-                showlegend=False,
-            ),
-            row=row,
-            col=col,
-        )
-        finite_y = [float(value) for value in y if value is not None and np.isfinite(value)]
-        y_range = None
-        if key == "rms" and finite_y:
-            y_range = [0, max(finite_y) * 1.05 if max(finite_y) > 0 else 1]
-        bind_axes(index, iteration_title, title, row == rows)
-        fig.update_xaxes(
-            title=render_message(iteration_title, "ru") if row == rows else "",
-            range=[1, max(max_iteration, 2)],
-            tickmode="array",
-            tickvals=x_tickvals,
-            tickformat="~g",
-            showgrid=True,
-            gridcolor="rgba(120,120,120,0.30)",
-            griddash="dot",
-            showline=True,
-            mirror=True,
-            linecolor="#64748b",
-            row=row,
-            col=col,
-        )
-        fig.update_yaxes(
-            title=render_message(title, "ru"),
-            title_standoff=16,
-            type="log" if is_log_y else "linear",
-            range=y_range,
-            tickformat="~g",
-            exponentformat="power",
-            showexponent="all",
-            showgrid=True,
-            gridcolor="rgba(120,120,120,0.30)",
-            griddash="dot",
-            showline=True,
-            mirror=True,
-            linecolor="#64748b",
-            row=row,
-            col=col,
-        )
-
-    fig.update_layout(
-        height=figure_height,
-        autosize=True,
-        margin=dict(l=125, r=70, t=40, b=70),
-        plot_bgcolor="white",
-        paper_bgcolor="white",
-        showlegend=False,
-    )
-    return finish(fig)
+    if "iterations" not in iterations[0]:
+        iterations = [{"iterations": iterations}]
+    return _create_modem_convergence_figure(iterations, figure_height, show_only_nrms, style)
 
 
 def _style_convergence_figure(fig, *, font_family, font_size, line_width, marker_size, exponent_format):

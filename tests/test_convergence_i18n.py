@@ -37,9 +37,22 @@ CNV = (
 
 def _modem_log(rms=4):
     return (
-        "Completed NLCG iteration 1\nElapsed Time: 0:00:02:500\n"
-        f"with: f= 27 m2= 9 rms= {rms} lambda= 2 alpha= 0.5\n"
+        "Completed NLCG iteration 1\nTimer: ' NLCG Iteration' Elapsed Time: 0:00:02:500000000\n"
+        f"with: f= {rms**2 + 18} m2= 9 rms= {rms} lambda= 2 alpha= 0.5\n"
     )
+
+
+MODEM_RESTART_LOG = """\
+START: f=25 m2=0 rms=5 lambda=10 alpha=1
+Completed NLCG iteration 1
+with: f=36 m2=2 rms=4 lambda=10 alpha=************
+Restarting NLCG to restore orthogonality
+STARTLS: f=1000 m2=100 rms=10 lambda=10 alpha=.2
+Completed NLCG iteration 2
+with: f=39 m2=3 rms=3 lambda=10
+Restarting NLCG with the damping parameter updated
+to: f=12 m2=3 rms=3 lambda=1
+"""
 
 
 def _modem_dat(level=None):
@@ -160,18 +173,18 @@ def test_convergence_file_formats_modes_and_replacement(application, source, ext
     assert english["data"][0]["y"] == ([4.0] if source == "modem" else [5.0, 3.0])
     assert "Iteration" in english["data"][0]["hovertemplate"]
     assert filename in english["data"][0]["hovertemplate"]
-    assert len(english["data"]) == 12
+    assert len(english["data"]) == (14 if source == "modem" else 12)
     assert english["layout"]["yaxis"]["title"]["text"] == ("nRMS" if source == "modem" else "RMS")
     assert english["data"][2]["x"] == ([9.0] if source == "modem" else [3.0, 4.0])
-    assert english["data"][2]["y"] == ([27.0] if source == "modem" else [40.0, 20.0])
+    assert english["data"][2]["y"] == ([4.0] if source == "modem" else [40.0, 20.0])
     assert english["layout"]["xaxis2"]["title"]["text"] == (
-        "Normalized model<br>norm, m²" if source == "modem" else "Model roughness"
+        "Normalized model<br>penalty, m²" if source == "modem" else "Model roughness"
     )
     assert english["layout"]["yaxis2"]["title"]["text"] == (
-        "Penalty functional,<br>f" if source == "modem" else "Data misfit"
+        "nRMS" if source == "modem" else "Data misfit"
     )
     assert english["layout"]["yaxis5"]["title"]["text"] == (
-        "Penalty functional,<br>f" if source == "modem" else "Objective function"
+        "Objective contributions" if source == "modem" else "Objective function"
     )
     assert english["layout"]["yaxis6"]["title"]["text"] == (
         "Regularization<br>parameter, λ" if source == "modem" else "Damping coefficient"
@@ -190,11 +203,66 @@ def test_convergence_file_formats_modes_and_replacement(application, source, ext
     assert new["layout"]["uirevision"] != english["layout"]["uirevision"]
 
 
-def test_direct_modem_series_keep_their_own_meanings():
-    english = _english(plotting.create_nlcg_log_figure(parse_modular_nlcg_log(_modem_log())))
-    assert [trace["y"][0] for trace in english["data"]] == [4.0, 27.0, 9.0, 0.5, 2.0, 2.5]
-    assert "Line-search" in english["data"][3]["name"]
-    assert english["data"][-1]["name"] == "Elapsed time, s"
+def test_direct_modem_uses_the_same_panels_as_the_upload_callback():
+    points = parse_modular_nlcg_log(MODEM_RESTART_LOG, include_events=True)
+    bare = plotting.create_nlcg_log_figure(points)
+    wrapped = plotting.create_nlcg_log_figure([{"source_type": "log", "iterations": points}])
+    assert bare.to_plotly_json() == wrapped.to_plotly_json()
+
+
+def test_dash_modem_start_contributions_and_final_lambda_change(application):
+    response = _log(application, _upload("nlcg-log", ("Журнал.log", MODEM_RESTART_LOG)))
+    english = _english(response[LOG_ID]["figure"])
+    panels = {axis: [trace for trace in english["data"] if trace["yaxis"] == axis]
+              for axis in ("y", "y2", "y3", "y4", "y5", "y6")}
+    rms, = panels["y"]
+    assert rms["x"] == [0, 1, 2] and rms["y"] == [5, 4, 3]
+    assert "Initial state (START)" == rms["text"][0] and rms["marker"]["symbol"][0] == "square-open"
+    trajectory, = panels["y2"]
+    assert trajectory["x"] == [0, 2, 3] and trajectory["y"] == rms["y"]
+    assert "Iteration" in trajectory["hovertemplate"] and "λ" in trajectory["hovertemplate"]
+    assert english["layout"]["xaxis2"]["type"] == "linear"
+    objective_jump, objective = panels["y3"]
+    assert objective_jump["x"] == [2, 2, None] and objective_jump["y"] == [39, 12, None]
+    assert objective_jump["line"]["dash"] == "dot"
+    assert objective["y"] == [25, 36, 39, None, 12]
+    assert "Objective recalculated" in objective["text"][-1] and "Previous λ: 10" in objective["text"][-1]
+    model, = panels["y4"]
+    assert model["y"] == [0, 2, 3] and english["layout"]["yaxis4"]["type"] == "linear"
+    data, regularization_jump, regularization = panels["y5"]
+    assert data["y"] == [25, 16, 9] and data["line"]["dash"] == "solid"
+    assert regularization_jump["y"] == [30, 3, None]
+    assert regularization["y"] == [0, 20, 30, None, 3] and regularization["line"]["dash"] == "dash"
+    assert english["layout"]["yaxis5"]["type"] == "linear"
+    assert regularization["customdata"][0][-1] == "0.00%" and regularization["customdata"][-1][-1] == "25.00%"
+    lam, = panels["y6"]
+    assert lam["x"] == [0, 1, 2, 2] and lam["y"] == [10, 10, 10, 1] and lam["line"]["shape"] == "hv"
+    assert lam["marker"]["symbol"][1] == "x-open" and "λ unchanged" in lam["text"][1]
+    assert english["layout"]["yaxis3"]["type"] == english["layout"]["yaxis6"]["type"] == "log"
+    summary, = _check_messages(application, response, "nlcg-log-section")
+    assert "iterations: 2, last nRMS: 3" in summary
+
+
+def test_dash_modem_gaps_and_repeated_numbers_remain_in_order(application):
+    log = """\
+START: f=0 m2=0 rms=0 lambda=0
+Completed NLCG iteration 1
+with: f=9 m2=1 lambda=0
+Completed NLCG iteration 2
+with: f=4 rms=2 lambda=0
+START: f=16 m2=0 rms=4 lambda=10
+Completed NLCG iteration 1
+with: f=12 m2=.3 rms=3 lambda=10
+"""
+    figure = _log(application, _upload("nlcg-log", ("joined.txt", log)))[LOG_ID]["figure"]
+    rms, trajectory = figure["data"][:2]
+    assert rms["x"] == [0, 1, 2, None, 0, 1]
+    assert rms["y"] == [0, None, 2, None, 4, 3]
+    assert trajectory["x"] == [0, 1, None, None, 0, .3]
+    assert rms["customdata"][-1][:2] == [1, 2]
+    assert rms["connectgaps"] is False and trajectory["connectgaps"] is False
+    assert figure["layout"]["yaxis3"]["type"] == figure["layout"]["yaxis6"]["type"] == "linear"
+    assert next(t for t in figure["data"] if t["yaxis"] == "y5")["customdata"][0][-1] == "—"
 
 
 def test_real_modem_callbacks_keep_zwm_quantiles_log_comparison_and_refresh(application, monkeypatch):
@@ -248,6 +316,15 @@ def test_real_modem_callbacks_keep_zwm_quantiles_log_comparison_and_refresh(appl
     msgs = _check_messages(application, matched, "misfit-history-section")
     assert any("agrees within tolerance" in msg for msg in msgs)
     assert matched["misfit-history-section"]["children"]["props"]["color"] == "blue"
+
+    # Iteration 1 occurs in both sessions, even though its second RMS was unavailable.
+    joined = _modem_log(l2) + "\n" + _modem_log(8).replace("iteration 1", "iteration 2") + "\n" + (
+        "START: f=9 m2=0 rms=3 lambda=1\n"
+        "Completed NLCG iteration 1\nwith: f=9 m2=0 rms=************ lambda=1\n"
+    )
+    compared = _history(application, {**values, **_upload("nlcg-log", ("joined.log", joined))})
+    logged = next(trace for trace in _english(compared[HISTORY_ID]["figure"])["data"] if trace["name"] == "Logged RMS")
+    assert logged["x"] == [2] and logged["y"] == [8.0]
 
 
 @pytest.mark.parametrize("grouping", ["component_part", "component", "main_additional", "type", "part", "single", "decade"])
@@ -385,7 +462,8 @@ def test_read_and_plot_failures_keep_external_details(application, monkeypatch):
     assert msg == "No valid misfits to plot"
 
 
-def test_startup_late_arrivals_and_live_text_patches(application, monkeypatch):
+@pytest.mark.parametrize("filename,log", [("run.cnv", CNV), ("run.log", MODEM_RESTART_LOG)])
+def test_startup_late_arrivals_and_live_text_patches(application, monkeypatch, filename, log):
     app = application.app
     client = app.server.test_client()
     deps = client.get("/_dash-dependencies").get_json()
@@ -400,7 +478,7 @@ def test_startup_late_arrivals_and_live_text_patches(application, monkeypatch):
     ))
     first = {**_log(application), **_history(application)}
     prepared = {
-        **_log(application, _upload("nlcg-log", ("run.cnv", CNV))),
+        **_log(application, _upload("nlcg-log", (filename, log))),
         **_history(application, _upload("misfit-history", ("result_iter0.csv", _sample_csv(1.0)))),
     }
     errors = {

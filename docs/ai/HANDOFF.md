@@ -1,5 +1,64 @@
 # HANDOFF
 
+## Checkpoint 2026-12-01 — ModEM NLCG convergence
+
+- `mt_data_analysis.py` reads `Completed NLCG iteration` and the paired
+  `with` as accepted states. It preserves printed tokens, reads each finite E/D
+  field independently, reports `alpha_next`, and converts the integer
+  nanosecond field from the matching `NLCG Iteration` timer. `include_events`
+  adds START, trials and restarts. Session markers and numbering resets prevent
+  stale pairs. The default accepted-only view serves RMS comparison, which
+  excludes iteration numbers shared by multiple ModEM sessions.
+- `sections_plotting.py` and the Dash upload callback show nRMS by iteration,
+  the nRMS–m² trajectory, printed f and m², separate RMS² and λ·m² curves and
+  stepped λ. The m² and contribution axes are linear. The f and λ axes use
+  log only for positive series. The START square is iteration 0 and is excluded
+  from the accepted count. A `to` diamond and dotted recalculation segments
+  place the objective and regularization changes at the same accepted iteration.
+  A restart without a λ update marks the current λ. Trials and gaps remain
+  distinct from accepted states. Multi-file visibility follows the file legend.
+- PNG paths and the iteration-misfit CSV schema are unchanged. ModEM parser
+  fields are `f`, `m2`, `rms`, `lambda`, `alpha_next`, `elapsed_seconds`,
+  `rms_squared`, and `weighted_model_penalty`, with printed tokens and session
+  metadata. Removed the shared aliases for data misfit, roughness, objective
+  and damping from ModEM rows. The FEMTIC parser and charts retain their fields.
+- Verified the audit manifest by SHA-256. The 51 ModEM files contain 1,414
+  accepted states versus 1,403 in the baseline. The 11 recovered rows have
+  overflowed α. Prior f, m², RMS, λ and α values agree. The 64 eight-digit and
+  714 nine-digit timer values match the writer's unit. All objective values
+  agree within their print intervals. The corpus has 51 START states,
+  74 printed λ updates and 12 orthogonality restarts. All 576 rows in the
+  47 distinct actual FEMTIC `.cnv` files match the baseline. Full and RMS-only
+  figure JSON agrees for representatives of all four CNV schemas.
+- Checked actual Dash responses using `res0_oldVer/Modular_NLCG.log` and
+  `B_exact_G2D_v2_NLCG.log`, including a two-file upload with a fragment ending
+  at the first `to`. Regression tests exercise session gaps, RMS matching, CSV,
+  and RU/EN startup, late responses and text-only figure patches. The localization
+  architecture is in [LOCALIZATION.md](LOCALIZATION.md), linked from `AGENTS.md`.
+  The inventories record the new strings and technical literals.
+- Focused suite passed 129 tests with one skip for the unavailable Example 1
+  dataset. The localization guard reviewed 72 fragments. Python compilation,
+  the 50-file encoding scan and `git diff --check` passed.
+
+Manual acceptance:
+
+1. Load `res0_oldVer/Modular_NLCG.log`. Check START at 0, accepted iteration 14
+   and the count of 56. Confirm the nRMS-only view includes START.
+2. Load a copy of the first 23 lines of `B_exact_G2D_v2_NLCG.log` with the old
+   log. Inspect the λ step from 10 to 1 at iteration 2, the dotted segments
+   for f and λ·m², the unchanged nRMS trajectory and the file legend controls.
+3. Join two NLCG logs in a temporary upload. Check the original numbers,
+   separate line segments and session hover. For RMS comparison, check that a
+   model iteration present in both sessions has no arbitrary log marker.
+4. Save EN, reload, upload a log and switch languages during a build. On the
+   finished graph zoom, hide a file and switch languages again. Check marker
+   hover, zoom, visibility, PNG downloads and the iteration-misfit CSV.
+
+Browser rendering and browser downloads remain manual checks. A solitary
+START record uses a format shared by ModEM writers. An identified DCG or L-BFGS
+run is excluded. Concatenation without a boundary marker or numbering reset
+cannot be resolved from the visible NLCG records alone.
+
 ## Checkpoint 2026-11-30 - Inversion convergence and iteration misfits RU/EN
 
 - Localized the complete settings panels, upload help, empty/error/success

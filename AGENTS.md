@@ -205,3 +205,16 @@ Minimalism applies to how the solution is implemented, not to reducing the reque
   - risks or uncertainties
   - the next minimal step
 - For large multi-step features, keep `docs/ai/FEATURE_SPEC_*.md` and `docs/ai/REFERENCE_*.md` aligned with the current implementation state.
+
+## Internationalization requirements
+
+- All new or modified user-facing text must support Russian and English through the existing i18n infrastructure.
+- Update both RU and EN catalogs within the same implementation task. Keep the architecture compatible with future locales.
+- Reuse existing translation keys and localization mechanisms where appropriate.
+- Cover static labels, dynamic messages, empty states, warnings, errors, tooltips, Plotly labels, legends and hover text.
+- Newly rendered components must use the current locale, including initial page loading and delayed callback results.
+- Language switching must not trigger scientific computations, file loading, graph rebuilding or reset user interaction state.
+- Preserve technical IDs, control values, scientific notation, numerical data, filenames and user-defined names.
+- Run the localization coverage checker and relevant regression tests when modifying user-facing components.
+- Document intentional localization exceptions. Do not silently introduce hardcoded user-facing strings.
+- Follow the localization architecture in [docs/ai/LOCALIZATION.md](docs/ai/LOCALIZATION.md).

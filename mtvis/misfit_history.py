@@ -461,11 +461,20 @@ def statistics_table_rows(statistics: dict) -> list[dict]:
 
 def compare_with_log(statistics: dict, log_rows: list[dict]) -> Optional[dict]:
     """Recalculated native RMS against the RMS printed in .log / .cnv."""
-    log_rms = {int(row["iteration"]): row.get("rms") for row in log_rows if row.get("rms") is not None}
+    sessions = defaultdict(set)
+    log_rms = {}
+    for row in log_rows:
+        if row.get("event") not in {None, "accepted"}:
+            continue
+        iteration = int(row["iteration"])
+        if "session" in row:
+            sessions[iteration].add(row["session"])
+        if row.get("rms") is not None:
+            log_rms[iteration] = row["rms"]
     pairs = [
         (iteration, float(rms), log_rms[iteration])
         for iteration, rms in zip(statistics["all_iterations"], statistics["full_rms"])
-        if iteration in log_rms
+        if iteration in log_rms and len(sessions[iteration]) <= 1
     ]
     if not pairs:
         return None

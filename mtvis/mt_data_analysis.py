@@ -1,3 +1,4 @@
+import math
 import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
@@ -6,16 +7,16 @@ from mtvis.station_matching import match_station_pairs_by_xy
 import numpy as np
 
 
-_NLCG_VALUE_PATTERN = re.compile(
-    r"f=\s*(?P<f>[-+]?\d+(?:\.\d*)?(?:[Ee][-+]?\d+)?)"
-    r"\s+m2=\s*(?P<m2>[-+]?\d+(?:\.\d*)?(?:[Ee][-+]?\d+)?)"
-    r"\s+rms=\s*(?P<rms>[-+]?\d+(?:\.\d*)?(?:[Ee][-+]?\d+)?)"
-    r"\s+lambda=\s*(?P<lambda_value>[-+]?\d+(?:\.\d*)?(?:[Ee][-+]?\d+)?)"
-    r"\s+alpha=\s*(?P<alpha>[-+]?\d+(?:\.\d*)?(?:[Ee][-+]?\d+)?)"
-)
-_NLCG_COMPLETED_PATTERN = re.compile(r"Completed\s+NLCG\s+iteration\s+(?P<iteration>\d+)")
+_NLCG_NUMBER = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[EeDd][+-]?[0-9]+)?")
+_NLCG_FIELD = re.compile(r"(?<!\S)([a-z][a-z0-9_]*)\s*=", re.IGNORECASE)
+_NLCG_TAG = re.compile(r"^(start|with|to|startls|quadls|cubicls|relax)\s*:", re.IGNORECASE)
+_NLCG_COMPLETED_PATTERN = re.compile(r"^Completed\s+NLCG\s+iteration\s+([0-9]+)$", re.IGNORECASE)
+_NLCG_END = re.compile(r"^(?:[0-9]+\s+)?NLCG iterations\b", re.IGNORECASE)
+_MODEM_OPTIMIZER = re.compile(r"(?:^|\s)-I\s+(NLCG|DCG|L-?BFGS)\b", re.IGNORECASE)
+_OTHER_COMPLETED = re.compile(r"^Completed\s+(?:DCG|L-?BFGS)\s+iteration\b", re.IGNORECASE)
 _NLCG_TIMER_PATTERN = re.compile(
-    r"Elapsed\s+Time:\s*(?P<hours>\d+):(?P<minutes>\d+):(?P<seconds>\d+):(?P<fraction>\d+)"
+    r"^Timer:\s*'\s*NLCG Iteration\s*'\s+Elapsed Time:\s*"
+    r"([0-9]+):([0-5][0-9]):([0-5][0-9]):([0-9]{1,9})$"
 )
 
 
@@ -29,63 +30,129 @@ def _finite_float(text: str) -> float | None:
     return value
 
 
-def _parse_elapsed_seconds(line: str) -> float | None:
-    match = _NLCG_TIMER_PATTERN.search(line)
-    if match is None:
-        return None
-    hours = int(match.group("hours"))
-    minutes = int(match.group("minutes"))
-    seconds = int(match.group("seconds"))
-    fraction_text = match.group("fraction")
-    fraction = int(fraction_text) / float(10 ** len(fraction_text))
-    return float(hours * 3600 + minutes * 60 + seconds + fraction)
+def _nlcg_state(fields: str, *, next_search: bool) -> dict[str, Any]:
+    assignments = list(_NLCG_FIELD.finditer(fields))
+    printed = {}
+    for index, field in enumerate(assignments):
+        stop = assignments[index + 1].start() if index + 1 < len(assignments) else len(fields)
+        tokens = fields[field.end():stop].split()
+        if tokens:
+            printed[field[1].lower()] = tokens[0]
+    values = {}
+    for key in ("f", "m2", "rms", "lambda", "alpha"):
+        token = printed.get(key, "")
+        target = "alpha_next" if key == "alpha" and next_search else key
+        values[target] = _finite_float(token.lower().replace("d", "e")) if _NLCG_NUMBER.fullmatch(token) else None
+    rms, lambda_value, m2 = (values[key] for key in ("rms", "lambda", "m2"))
+    rms_squared = rms * rms if rms is not None else None
+    weighted_penalty = lambda_value * m2 if lambda_value is not None and m2 is not None else None
+    return {
+        **values,
+        "printed": printed,
+        "rms_squared": rms_squared if rms_squared is not None and math.isfinite(rms_squared) else None,
+        "weighted_model_penalty": (
+            weighted_penalty if weighted_penalty is not None and math.isfinite(weighted_penalty) else None
+        ),
+    }
 
 
-def parse_modular_nlcg_log(text: str) -> list[dict[str, Any]]:
-    """Parse final per-iteration values from a ModEM Modular_NLCG.log file."""
+def parse_modular_nlcg_log(text: str, *, include_events: bool = False) -> list[dict[str, Any]]:
+    """Read accepted ModEM NLCG iterations and optionally the surrounding events."""
     rows: list[dict[str, Any]] = []
-    pending_iteration: int | None = None
-    pending_elapsed_seconds: float | None = None
+    session = 0
+    new_session = True
+    last_completed = None
+    pending = None
+    elapsed = None
+    accepted = None
+    restart = None
+    unsupported = False
+    optimizer_hint = None
+    session_start = 0
 
     for raw_line in text.splitlines():
         line = raw_line.strip()
-        completed_match = _NLCG_COMPLETED_PATTERN.search(line)
-        if completed_match is not None:
-            pending_iteration = int(completed_match.group("iteration"))
-            pending_elapsed_seconds = None
+        lower = line.lower()
+        tag_match = _NLCG_TAG.match(line)
+        tag = tag_match[1].lower() if tag_match else None
+        optimizer = _MODEM_OPTIMIZER.search(line) if "-i" in lower else None
+        if optimizer or _OTHER_COMPLETED.match(line):
+            if optimizer is None and last_completed is None:
+                # START is shared by the writers until the optimizer is identified.
+                del rows[session_start:]
+            optimizer_hint = optimizer[1].lower() if optimizer else None
+            unsupported = optimizer_hint != "nlcg"
+            new_session = True
+            session_start = len(rows)
+            last_completed = pending = accepted = restart = None
+            continue
+        if lower.startswith("the initial damping parameter lambda is") or _NLCG_END.match(line):
+            new_session = True
+            session_start = len(rows)
+            last_completed = pending = accepted = restart = None
             continue
 
-        if pending_iteration is None:
+        if tag == "start":
+            session += 1
+            session_start = len(rows)
+            new_session = False
+            last_completed = pending = accepted = restart = None
+            unsupported = optimizer_hint not in {None, "nlcg"}
+            optimizer_hint = None
+            if include_events and not unsupported:
+                rows.append({"event": "start", "iteration": 0, "session": session,
+                             **_nlcg_state(line[tag_match.end():], next_search=False)})
             continue
 
-        elapsed_seconds = _parse_elapsed_seconds(line)
-        if elapsed_seconds is not None:
-            pending_elapsed_seconds = elapsed_seconds
+        completed_match = _NLCG_COMPLETED_PATTERN.fullmatch(line)
+        if completed_match:
+            iteration = int(completed_match[1])
+            if new_session or unsupported or (last_completed is not None and iteration <= last_completed):
+                session += 1
+                new_session = False
+            unsupported = False
+            optimizer_hint = None
+            last_completed = pending = iteration
+            elapsed = accepted = restart = None
             continue
 
-        if not line.startswith("with:"):
+        if tag == "with":
+            if pending is not None:
+                accepted = {"event": "accepted", "iteration": pending, "session": session,
+                            "elapsed_seconds": elapsed,
+                            **_nlcg_state(line[tag_match.end():], next_search=True)}
+                rows.append(accepted)
+            pending = restart = None
             continue
 
-        value_match = _NLCG_VALUE_PATTERN.search(line)
-        if value_match is None:
+        if lower.startswith("restarting nlcg"):
+            pending = restart = None
+            if include_events and accepted is not None:
+                restart = {"event": "restart_pending" if "damping parameter updated" in lower else "restart",
+                           "iteration": accepted["iteration"], "session": session,
+                           "previous_lambda": accepted["lambda"]}
+                rows.append(restart)
             continue
 
-        row = {
-            "iteration": pending_iteration,
-            "f": float(value_match.group("f")),
-            "m2": float(value_match.group("m2")),
-            "rms": float(value_match.group("rms")),
-            "lambda": float(value_match.group("lambda_value")),
-            "alpha": float(value_match.group("alpha")),
-            "elapsed_seconds": pending_elapsed_seconds,
-        }
-        row["obj_func"] = row["f"]
-        row["model_roughness"] = row["m2"]
-        row["data_misfit"] = row["f"]
-        row["damp"] = row["lambda"]
-        rows.append(row)
-        pending_iteration = None
-        pending_elapsed_seconds = None
+        if tag == "to":
+            pending = None
+            if restart is not None:
+                state = _nlcg_state(line[tag_match.end():], next_search=True)
+                restart.update(state, event="lambda_change")
+                accepted = restart
+            restart = None
+            continue
+
+        if tag in {"startls", "quadls", "cubicls", "relax"} or lower.startswith("starting line search"):
+            pending = accepted = restart = None
+            if tag and include_events and not unsupported:
+                rows.append({"event": "trial", "tag": tag, "session": session + int(new_session), "iteration": None,
+                             **_nlcg_state(line[tag_match.end():], next_search=False)})
+            continue
+
+        if pending is not None and (timer := _NLCG_TIMER_PATTERN.fullmatch(line)):
+            hours, minutes, seconds, nanoseconds = map(int, timer.groups())
+            elapsed = hours * 3600 + minutes * 60 + seconds + nanoseconds / 1e9
 
     return rows
 
