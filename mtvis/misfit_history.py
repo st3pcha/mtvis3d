@@ -25,6 +25,7 @@ from typing import Iterable, Optional
 
 import numpy as np
 
+from mtvis.i18n import join_messages, message, message_text
 from mtvis.mt_data_structures import COMPONENT_DISPLAY_ORDER, Component, MTDataset
 
 STATISTICS = ("Q10", "Q25", "Q33", "MED", "Q67", "Q75", "Q90", "L2")
@@ -38,23 +39,23 @@ DEFAULT_Q75_FRACTION = 0.25
 Q90_FRACTION = 0.10
 DEFAULT_PERIOD_RTOL = 5.5e-6
 IMPEDANCE_UNIT = "[mV/km]/[nT]"
-DIMENSIONLESS_UNIT = "безразм."
+DIMENSIONLESS_UNIT = "безразм."  # Legacy CSV unit, independent of the UI language.
 
 # Panel groupings; "component_part" is one panel per component part.
 GROUPINGS = ("component_part", "component", "main_additional", "type", "part", "single", "decade")
 # Main components: off-diagonal impedance, diagonal interstation transfer function.
 _MAIN_COMPONENTS = {"ZXY", "ZYX", "MXX", "MYY"}
 _GROUP_TITLES = {
-    "Z_main": "Z главные",
-    "Z_additional": "Z дополнительные",
+    "Z_main": message_text("history.panel_main", family="Z"),
+    "Z_additional": message_text("history.panel_additional", family="Z"),
     "W": "W",
-    "M_main": "M главные",
-    "M_additional": "M дополнительные",
+    "M_main": message_text("history.panel_main", family="M"),
+    "M_additional": message_text("history.panel_additional", family="M"),
     "Z": "Z",
     "M": "M",
     "Re": "Re",
     "Im": "Im",
-    "all": "Все компоненты",
+    "all": message_text("history.panel_all"),
 }
 
 _TRAILING_NUMBER = re.compile(r"_(\d+)(?=\.[^.]*$)")
@@ -115,7 +116,7 @@ def build_history(
     same on all iterations.
     """
     if not responses:
-        raise ValueError("Нет откликов итераций")
+        raise ValueError(message_text("history.no_responses"))
     notes = []
     obs_rows = []
     invalid_errors = 0
@@ -125,9 +126,9 @@ def build_history(
             continue
         obs_rows.append((station, period, component, value, error))
     if invalid_errors:
-        notes.append(f"Пропущено наблюдений с неположительной/нечисловой ошибкой: {invalid_errors}")
+        notes.append(message_text("history.invalid_observations", observations=invalid_errors))
     if not obs_rows:
-        raise ValueError("В наблюдениях нет данных с положительной ошибкой")
+        raise ValueError(message_text("history.no_observations"))
 
     iterations = sorted(responses)
     modelled = np.full((len(iterations), len(obs_rows)), np.nan, dtype=complex)
@@ -147,9 +148,9 @@ def build_history(
     kept = np.isfinite(modelled).all(axis=0)
     dropped = int((~kept).sum())
     if not kept.any():
-        raise ValueError("Ни одно наблюдение не сопоставлено с откликами (имя пункта, компонента, период)")
+        raise ValueError(message_text("history.no_matches"))
     if dropped:
-        notes.append(f"Исключено наблюдений без однозначного отклика хотя бы на одной итерации: {dropped}")
+        notes.append(message_text("history.dropped_observations", observations=dropped))
     obs_rows = [row for row, keep in zip(obs_rows, kept) if keep]
     return MisfitHistory(
         iterations=iterations,
@@ -172,7 +173,7 @@ def history_from_files(
 
     femtic_flags = {is_femtic_result_csv(text) for _name, text in named_texts}
     if len(femtic_flags) > 1:
-        raise ValueError("Загрузите либо только ModEM .dat, либо только FEMTIC result .csv")
+        raise ValueError(message_text("history.mixed"))
     source_type = "femtic" if femtic_flags == {True} else "modem"
 
     by_iteration: dict[int, list[tuple[str, str]]] = defaultdict(list)
@@ -184,7 +185,7 @@ def history_from_files(
         else:
             by_iteration[iteration].append((name, text))
     if not by_iteration:
-        raise ValueError("В именах файлов не найден номер итерации (ModEM: *_NNN.dat, FEMTIC: *_iterN.csv)")
+        raise ValueError(message_text("history.no_iteration_names"))
 
     if source_type == "femtic":
         responses = {
@@ -196,21 +197,21 @@ def history_from_files(
         observed = load_femtic_result_csvs([text for _name, text in first_files], which="obs")
     else:
         if observed is None or not getattr(observed, "stations", None):
-            raise ValueError("Загрузите наблюдения obs.dat на вкладке «3D-визуализация»")
+            raise ValueError(message_text("history.load_obs", tab=message("tabs.visualization")))
         duplicates = [iteration for iteration, files in by_iteration.items() if len(files) > 1]
         if duplicates:
             names = ", ".join(name for name, _text in by_iteration[duplicates[0]])
-            raise ValueError(f"Несколько откликов для итерации {duplicates[0]}: {names}")
+            raise ValueError(message_text("history.duplicate_responses", iteration=duplicates[0], files=names))
         responses = {
             iteration: read_modem_content(files[0][1], source_name=files[0][0])
             for iteration, files in by_iteration.items()
         }
     if observed is None or any(dataset is None for dataset in responses.values()):
-        raise ValueError("Не удалось прочитать файлы откликов")
+        raise ValueError(message_text("history.unreadable_responses"))
     history = build_history(observed, responses, period_rtol=period_rtol)
     history.source_type = source_type
     if ignored:
-        history.notes.append(f"Пропущены файлы без номера итерации: {', '.join(ignored[:5])}")
+        history.notes.append(message_text("history.ignored_files", files=join_messages(ignored[:5], ", ")))
     return history
 
 
@@ -223,7 +224,7 @@ def legacy_norms(
     v = np.atleast_2d(np.asarray(values, dtype=float))
     n = v.shape[1]
     if n == 0:
-        raise ValueError("Norms need a nonempty vector")
+        raise ValueError(message_text("history.empty_norm"))
     descending = -np.sort(-v, axis=1)
 
     def rank_value(fraction):
@@ -282,7 +283,7 @@ def _panel_key(grouping: str, component: str, part: str, decade: int):
         return "all"
     if grouping == "decade":
         return decade
-    raise ValueError(f"Unknown grouping {grouping!r}")
+    raise ValueError(message_text("history.unknown_grouping", grouping=repr(grouping)))
 
 
 def _panel_title(grouping: str, key, component: str, part: str) -> str:
@@ -291,7 +292,7 @@ def _panel_title(grouping: str, key, component: str, part: str) -> str:
     if grouping == "component":
         return component_label(component)
     if grouping == "decade":
-        return f"T = 10<sup>{key}</sup>–10<sup>{key + 1}</sup> с"
+        return message_text("history.panel_decade", low=int(key), high=int(key + 1))
     return _GROUP_TITLES[key]
 
 
@@ -332,7 +333,7 @@ def history_statistics(
     if high is not None:
         iteration_mask &= iterations <= high
     if not iteration_mask.any():
-        raise ValueError("Пустой диапазон итераций")
+        raise ValueError(message_text("history.empty_iterations"))
 
     wanted_components = set(components) if components else None
     wanted_stations = set(stations) if stations else None
@@ -348,7 +349,7 @@ def history_statistics(
         dtype=bool,
     )
     if not key_mask.any():
-        raise ValueError("Пустая выборка: проверьте компоненты, пункты и диапазон периодов")
+        raise ValueError(message_text("history.empty_selection"))
 
     norm_kwargs = dict(q67_fraction=q67_fraction, q75_fraction=q75_fraction)
     key_components = np.array([key[2] for key in history.keys])
@@ -410,7 +411,7 @@ def history_statistics(
         units = sorted(panel["units"])
         title = panel["title"]
         if split_units and grouping in ("part", "single", "decade"):
-            title = f"{title} · {', '.join(panel['kinds'])}"
+            title = join_messages((title, ", ".join(panel["kinds"])), " · ")
         members = panel["members"]
         if combine and len(members) > 1:
             d = np.concatenate([member[2] for member in members], axis=1)

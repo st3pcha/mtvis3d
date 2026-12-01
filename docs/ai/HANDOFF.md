@@ -1,5 +1,54 @@
 # HANDOFF
 
+## Checkpoint 2026-11-30 - Inversion convergence and iteration misfits RU/EN
+
+- Localized the complete settings panels, upload help, empty/error/success
+  messages, comparison warnings, and PNG and CSV controls. The charts bind
+  panel titles, axes, legends, hover, units and the Plotly modebar. File names,
+  station names, exception details and export data remain literal.
+- ModEM `.log` / `.txt` and FEMTIC `.cnv` use source-specific captions. The
+  ModEM multi-file fields retain their existing f, m² and λ mappings. FEMTIC
+  labels RMS, Misfit, Roughness, ObjFunc and Damp independently. Covered the
+  full and RMS-only views, filename and α legends, and the direct ModEM
+  builder with step length and elapsed time.
+- Iteration misfits cover the seven panel groupings, Z/W/M via ModEM DAT
+  and Z/W via FEMTIC result CSV, MED, L2, Q10–Q90 and the three quantile
+  bands, grouped or pooled curves, OVERALL, and log RMS markers. The RMS and
+  MSF/ERR calculations and CSV columns/units are unchanged. An empty
+  component selection still uses every available component.
+- Startup and response hooks use the effective locale before displaying
+  text. A locale-only Patch preserves selections, traces, ranges, zoom,
+  visibility and uirevision. Matching, statistics and plot builders have
+  no language Input. A replacement response file with the same name and
+  length now invalidates the parse cache when its content differs.
+- Added 122 keys per catalog. Changed `layout/nrms_tab_layout.py`,
+  `callbacks/{analysis,localization}_callbacks.py`, `misfit_history.py`,
+  `sections_plotting.py`, `assets/localization.js`, the RU/EN catalogs,
+  the coverage guard and inventories, and
+  `tests/{test_convergence_i18n,test_nrms_i18n,test_sections_plotting}.py`.
+- Focused verification closed with 250 passing tests and one skip for the
+  unavailable real ModEM Example 1 data (248 in the main run and two
+  individually rechecked after updating test expectations). Coverage
+  reviewed 72 source fragments. Python and JS syntax, the 50-file encoding
+  scan and `git diff --check` passed. Flask/Node tests used synthetic logs
+  and responses. Browser rendering and real exports remain manual checks.
+
+Manual acceptance:
+
+1. Save EN, reload and open Convergence with empty inputs. Check both first
+   upload captions and hints, then switch RU → EN → RU.
+2. Load single and multiple ModEM logs, then FEMTIC convergence files. Try
+   the RMS-only view and FEMTIC α captions. Replace one file, and switch
+   languages while a build is pending. Check the first text of the result.
+3. Load iteration responses, filter by component/station/iteration, and try
+   MED, the quantile bands, grouped MSF/ERR, and log comparison. Zoom and
+   hide a trace before switching languages. Check that the filters, axes
+   and trace visibility are retained. Replace a response using the same
+   filename and verify that the graph values change.
+4. Check mixed/invalid uploads and a log with RMS outside tolerance. Test
+   both PNG export paths and CSV, then revisit the nRMS and curve tabs
+   with the same loaded data.
+
 ## Checkpoint 2026-11-28 - nRMS RU/EN
 
 - Localized the nRMS settings, period/decade selector, panel controls, PNG rows

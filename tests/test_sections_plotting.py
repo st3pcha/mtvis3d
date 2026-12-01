@@ -3,6 +3,7 @@ import pyvista as pv
 import pytest
 
 from mtvis import sections_plotting
+from mtvis.i18n import render_message
 from mtvis.mt_data_structures import Component, ComponentData, FrequencyData, MTDataset, StationData
 from mtvis.sections_plotting import (
     _aligned_profile_station_lists,
@@ -2198,4 +2199,6 @@ def test_angle_tick_step(span, axis_px, step):
 
 def test_curve_label_text_puts_the_source_above_the_index():
     label = ("Re ", "W", "zx", "")
-    assert sections_plotting._curve_label_text(label, "calc") == "Re W<sup>calc</sup><sub>zx</sub>"
+    text = sections_plotting._curve_label_text(label, "calc")
+    assert text == "Re W<sup>мод.</sup><sub>zx</sub>"
+    assert render_message(text.source, "en") == "Re W<sup>calc</sup><sub>zx</sub>"

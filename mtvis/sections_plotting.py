@@ -12,8 +12,8 @@ import vtk
 from plotly.subplots import make_subplots
 from vtk.util.numpy_support import vtk_to_numpy
 
-from mtvis.misfit_history import IMPEDANCE_UNIT, component_label
-from mtvis.i18n import MessageText, join_messages, message, message_text, translate
+from mtvis.misfit_history import DIMENSIONLESS_UNIT, IMPEDANCE_UNIT, component_label
+from mtvis.i18n import MessageText, join_messages, message, message_text, render_message, translate
 from mtvis.mt_data_structures import (
     COMPONENT_DISPLAY_ORDER,
     Component,
@@ -6724,33 +6724,47 @@ def create_nlcg_log_figure(
         marker_size=marker_size,
         exponent_format=exponent_format,
     )
+    bindings = []
+    iteration_title = message("convergence.iteration")
+
+    def bind_trace(index, x_title, y_title, name, *, legend_name=None):
+        if isinstance(name, dict):
+            bindings.append({"path": ["data", index, "name"], **name})
+        bindings.append({
+            "path": ["data", index, "hovertemplate"],
+            **message("convergence.hover", x_label=x_title, y_label=y_title,
+                      name=legend_name if legend_name is not None else name),
+        })
+
+    def bind_axes(index, x_title, y_title, show_x_title):
+        suffix = str(index + 1) if index else ""
+        if show_x_title:
+            bindings.append({"path": ["layout", f"xaxis{suffix}", "title", "text"], **x_title})
+        if isinstance(y_title, dict):
+            bindings.append({"path": ["layout", f"yaxis{suffix}", "title", "text"], **y_title})
+
+    def finish(fig):
+        _style_convergence_figure(fig, **style)
+        bind_figure_text(fig, bindings)
+        localize_slice_figure(fig, "ru")
+        return fig
 
     if isinstance(iterations[0], dict) and "iterations" in iterations[0]:
         convergence_files = iterations
+        is_modem = convergence_files[0].get("source_type") == "log"
+        # ModEM aliases the existing f, m² and λ samples into the multi-file plot fields.
+        misfit_title = message("convergence.penalty" if is_modem else "convergence.data_misfit")
+        roughness_title = message("convergence.model_norm" if is_modem else "convergence.roughness")
+        objective_title = message("convergence.penalty" if is_modem else "convergence.objective")
+        damping_title = message("convergence.regularization" if is_modem else "convergence.damping")
         figure_height = _coerce_int(figure_height, 780, 280, 3000)
         plot_specs = [
-            ("rms_iteration", "RMS", "Iteration", "rms", "#2563eb", False, False),
-            (
-                "misfit_roughness",
-                "Data misfit",
-                "Model roughness",
-                "data_misfit",
-                "#dc2626",
-                True,
-                True,
-            ),
-            ("data_misfit", "Data misfit", "Iteration", "data_misfit", "#16a34a", True, False),
-            (
-                "model_roughness",
-                "Model roughness",
-                "Iteration",
-                "model_roughness",
-                "#7c3aed",
-                True,
-                False,
-            ),
-            ("obj_func", "Obj Func", "Iteration", "obj_func", "#ea580c", True, False),
-            ("damp", "Damp", "Iteration", "damp", "#475569", True, False),
+            ("rms_iteration", "nRMS" if is_modem else "RMS", iteration_title, "rms", "#2563eb", False, False),
+            ("misfit_roughness", misfit_title, roughness_title, "data_misfit", "#dc2626", True, True),
+            ("data_misfit", misfit_title, iteration_title, "data_misfit", "#16a34a", True, False),
+            ("model_roughness", roughness_title, iteration_title, "model_roughness", "#7c3aed", True, False),
+            ("obj_func", objective_title, iteration_title, "obj_func", "#ea580c", True, False),
+            ("damp", damping_title, iteration_title, "damp", "#475569", True, False),
         ]
         if show_only_nrms:
             plot_specs = [plot_specs[0]]
@@ -6787,7 +6801,10 @@ def create_nlcg_log_figure(
             col_index = spec_index % cols + 1
             for file_index, file_info in enumerate(convergence_files):
                 file_iterations = file_info.get("iterations", [])
-                label = file_info.get("label") or file_info.get("filename") or f"file {file_index + 1}"
+                label = file_info.get("label") or file_info.get("filename")
+                label_source = file_info.get("label_source") or label or message(
+                    "convergence.file_number", number=file_index + 1
+                )
                 color = file_colors[file_index % len(file_colors)] if multi_file else series_color
                 if pair_plot:
                     x_values = [item.get("model_roughness") for item in file_iterations]
@@ -6808,13 +6825,15 @@ def create_nlcg_log_figure(
                 if not valid_pairs:
                     continue
                 x_plot, y_plot = zip(*valid_pairs)
+                trace_name = label_source if multi_file else y_title
+                bind_trace(len(fig.data), x_title, y_title, trace_name, legend_name=label_source)
                 fig.add_trace(
                     go.Scatter(
                         x=list(x_plot),
                         y=list(y_plot),
                         mode="lines+markers",
-                        name=label if multi_file else y_title,
-                        legendgroup=label if multi_file else key,
+                        name=render_message(trace_name, "ru"),
+                        legendgroup=(label or f"file {file_index + 1}") if multi_file else key,
                         showlegend=bool(multi_file and spec_index == 0),
                         line=dict(color=color, width=2),
                         marker=dict(size=6),
@@ -6823,8 +6842,10 @@ def create_nlcg_log_figure(
                     col=col_index,
                 )
 
+            show_x_title = row_index == rows or pair_plot
+            bind_axes(spec_index, x_title, y_title, show_x_title)
             fig.update_xaxes(
-                title=x_title if row_index == rows or pair_plot else "",
+                title=render_message(x_title, "ru") if show_x_title else "",
                 type="log" if pair_plot else "linear",
                 tickmode=None if pair_plot else "array",
                 tickvals=None if pair_plot else x_tickvals,
@@ -6839,7 +6860,7 @@ def create_nlcg_log_figure(
                 col=col_index,
             )
             fig.update_yaxes(
-                title=y_title,
+                title=render_message(y_title, "ru"),
                 title_standoff=16,
                 type="log" if log_y else "linear",
                 tickformat="~g",
@@ -6864,17 +6885,17 @@ def create_nlcg_log_figure(
             showlegend=multi_file,
             legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0.0),
         )
-        return _style_convergence_figure(fig, **style)
+        return finish(fig)
 
     figure_height = _coerce_int(figure_height, 780, 280, 3000)
     x = [row["iteration"] for row in iterations]
     series = [
         ("rms", "nRMS", "#2563eb", False),
-        ("f", "Penalty functional,<br>f", "#dc2626", True),
-        ("m2", "Normalized model<br>norm, m²", "#16a34a", True),
-        ("alpha", "Line-search step<br>length, α", "#7c3aed", False),
-        ("lambda", "Regularization<br>parameter, λ", "#ea580c", True),
-        ("elapsed_seconds", "Elapsed Time, s", "#475569", False),
+        ("f", message("convergence.penalty"), "#dc2626", True),
+        ("m2", message("convergence.model_norm"), "#16a34a", True),
+        ("alpha", message("convergence.step"), "#7c3aed", False),
+        ("lambda", message("convergence.regularization"), "#ea580c", True),
+        ("elapsed_seconds", message("convergence.elapsed"), "#475569", False),
     ]
     if show_only_nrms:
         series = [series[0]]
@@ -6894,12 +6915,13 @@ def create_nlcg_log_figure(
         y = [item.get(key) for item in iterations]
         if all(value is None for value in y):
             continue
+        bind_trace(len(fig.data), iteration_title, title, title, legend_name="")
         fig.add_trace(
             go.Scatter(
                 x=x,
                 y=y,
                 mode="lines+markers",
-                name=title,
+                name=render_message(title, "ru"),
                 line=dict(color=color, width=2),
                 marker=dict(size=6),
                 showlegend=False,
@@ -6911,8 +6933,9 @@ def create_nlcg_log_figure(
         y_range = None
         if key == "rms" and finite_y:
             y_range = [0, max(finite_y) * 1.05 if max(finite_y) > 0 else 1]
+        bind_axes(index, iteration_title, title, row == rows)
         fig.update_xaxes(
-            title="Iteration" if row == rows else "",
+            title=render_message(iteration_title, "ru") if row == rows else "",
             range=[1, max(max_iteration, 2)],
             tickmode="array",
             tickvals=x_tickvals,
@@ -6927,7 +6950,7 @@ def create_nlcg_log_figure(
             col=col,
         )
         fig.update_yaxes(
-            title=title,
+            title=render_message(title, "ru"),
             title_standoff=16,
             type="log" if is_log_y else "linear",
             range=y_range,
@@ -6952,7 +6975,7 @@ def create_nlcg_log_figure(
         paper_bgcolor="white",
         showlegend=False,
     )
-    return _style_convergence_figure(fig, **style)
+    return finish(fig)
 
 
 def _style_convergence_figure(fig, *, font_family, font_size, line_width, marker_size, exponent_format):
@@ -7065,7 +7088,7 @@ def create_misfit_history_figure(
         panels.append(
             {
                 "name": "OVERALL",
-                "title": "OVERALL",
+                "title": message_text("history.overall"),
                 "unit": None,
                 "N": overall["N"],
                 "series": [{"name": "OVERALL", "label": "OVERALL", **overall}],
@@ -7079,6 +7102,13 @@ def create_misfit_history_figure(
     # Default 95 px between rows leaves room for an «Итерация» title above the next row's title.
     vertical_gap = _coerce_float(vertical_gap_px, 95.0, 20.0, 300.0)
     horizontal_gap = _coerce_float(horizontal_gap_percent, 8.0, 1.0, 30.0) / 100.0
+    bindings = [
+        {
+            "path": ["layout", "annotations", index, "text"],
+            **message("history.panel_title", title=panel["title"], sample=f" (N={panel['N']})" if show_n else ""),
+        }
+        for index, panel in enumerate(panels)
+    ]
     fig = make_subplots(
         rows=rows,
         cols=columns,
@@ -7106,16 +7136,32 @@ def create_misfit_history_figure(
         return quantity == "RMS" or panel["unit"] == IMPEDANCE_UNIT
 
     log_y = True
+    iteration_title = message("convergence.iteration")
+    quantities = {
+        "RMS": message("history.value_normalized"),
+        "MSF": message("history.value_misfit"),
+        "ERR": message("history.value_error"),
+    }
 
     def shown(values):
         return [float(v) if np.isfinite(v) and (not log_y or v > 0) else None for v in values]
 
-    def add(row, col, values, *, name, color, dash="solid", mode=point_mode, legend=True, **kwargs):
+    def bind_hover(metric, series):
+        bindings.append({
+            "path": ["data", len(fig.data), "hovertemplate"],
+            **message("history.hover", iteration=iteration_title, metric=metric, series=series),
+        })
+
+    def add(row, col, values, *, name, color, metric, display_name=None, hover_label=None,
+            dash="solid", mode=point_mode, legend=True, **kwargs):
         y = shown(values)
         plotted_by_axis.setdefault((row, col), []).extend(v for v in y if v is not None)
         show = legend and name not in legend_seen
         if show:
             legend_seen.add(name)
+        if display_name is not None:
+            bindings.append({"path": ["data", len(fig.data), "name"], **display_name})
+        bind_hover(metric, hover_label if hover_label is not None else (display_name or name))
         fig.add_trace(
             go.Scatter(
                 x=x,
@@ -7134,11 +7180,18 @@ def create_misfit_history_figure(
     def norm_label(stat):
         return "L2 (nRMS)" if stat == "L2" and quantity == "RMS" else stat
 
+    def stat_label(stat, prefix=""):
+        if stat == "MED" or stat.startswith("Q"):
+            label = message("history.median") if stat == "MED" else message("history.quantile", stat=stat)
+            return message("history.stat_label", prefix=prefix, stat=label)
+        return prefix + norm_label(stat)
+
     quantity_keys = [("RMS", "solid", "")] if quantity == "RMS" else [("MSF", "solid", "MSF "), ("ERR", "dash", "ERR ")]
     if quantity != "RMS" and not show_error:
         quantity_keys = quantity_keys[:1]
     for index, panel in enumerate(panels):
         row, col = index // columns + 1, index % columns + 1
+        suffix = str(index + 1) if index else ""
         log_y = panel_is_log(panel)
         log_by_cell[row, col] = log_y
         if mode == "norms":
@@ -7146,7 +7199,8 @@ def create_misfit_history_figure(
             for key, dash, prefix in quantity_keys:
                 if key == "ERR" and len(stats) == 1:
                     # A single ERR curve per panel: black, apart from the coloured MSF.
-                    add(row, col, item[key][stats[0]], name="ERR", color=_MISFIT_STAT_COLORS["L2"], dash=dash, mode="lines")
+                    add(row, col, item[key][stats[0]], name="ERR", color=_MISFIT_STAT_COLORS["L2"],
+                        metric=quantities[key], hover_label=stat_label(stats[0]), dash=dash, mode="lines")
                     continue
                 values = item[key]
                 remaining = list(stats)
@@ -7158,17 +7212,22 @@ def create_misfit_history_figure(
                         if low in remaining and high in remaining:
                             remaining = [stat for stat in remaining if stat not in (low, high)]
                             band_name = f"{prefix}{low}–{high}"
+                            band_label = message("history.quantile_band", band=band_name)
                             add(
                                 row, col, values[low], name=band_name, color=_MISFIT_BAND_EDGE, dash=edge_dash,
+                                metric=quantities[key], display_name=band_label, hover_label=stat_label(low, prefix),
                                 mode="lines", legend=False, meta="band",
                             )
                             add(
                                 row, col, values[high], name=band_name, color=_MISFIT_BAND_EDGE, dash=edge_dash,
+                                metric=quantities[key], display_name=band_label, hover_label=stat_label(high, prefix),
                                 mode="lines", fill="tonexty", fillcolor=fill, meta="band",
                             )
                 for stat in remaining:
+                    display_name = stat_label(stat, prefix)
                     add(
                         row, col, values[stat], name=f"{prefix}{norm_label(stat)}", color=_MISFIT_STAT_COLORS[stat],
+                        metric=quantities[key], display_name=display_name if isinstance(display_name, dict) else None,
                         dash=dash, mode="lines" if key == "ERR" else point_mode,
                     )
             overall_has_l2 = "L2" in stats
@@ -7198,20 +7257,30 @@ def create_misfit_history_figure(
                             name, error_color = "ERR", _MISFIT_STAT_COLORS["L2"]
                         else:
                             name, error_color = f"ERR {component_label(component)}", color
-                        add(row, col, item[key][norm], name=name, color=error_color, dash="dash", mode="lines")
+                        add(row, col, item[key][norm], name=name, color=error_color, metric=quantities[key],
+                            hover_label=message("history.series_stat", series=name, stat=stat_label(norm)),
+                            dash="dash", mode="lines")
                         continue
+                    name = f"{prefix}{label}"
+                    display_name = stat_label(norm, prefix) if component is None else name
                     add(
-                        row, col, item[key][norm], name=f"{prefix}{label}", color=color,
+                        row, col, item[key][norm], name=name, color=color, metric=quantities[key],
+                        display_name=display_name if isinstance(display_name, dict) else None,
+                        hover_label=message("history.series_stat", series=name, stat=stat_label(norm))
+                        if component is not None else None,
                         dash=line_dash, mode=point_mode,
                     )
             overall_has_l2 = norm == "L2"
         if panel["name"] == "OVERALL" and overall_has_l2 and log_comparison and statistics.get("selection_is_full"):
+            logged_rms = message("history.log_rms")
+            bindings.append({"path": ["data", len(fig.data), "name"], **logged_rms})
+            bind_hover(logged_rms, "")
             fig.add_trace(
                 go.Scatter(
                     x=log_comparison["iterations"],
                     y=log_comparison["log_rms"],
                     mode="markers",
-                    name="RMS журнала",
+                    name=render_message(logged_rms, "ru"),
                     marker=dict(color="#94a3b8", symbol="circle-open"),
                 ),
                 row=row,
@@ -7220,8 +7289,13 @@ def create_misfit_history_figure(
         if quantity == "RMS":
             y_title = f"{_RESIDUAL_HTML} / σ" if col == 1 or not shared_y else ""
         else:
-            measured = f"{_RESIDUAL_HTML} и σ" if show_error else _RESIDUAL_HTML
-            y_title = f"{measured},<br>{panel['unit'] or ''}"
+            y_source = message(
+                "history.axis_with_unit",
+                quantity=message("history.msf_axis", residual=_RESIDUAL_HTML) if show_error else _RESIDUAL_HTML,
+                unit=message("history.dimensionless") if panel["unit"] == DIMENSIONLESS_UNIT else panel["unit"] or "",
+            )
+            bindings.append({"path": ["layout", f"yaxis{suffix}", "title", "text"], **y_source})
+            y_title = render_message(y_source, "ru")
         fig.update_yaxes(
             title=y_title,
             type="log" if log_y else "linear",
@@ -7235,8 +7309,11 @@ def create_misfit_history_figure(
             row=row,
             col=col,
         )
+        show_iteration_title = index + columns >= len(panels)
+        if show_iteration_title:
+            bindings.append({"path": ["layout", f"xaxis{suffix}", "title", "text"], **iteration_title})
         fig.update_xaxes(
-            title="Итерация" if index + columns >= len(panels) else "",
+            title=render_message(iteration_title, "ru") if show_iteration_title else "",
             tickmode="array",
             tickvals=x_tickvals,
             tickformat="~g",
@@ -7290,6 +7367,8 @@ def create_misfit_history_figure(
         exponent_format=exponent_format,
     )
     fig.update_traces(line_width=0.8, selector=dict(meta="band"))
+    bind_figure_text(fig, bindings)
+    localize_slice_figure(fig, "ru")
     return fig
 
 
