@@ -55,7 +55,7 @@ Timer: '                NLCG Iteration'\t\t Elapsed Time: 00:02:03:234567890
     assert np.isclose(rows[0]["elapsed_seconds"], 1 * 60 + 2 + 0.123456789)
     assert rows[1]["iteration"] == 2
     assert np.isclose(rows[1]["f"], 10.5)
-    assert np.isclose(rows[1]["alpha"], 7.0)
+    assert np.isclose(rows[1]["alpha_next"], 7.0)
 
 
 def test_parse_modular_nlcg_log_accepts_spaces_after_equals():
@@ -74,7 +74,87 @@ Completed NLCG iteration     2
     assert np.isclose(rows[0]["m2"], 0.175)
     assert np.isclose(rows[0]["rms"], 3.000000)
     assert np.isclose(rows[1]["lambda"], 10.0)
-    assert np.isclose(rows[1]["alpha"], 8.0)
+    assert np.isclose(rows[1]["alpha_next"], 8.0)
+
+
+def test_modem_fields_are_independent_finite_and_full_tokens():
+    rows = parse_modular_nlcg_log("""
+Completed NLCG iteration 7
+Timer: ' NLCG Iteration  ' Elapsed Time: 00:03:04:12500000
+Timer: 'Forward' Elapsed Time: 00:00:23:123456789
+with : lambda=+2d+0 rms=+.3D+01 unknown=2 m2= 1. f = 11e0 alpha=************
+Completed NLCG iteration 8
+Timer: ' NLCG Iteration ' Elapsed Time: 00:00:00:123456789
+with: f=1E999 m2=1.0bad rms=3d0 lambda= alpha=1.0D+02
+Completed NLCG iteration 9
+Timer: ' NLCG Iteration ' Elapsed Time: 00:00:00:123456789bad
+with: f=9 m2=0 rms=3 lambda=2 alpha=1.0bad
+""")
+    assert [row["iteration"] for row in rows] == [7, 8, 9]
+    complete, incomplete, malformed = rows
+    assert complete["elapsed_seconds"] == 184.0125
+    assert incomplete["elapsed_seconds"] == 0.123456789
+    assert malformed["elapsed_seconds"] is None
+    assert complete["alpha_next"] is None and complete["printed"]["alpha"] == "************"
+    assert complete["rms_squared"] == 9 and complete["weighted_model_penalty"] == 2 and complete["f"] == 11
+    assert "data_misfit" not in complete and "model_roughness" not in complete
+    assert incomplete["rms_squared"] == 9 and incomplete["alpha_next"] == 100
+    assert all(incomplete[key] is None for key in ("f", "m2", "lambda", "weighted_model_penalty"))
+    assert malformed["alpha_next"] is None and malformed["weighted_model_penalty"] == 0
+
+
+def test_modem_sessions_pair_only_the_current_completed_iteration_and_keep_restart_events():
+    text = """
+START: f=25 m2=0 rms=5 lambda=10
+STARTLS: f=16 m2=0 rms=4 lambda=10 alpha=1
+QUADLS: f=9 m2=0 rms=3 lambda=10 alpha=2
+Completed NLCG iteration 1
+with: f=16 m2=0 rms=4 lambda=10 alpha=3
+Restarting NLCG to restore orthogonality
+Completed NLCG iteration 2
+with: f=19 m2=1 rms=3 lambda=10
+Restarting NLCG with the damping parameter updated
+to: f=10 m2=1 rms=3 lambda=1 alpha=4
+Completed NLCG iteration 3
+The initial damping parameter lambda is 2
+with: f=1000 rms=1000 m2=1 lambda=5
+START: f=36 m2=0 rms=6 lambda=2
+Completed NLCG iteration 1
+with: f=25 m2=0 rms=5 lambda=2
+Completed NLCG iteration 2
+Starting line search...
+with: f=16 m2=0 rms=4 lambda=2
+CUBICLS: f=9 m2=0 rms=3 lambda=2
+RELAX: f=9 m2=0 rms=3 lambda=2
+Completed NLCG iteration 1
+with: f=49 m2=0 rms=7 lambda=3
+"""
+    rows = parse_modular_nlcg_log(text, include_events=True)
+    assert [(row["event"], row["session"], row["iteration"]) for row in rows] == [
+        ("start", 1, 0), ("trial", 1, None), ("trial", 1, None), ("accepted", 1, 1),
+        ("restart", 1, 1), ("accepted", 1, 2), ("lambda_change", 1, 2),
+        ("start", 2, 0), ("accepted", 2, 1), ("trial", 2, None), ("trial", 2, None), ("accepted", 3, 1),
+    ]
+    accepted = parse_modular_nlcg_log(text)
+    assert [row["rms"] for row in accepted] == [4, 3, 5, 7]
+    assert accepted[0]["alpha_next"] == 3
+    updated = rows[6]
+    assert updated["alpha_next"] == 4 and updated["previous_lambda"] == 10 and updated["lambda"] == 1
+    assert updated["rms_squared"] == 9 and updated["weighted_model_penalty"] == 1
+
+
+def test_modem_parser_does_not_promote_start_from_other_named_optimizers():
+    start = "START: f=9 rms=3 m2=0 lambda=10 alpha=1\n"
+    for optimizer in ("DCG", "LBFGS", "L-BFGS"):
+        assert not parse_modular_nlcg_log(start + f"Completed {optimizer} iteration 1\n", include_events=True)
+        assert not parse_modular_nlcg_log(f"Mod3DMT -I {optimizer}\n" + start, include_events=True)
+    joined = (
+        start + "Mod3DMT -I LBFGS\n" + start + "Completed LBFGS iteration 1\n"
+        + start + "Completed NLCG iteration 1\nwith: rms=2\n"
+    )
+    assert [row["event"] for row in parse_modular_nlcg_log(joined, include_events=True)] == [
+        "start", "start", "accepted",
+    ]
 
 
 def test_parse_femtic_cnv_reads_convergence_table():

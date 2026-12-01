@@ -1846,22 +1846,44 @@
   {
     "file": "mtvis/sections_plotting.py",
     "function": "create_nlcg_log_figure",
-    "text": "ModEM and FEMTIC convergence axes, trace names and hover",
+    "text": "FEMTIC convergence axes, trace names and hover",
     "classification": "localized_convergence",
-    "reason": "The actual source controls the labels for the grouped plots. Existing aliases, plotted values and file labels are preserved.",
+    "reason": "Existing CNV fields and captions retain the FEMTIC definitions.",
     "translation_keys": [
       "convergence.file_number",
       "convergence.iteration",
-      "convergence.penalty",
-      "convergence.model_norm",
-      "convergence.step",
-      "convergence.regularization",
-      "convergence.elapsed",
       "convergence.data_misfit",
       "convergence.roughness",
       "convergence.objective",
       "convergence.damping",
       "convergence.hover"
+    ]
+  },
+  {
+    "file": "mtvis/sections_plotting.py",
+    "function": "_create_modem_convergence_figure",
+    "text": "ModEM NLCG axes, contribution styles, trajectory and state hover",
+    "classification": "localized_convergence",
+    "reason": "Axis titles, annotations and state descriptions use Plotly text bindings. File names, technical symbols, iteration and session numbers, and the missing-value dash retain their literal meaning.",
+    "translation_keys": [
+      "convergence.file_number",
+      "convergence.iteration",
+      "convergence.penalty",
+      "convergence.model_norm",
+      "convergence.regularization",
+      "convergence.trajectory",
+      "convergence.contributions",
+      "convergence.contribution_styles",
+      "convergence.rms_squared",
+      "convergence.weighted_penalty",
+      "convergence.event_start",
+      "convergence.event_accepted",
+      "convergence.event_restart",
+      "convergence.event_restart_pending",
+      "convergence.lambda_update",
+      "convergence.modem_hover",
+      "convergence.trajectory_hover",
+      "convergence.contribution_hover"
     ]
   },
   {
