@@ -30,9 +30,13 @@ from mtvis.dhexa_planner import (
     plan_dhexa_mesh,
     plan_obs_site_template,
 )
-from mtvis.femtic_export import build_femtic_obs_site, build_femtic_stations_csv
+from mtvis.femtic_export import (
+    DEFAULT_FEMTIC_TARGET_WAVE_SIGN,
+    build_femtic_obs_site,
+    build_femtic_stations_csv,
+)
 from mtvis.error_policy import component_error_input_ids, component_error_overrides
-from mtvis.i18n import join_messages, message, message_text, translate
+from mtvis.i18n import MessageText, join_messages, message, message_text, translate
 from mtvis.slice_i18n import bind_figure_text, localize_slice_figure
 from mtvis.visualization_i18n import bound_text
 
@@ -64,6 +68,13 @@ def _topography_fill_message(meta):
     percent = 100 * float(meta["filled_nodes_fraction"])
     distance_km = float(meta["fill_max_distance_m"]) / 1000
     return message_text("builder.relief_fill", count=count, percent=percent, distance=distance_km)
+
+
+def _bind_regular_status_lines(rows, target):
+    for index, row in enumerate(rows):
+        if isinstance(row.children, MessageText):
+            row.children = bound_text(row.children, f"{target}-{index}")
+    return rows
 
 
 def _observation_configuration(
@@ -349,7 +360,7 @@ def _run_make_dhexa_mesh_package(
     """Run makeDHexaMesh in an isolated directory and return one ZIP download."""
     executable_path = Path(executable_path)
     if not executable_path.is_file():
-        raise RuntimeError(f"makeDHexaMesh.exe не найден: {executable_path}")
+        raise RuntimeError(message_text("regular.generator_not_found", path=str(executable_path)))
 
     if reuse_geometry:
         with _DHEXA_GEOMETRY_CACHE_LOCK:
@@ -438,7 +449,7 @@ def _run_make_dhexa_mesh_package_once(
                 )
             except subprocess.TimeoutExpired as error:
                 raise RuntimeError(
-                    f"makeDHexaMesh не завершился за {timeout_seconds} с"
+                    message_text("regular.generator_timeout", seconds=timeout_seconds)
                 ) from error
             executable_seconds = time.perf_counter() - executable_started_at
 
@@ -448,9 +459,9 @@ def _run_make_dhexa_mesh_package_once(
                 if part.strip()
             )
             if completed.returncode != 0:
-                log_tail = log_text[-2000:] or "вывод программы отсутствует"
+                log_tail = log_text[-2000:] or message_text("regular.generator_no_output")
                 raise RuntimeError(
-                    f"makeDHexaMesh завершился с кодом {completed.returncode}: {log_tail}"
+                    message_text("regular.generator_exit", code=completed.returncode, log=log_tail)
                 )
             (work_directory / log_name).write_text(
                 log_text + ("\n" if log_text else ""),
@@ -466,7 +477,7 @@ def _run_make_dhexa_mesh_package_once(
         ]
         if missing:
             raise RuntimeError(
-                "makeDHexaMesh не создал ожидаемые файлы: " + ", ".join(missing)
+                message_text("regular.generator_missing", files=", ".join(missing))
             )
         actual_final_elements = (
             _DHEXA_GEOMETRY_CACHE.get("actual_final_elements")
@@ -669,18 +680,15 @@ def topography_alignment_warning_text(model) -> str:
     used_epsg = model.get("topography_projected_with_epsg")
     if str(model.get("topography_coordinate_system", "")).lower() == "geographic":
         relief_crs_text = (
-            f"Рельеф спроецирован в EPSG:{used_epsg} (как у станций)."
+            message("regular.alignment_epsg", epsg=used_epsg)
             if used_epsg
-            else "Рельеф задан географическими координатами."
+            else message("regular.alignment_geographic")
         )
     else:
-        relief_crs_text = (
-            "Координаты рельефа приняты как есть (проекция файла не задана)."
-        )
-    return (
-        f"Совмещение рельефа со станциями: невязка ≈ {residual:.0f} м "
-        f"(превышает порог {int(TOPOGRAPHY_ALIGNMENT_RESIDUAL_THRESHOLD_M)} м). "
-        f"{relief_crs_text} Проверьте проекцию/зону файла рельефа."
+        relief_crs_text = message("regular.alignment_projected")
+    return message_text(
+        "regular.alignment_warning", residual=residual,
+        threshold=int(TOPOGRAPHY_ALIGNMENT_RESIDUAL_THRESHOLD_M), crs=relief_crs_text,
     )
 
 
@@ -698,10 +706,8 @@ def _air_overshoot_text(model) -> str:
     ):
         return ""
     nominal = actual + overshoot
-    return (
-        f"Воздух покрывает рельеф; верхний слой ячеек обрезан на "
-        f"{overshoot:.0f} м ({nominal:.0f}−{overshoot:.0f}="
-        f"{actual:.0f} м)."
+    return message_text(
+        "regular.air_overshoot", overshoot=overshoot, nominal=nominal, actual=actual,
     )
 
 
@@ -724,18 +730,12 @@ def topography_air_budget_text(model) -> str:
 
     parts = []
     if np.isfinite(autofill) and autofill > 1e-6:
-        parts.append(
-            f"Воздух не покрывает весь рельеф: автоматически добавлено "
-            f"{autofill:.0f} м одной ячейкой — добавьте слои/ячейки воздуха."
-        )
+        parts.append(message("regular.air_autofill", height=autofill))
     if excess > 0:
-        parts.append(
-            f"{excess} лишних воздушных слоёв выше рельефа отброшено — "
-            "уменьшите число ячеек."
-        )
+        parts.append(message("regular.air_excess", layers=excess))
     if np.isfinite(overshoot) and overshoot > 1.0 and excess == 0:
         parts.append(_air_overshoot_text(model))
-    return " ".join(part for part in parts if part)
+    return join_messages(filter(None, parts), " ") if parts else ""
 
 
 def ocean_diagnostic_messages(model, dat_result=None):
@@ -749,8 +749,7 @@ def ocean_diagnostic_messages(model, dat_result=None):
         if negative_nodes <= 0:
             return []
         return [(
-            f"Море отключено: {negative_nodes} отрицательных отметок рельефа "
-            "считаются сушей.",
+            message_text("regular.ocean_disabled", count=negative_nodes),
             False,
         )]
 
@@ -761,17 +760,15 @@ def ocean_diagnostic_messages(model, dat_result=None):
     mixed = int(model.get("ocean_mixed_cell_count", 0) or 0)
     mixed_core = int(model.get("ocean_mixed_core_cell_count", 0) or 0)
     messages = [(
-        f"Море: погрешность суммарной проводимости {whole_error:+.2f}% по всей "
-        f"сетке и {core_error:+.2f}% в рабочей области; пограничных ячеек "
-        f"{mixed}, из них {mixed_core} в рабочей области.",
+        message_text("regular.ocean_conductance", whole=whole_error, core=core_error,
+                     mixed=mixed, mixed_core=mixed_core),
         abs(whole_error) > 10.0 or abs(core_error) > 5.0,
     )]
 
     extrapolated = int(model.get("ocean_extrapolated_model_cells", 0) or 0)
     if extrapolated > 0:
         messages.append((
-            f"Море вышло за покрытие файла рельефа в {extrapolated} ячейках; "
-            "там использованы крайние значения файла.",
+            message_text("regular.ocean_clipped", count=extrapolated),
             True,
         ))
 
@@ -784,24 +781,21 @@ def ocean_diagnostic_messages(model, dat_result=None):
         shown = ", ".join(str(name) for name in wet_names[:8])
         suffix = "…" if len(wet_names) > 8 else ""
         messages.append((
-            f"Станции над водой ({len(wet_names)}): {shown}{suffix}. Проверьте "
-            "выбранное положение станции: поверхность воды или дно.",
+            message_text("regular.ocean_wet_stations", count=len(wet_names), names=shown + suffix),
             True,
         ))
 
     rock_cap = float(model.get("ocean_max_rock_above_water_m", 0.0) or 0.0)
     if rock_cap > 0.0:
         messages.append((
-            f"Максимальная положительная отметка в ячейке с расчётной водой: "
-            f"{rock_cap:.1f} м. Проверьте береговые ячейки.",
+            message_text("regular.ocean_rock_cap", height=rock_cap),
             True,
         ))
 
     recommended = float(model.get("ocean_recommended_first_cell_m", 0.0) or 0.0)
     if recommended > 0.0:
         messages.append((
-            f"Рекомендуемая толщина первой подводной ячейки: не более "
-            f"{recommended:.1f} м.",
+            message_text("regular.ocean_first_cell", size=recommended),
             False,
         ))
     return messages
@@ -819,18 +813,19 @@ def _topography_relief_extremes_text(model) -> str:
         upper = extremes.get(upper_key)
         if lower is None or upper is None:
             return None
-        return f"{float(lower):.0f}..{float(upper):.0f} м"
+        return float(lower), float(upper)
 
     pieces = []
     for label, lower_key, upper_key in (
-        ("станции", "site_min", "site_max"),
-        ("ядро", "core_min", "core_max"),
-        ("паддинг", "pad_min", "pad_max"),
+        ("stations", "site_min", "site_max"),
+        ("core", "core_min", "core_max"),
+        ("padding", "pad_min", "pad_max"),
     ):
         value = _range_text(lower_key, upper_key)
         if value:
-            pieces.append(f"{label} {value}")
-    return "Высота рельефа: " + ", ".join(pieces) + "." if pieces else ""
+            pieces.append(message("regular.relief_range", area=message(f"regular.area_{label}"),
+                                  low=value[0], high=value[1]))
+    return message_text("regular.relief_extremes", ranges=join_messages(pieces, ", ")) if pieces else ""
 
 
 def _topography_air_info_children(model):
@@ -841,20 +836,15 @@ def _topography_air_info_children(model):
     relief = _topography_relief_extremes_text(model)
     if relief:
         info_lines.append(relief)
-    info_lines.append(
-        f"Слоёв воздуха: {int(model.get('topography_air_layers', 0) or 0)}."
-    )
+    info_lines.append(message_text("regular.air_layer_count", count=int(model.get("topography_air_layers", 0) or 0)))
     step_all = float(model.get("max_adjacent_relief_step_m", 0.0) or 0.0)
     step_core = float(model.get("max_core_adjacent_relief_step_m", 0.0) or 0.0)
     if step_all > 0.0:
-        info_lines.append(
-            f"Макс. перепад высот соседних ячеек: ядро {step_core:.0f} м, "
-            f"всего {step_all:.0f} м."
-        )
+        info_lines.append(message_text("regular.relief_max_step", core=step_core, whole=step_all))
 
     children = [
         dmc.Alert(
-            html.Div([html.Div(line) for line in info_lines]),
+            html.Div(_bind_regular_status_lines([html.Div(line) for line in info_lines], "regular-air-preview")),
             color="gray",
             variant="light",
             style={"marginTop": "6px"},
@@ -866,7 +856,7 @@ def _topography_air_info_children(model):
     if warning and (excess > 0 or autofill > 1e-6):
         children.append(
             dmc.Alert(
-                warning,
+                bound_text(warning, "regular-air-warning"),
                 color="red",
                 variant="light",
                 style={"marginTop": "6px"},
@@ -875,7 +865,7 @@ def _topography_air_info_children(model):
     elif warning:
         children.append(
             dmc.Alert(
-                warning,
+                bound_text(warning, "regular-air-warning"),
                 color="yellow",
                 variant="light",
                 style={"marginTop": "6px"},
@@ -993,12 +983,12 @@ def register_model_building_callbacks(
         prefix="TF convention",
         source_label="",
     ):
-        parts = [f"Z {_wave_sign_label(impedance_sign)}"]
+        parts = [f"Z {_wave_sign_label(impedance_sign)}"] if impedance_sign is not None else []
         if tipper_sign is not None:
             parts.append(f"T {_wave_sign_label(tipper_sign)}")
         if magnetic_sign is not None:
             parts.append(f"M {_wave_sign_label(magnetic_sign)}")
-        text = f"{prefix}: " + ", ".join(parts)
+        text = (f"{prefix}: " if prefix else "") + ", ".join(parts)
         if source_label:
             text += f" ({source_label})"
         return text
@@ -1206,7 +1196,7 @@ def register_model_building_callbacks(
 
         def _fmt(value):
             if value is None:
-                return "n/a"
+                return message_text("regular.not_available")
             try:
                 parsed = float(value)
             except (TypeError, ValueError):
@@ -1215,103 +1205,94 @@ def register_model_building_callbacks(
 
         contents = []
         if bool(meta.get("has_relief")):
-            contents.append("высоты суши")
+            contents.append(message("regular.topo_land"))
         if bool(meta.get("has_bathymetry")):
-            contents.append("глубины моря")
+            contents.append(message("regular.topo_bathymetry"))
         if not contents:
-            contents.append("значения около нуля")
+            contents.append(message("regular.topo_zero"))
 
         station_coverage_state = meta.get("covers_station_extent")
         if station_coverage_state is True:
-            station_coverage_text = "Покрытие станций: файл рельефа покрывает область станций."
+            station_coverage_text = message_text("regular.coverage_stations_yes")
             station_coverage_style = {"color": "#065f46", "fontSize": "0.9rem"}
         elif station_coverage_state is False:
-            station_coverage_text = "Покрытие станций: файл рельефа не покрывает часть станций."
+            station_coverage_text = message_text("regular.coverage_stations_no")
             station_coverage_style = {"color": "#b91c1c", "fontSize": "0.9rem"}
         else:
-            station_coverage_text = "Покрытие станций: пока не удалось проверить."
+            station_coverage_text = message_text("regular.coverage_stations_pending")
             station_coverage_style = {"color": "#6b7280", "fontSize": "0.9rem"}
 
         model_coverage_state = meta.get("covers_model_extent")
         uncovered_model_sides = [str(side) for side in (meta.get("uncovered_model_sides") or []) if side]
         clipped_model_cells = int(meta.get("clipped_model_cells_estimate", 0) or 0)
         if model_coverage_state is True:
-            model_coverage_text = "Покрытие сетки модели: файл рельефа покрывает текущую сетку."
+            model_coverage_text = message_text("regular.coverage_mesh_yes")
             model_coverage_style = {"color": "#065f46", "fontSize": "0.9rem"}
         elif model_coverage_state is False:
-            missing_sides_text = (
-                f" Не хватает покрытия со сторон: {', '.join(uncovered_model_sides)}."
-                if uncovered_model_sides
-                else ""
-            )
-            clipped_suffix = (
-                f" По краям будут использованы крайние значения файла примерно для {clipped_model_cells} ячеек."
-                if clipped_model_cells > 0
-                else ""
-            )
-            model_coverage_text = (
-                "Покрытие сетки модели: файл рельефа не покрывает всю текущую сетку."
-                f"{missing_sides_text}{clipped_suffix}"
-            )
+            parts = [message("regular.coverage_mesh_no")]
+            if uncovered_model_sides:
+                side_keys = {"запад": "regular.west", "восток": "builder.east",
+                             "юг": "regular.south", "север": "builder.north"}
+                sides = [message(side_keys[side]) if side in side_keys else side
+                         for side in uncovered_model_sides]
+                parts.append(message("regular.coverage_sides", sides=join_messages(sides, ", ")))
+            if clipped_model_cells > 0:
+                parts.append(message("regular.coverage_clipped_estimate", count=clipped_model_cells))
+            model_coverage_text = join_messages(parts, " ")
             model_coverage_style = {"color": "#92400e", "fontSize": "0.9rem"}
         else:
-            model_coverage_text = "Покрытие сетки модели: будет проверено после расчета текущей сетки."
+            model_coverage_text = message_text("regular.coverage_mesh_pending")
             model_coverage_style = {"color": "#6b7280", "fontSize": "0.9rem"}
 
         if station_coverage_state is False:
-            readiness_text = (
-                "Генерация с учетом рельефа и глубин недоступна, пока файл не покроет все станции."
-            )
+            readiness_text = message_text("regular.coverage_not_ready")
             readiness_style = {"color": "#b91c1c", "fontSize": "0.9rem"}
         elif model_coverage_state is False:
-            readiness_text = (
-                "Файл можно использовать, но вне покрытия будут взяты крайние значения файла рельефа."
-            )
+            readiness_text = message_text("regular.coverage_ready_edges")
             readiness_style = {"color": "#92400e", "fontSize": "0.9rem"}
         else:
-            readiness_text = (
-                "Файл рельефа готов для генерации модели с учетом рельефа и глубин."
-            )
+            readiness_text = message_text("regular.coverage_ready")
             readiness_style = {"color": "#065f46", "fontSize": "0.9rem"}
 
         if str(meta.get("coordinate_system", "")).lower() == "geographic":
             relief_epsg = meta.get("model_epsg")
             crs_text = (
-                f"Координаты файла: географические → EPSG:{relief_epsg}"
+                message_text("regular.topo_geographic_epsg", epsg=relief_epsg)
                 if relief_epsg is not None
-                else "Координаты файла: географические"
+                else message_text("regular.topo_geographic")
             )
         else:
-            crs_text = "Координаты файла: проекционные (зона не задана)"
+            crs_text = message_text("regular.topo_projected")
 
         children = [
             html.Div(
-                f"Сетка: {int(meta.get('nx', 0))} x {int(meta.get('ny', 0))} узлов, строк {int(meta.get('rows_count', 0))}",
+                message_text("regular.topo_grid", nx=int(meta.get("nx", 0)), ny=int(meta.get("ny", 0)),
+                             rows=int(meta.get("rows_count", 0))),
                 style={"fontWeight": 500},
             ),
             html.Div(crs_text, style={"color": "#6b7280", "fontSize": "0.9rem"}),
             html.Div(
-                "Значения из файла рельефа (не из сетки модели):",
+                message_text("regular.topo_source_values"),
                 style={
                     "color": "#6b7280",
                     "fontSize": "0.9rem",
                     "fontStyle": "italic",
                 },
             ),
+            *[
+                html.Div(
+                    message_text("regular.topo_axis", axis=axis.upper(), low=_fmt(meta.get(f"{axis}_min")),
+                                 high=_fmt(meta.get(f"{axis}_max")), step=_fmt(meta.get(f"spacing_{axis}"))),
+                    style={"color": "#6b7280", "fontSize": "0.9rem"},
+                )
+                for axis in ("x", "y")
+            ],
             html.Div(
-                f"X: {_fmt(meta.get('x_min'))} .. {_fmt(meta.get('x_max'))} м, шаг {_fmt(meta.get('spacing_x'))} м",
+                message_text("regular.topo_elevation", low=_fmt(meta.get("z_min")), high=_fmt(meta.get("z_max"))),
                 style={"color": "#6b7280", "fontSize": "0.9rem"},
             ),
             html.Div(
-                f"Y: {_fmt(meta.get('y_min'))} .. {_fmt(meta.get('y_max'))} м, шаг {_fmt(meta.get('spacing_y'))} м",
-                style={"color": "#6b7280", "fontSize": "0.9rem"},
-            ),
-            html.Div(
-                f"Z (высоты файла): {_fmt(meta.get('z_min'))} .. {_fmt(meta.get('z_max'))} м",
-                style={"color": "#6b7280", "fontSize": "0.9rem"},
-            ),
-            html.Div(
-                f"Содержимое: {', '.join(contents)}",
+                message_text("regular.topo_contents", contents=join_messages(contents, ", ")),
                 style={"color": "#6b7280", "fontSize": "0.9rem"},
             ),
             html.Div(station_coverage_text, style=station_coverage_style),
@@ -1323,7 +1304,7 @@ def register_model_building_callbacks(
             children.insert(
                 5,
                 html.Div(
-                    f"Пропущено строк при чтении: {skipped_lines}",
+                    message_text("regular.topo_skipped_lines", count=skipped_lines),
                     style={"color": "#92400e", "fontSize": "0.9rem"},
                 ),
             )
@@ -1337,14 +1318,14 @@ def register_model_building_callbacks(
         if int(meta.get("nx", 0)) * int(meta.get("ny", 0)) > 16000:
             children.append(
                 html.Div(
-                    "На карте рельеф прорежён для визуализации "
-                    "(в расчёте модели используется полный файл).",
+                    message_text("regular.topo_display_decimated"),
                     style={"color": "#6b7280", "fontSize": "0.9rem"},
                 )
             )
 
         return dmc.Alert(
-            html.Div(children, style={"display": "grid", "gap": "4px"}),
+            html.Div(_bind_regular_status_lines(children, "regular-topography"),
+                     style={"display": "grid", "gap": "4px"}),
             color="gray",
             variant="light",
         )
@@ -2721,7 +2702,8 @@ def register_model_building_callbacks(
         if model is None:
             empty_cells_info = html.Div([html.Strong("ModEM"), html.Div("-")])
             empty_femtic_info = html.Div(
-                [html.Strong("Current Regular FEMTIC mesh"), html.Div("-")]
+                [html.Strong(bound_text(message("regular.current_femtic_mesh"), "regular-femtic-mesh-title")),
+                 html.Div("-")]
             )
             return (
                 "-", "-", "-", "-", "-", "-", "-",
@@ -2775,19 +2757,18 @@ def register_model_building_callbacks(
         depth_info = _fmt(depth)
 
         total_cells_info = html.Div(
-            [
+            _bind_regular_status_lines([
                 html.Strong("ModEM"),
                 html.Div(
-                    f"Основная сетка: {nx} x {ny} x {base_nz} = {_fmt_int(base_cells)}"
+                    message_text("regular.base_mesh_cells", nx=nx, ny=ny, nz=base_nz, cells=_fmt_int(base_cells))
                 ),
                 html.Div(
-                    "Добавлено для рельефа: "
-                    f"{topography_layers} верхних слоев = {_fmt_int(topography_cells)} ячеек"
+                    message_text("regular.relief_cells", layers=topography_layers, cells=_fmt_int(topography_cells))
                 ),
                 html.Div(
-                    f"Итого: {nx} x {ny} x {nz} = {_fmt_int(total_cells)}"
+                    message_text("regular.mesh_cells_total", nx=nx, ny=ny, nz=nz, cells=_fmt_int(total_cells))
                 ),
-            ],
+            ], "regular-modem-counts"),
             style={"lineHeight": "1.35"},
         )
 
@@ -2795,25 +2776,25 @@ def register_model_building_callbacks(
         femtic_counts = _regular_femtic_cell_counts(model)
         if femtic_counts is not None:
             femtic_cells_info = html.Div(
-                [
-                    html.Strong("Current Regular FEMTIC mesh"),
+                _bind_regular_status_lines([
+                    html.Strong(bound_text(message("regular.current_femtic_mesh"), "regular-femtic-mesh-title")),
                     html.Div(
-                        f"Основная сетка: {nx} x {ny} x {base_nz} = {_fmt_int(base_cells)}"
+                        message_text("regular.base_mesh_cells", nx=nx, ny=ny, nz=base_nz, cells=_fmt_int(base_cells))
                     ),
                     html.Div(
-                        "Добавлено воздуха: "
-                        f"{femtic_counts['air_nz']} верхних слоев = "
-                        f"{_fmt_int(femtic_counts['air_cells'])} ячеек"
+                        message_text("regular.air_cells", layers=femtic_counts["air_nz"],
+                                     cells=_fmt_int(femtic_counts["air_cells"]))
                     ),
                     html.Div(
-                        f"Итого: {nx} x {ny} x "
-                        f"{femtic_counts['earth_nz'] + femtic_counts['air_nz']} = "
-                        f"{_fmt_int(femtic_counts['total_cells'])}"
+                        message_text("regular.mesh_cells_total", nx=nx, ny=ny,
+                                     nz=femtic_counts["earth_nz"] + femtic_counts["air_nz"],
+                                     cells=_fmt_int(femtic_counts["total_cells"]))
                     ),
-                ],
+                ], "regular-femtic-counts"),
                 style={"lineHeight": "1.35"},
             )
     
+        alignment = topography_alignment_warning_text(model)
         return (
             _fmt(core_wx),
             str(core_nx),
@@ -2824,7 +2805,7 @@ def register_model_building_callbacks(
             depth_info,
             total_cells_info,
             femtic_cells_info,
-            topography_alignment_warning_text(model),
+            bound_text(alignment, "regular-preview-alignment") if alignment else "",
             _topography_air_info_children(model),
         )
     
@@ -4786,7 +4767,7 @@ def register_model_building_callbacks(
         stations = stations_from_store_payload(stations_payload)
         if not stations:
             return no_update, no_update, no_update, html.Div(
-                "Сначала импортируйте хотя бы один .edi файл.",
+                bound_text(message("regular.modem_needs_stations"), "regular-modem-error"),
                 style={"color": "#92400e", "fontWeight": 500},
             )
     
@@ -4796,7 +4777,7 @@ def register_model_building_callbacks(
                 no_update,
                 no_update,
                 html.Div(
-                    "Учет рельефа и глубин включен, но XYZ-файл не загружен или не прошел проверку.",
+                    bound_text(message("regular.modem_needs_relief"), "regular-modem-error"),
                     style={"color": "#b91c1c", "fontWeight": 500},
                 ),
             )
@@ -4807,7 +4788,7 @@ def register_model_building_callbacks(
                 no_update,
                 no_update,
                 html.Div(
-                    "Файл рельефа не покрывает часть станций. Генерация с учетом рельефа и глубин остановлена.",
+                    bound_text(message("regular.modem_uncovered_stations"), "regular-modem-error"),
                     style={"color": "#b91c1c", "fontWeight": 500},
                 ),
             )
@@ -4968,8 +4949,9 @@ def register_model_building_callbacks(
                     dat_filenames=dat_uploaded_filenames,
                 )
                 if not source_dataset.stations:
-                    details = "; ".join(parse_skipped[:4]) if parse_skipped else f"нет станций в {source_label}"
-                    raise ValueError(f"Не удалось собрать .dat: {details}")
+                    details = (join_messages(parse_skipped[:4], "; ") if parse_skipped
+                               else message("regular.dat_no_stations", source=source_label))
+                    raise ValueError(message_text("regular.dat_source_error", details=details))
 
                 if active_source_kind == "edi" or (
                     active_source_kind == "modem_dat" and topography_enabled
@@ -5032,7 +5014,7 @@ def register_model_building_callbacks(
                 )
             except (TypeError, ValueError, KeyError, IndexError, RuntimeError, OSError) as error:
                 logger.exception("Failed to generate .dat from active source: %s", error)
-                dat_warning = f".dat не сформирован: {error}"
+                dat_warning = message_text("regular.dat_failed", error=error)
         except (TypeError, ValueError, KeyError, IndexError, RuntimeError, OSError) as error:
             logger.exception("Failed to generate .ws/.dat: %s", error)
             return (
@@ -5040,7 +5022,7 @@ def register_model_building_callbacks(
                 no_update,
                 no_update,
                 html.Div(
-                    f"Failed to generate .ws/.dat: {error}",
+                    bound_text(message("regular.modem_failed", error=error), "regular-modem-error"),
                     style={"color": "#b91c1c", "fontWeight": 500},
                 ),
             )
@@ -5051,20 +5033,19 @@ def register_model_building_callbacks(
         cov_file_name = f"{base_name}.cov"
 
         if dat_result is None:
-            dat_summary_text = ".dat: не сформирован"
-            dat_periods_text = dat_warning or ".dat недоступен для текущего источника"
+            dat_summary_text = message_text("regular.dat_missing")
+            dat_periods_text = dat_warning or message_text("regular.dat_unavailable")
             dat_periods_style = {"color": "#92400e", "fontSize": "0.9rem"}
         else:
-            dat_summary_text = (
-                f".dat: строк данных {dat_result.get('rows_count', 0)}, "
-                f"периодов {dat_result.get('periods_count', 0)}, "
-                f"станций {dat_result.get('stations_count', 0)}"
+            dat_summary_text = message_text(
+                "regular.dat_summary", rows=dat_result.get("rows_count", 0),
+                periods=dat_result.get("periods_count", 0), stations=dat_result.get("stations_count", 0),
             )
-            dat_periods_text = (
-                "Периоды .dat: лог-сетка "
-                f"{_num(dat_period_min, 0.01, float):.6g}..{_num(dat_period_max, 1000.0, float):.6g}, "
-                f"{_num(dat_periods_per_decade, 5.0, float):.3g} / декаду, "
-                f"всего N={int(np.asarray(dat_result.get('target_periods', np.array([]))).size)}"
+            dat_periods_text = message_text(
+                "regular.dat_period_grid", low=_num(dat_period_min, 0.01, float),
+                high=_num(dat_period_max, 1000.0, float),
+                density=_num(dat_periods_per_decade, 5.0, float),
+                count=int(np.asarray(dat_result.get("target_periods", np.array([]))).size),
             )
             dat_periods_style = {"color": "#6b7280", "fontSize": "0.9rem"}
     
@@ -5076,34 +5057,34 @@ def register_model_building_callbacks(
         if cov_text is not None:
             generated_files.append(cov_file_name)
         status_children = [
-            html.Div(f"Файлы: {', '.join(generated_files)}"),
+            html.Div(message_text("regular.export_files", files=", ".join(generated_files))),
             html.Div(
-                f"Сетка (nx, ny, nz): {model['dx'].size}, {model['dy'].size}, {model['dz'].size}"
+                message_text("regular.export_mesh", nx=model["dx"].size, ny=model["dy"].size, nz=model["dz"].size)
             ),
-            html.Div(f"Ядро (nx, ny): {model['core_nx']}, {model['core_ny']}"),
+            html.Div(message_text("regular.export_core", nx=model["core_nx"], ny=model["core_ny"])),
             html.Div(
-                f"Широта станций: {float(np.nanmin(latitudes)):.6f} .. {float(np.nanmax(latitudes)):.6f}"
-            ),
-            html.Div(
-                f"Долгота станций: {float(np.nanmin(longitudes)):.6f} .. {float(np.nanmax(longitudes)):.6f}"
+                message_text("regular.export_latitude", low=float(np.nanmin(latitudes)), high=float(np.nanmax(latitudes)))
             ),
             html.Div(
-                f"Охват станций (восток/север): {model['raw_extent_x_m']:.1f} x {model['raw_extent_y_m']:.1f} м",
+                message_text("regular.export_longitude", low=float(np.nanmin(longitudes)), high=float(np.nanmax(longitudes)))
+            ),
+            html.Div(
+                message_text("regular.export_station_extent", east=model["raw_extent_x_m"], north=model["raw_extent_y_m"]),
                 style={"color": "#6b7280", "fontSize": "0.9rem"},
             ),
             html.Div(
-                f"Ядро (восток/север): {model['extent_x_m']:.1f} x {model['extent_y_m']:.1f} м",
+                message_text("regular.export_core_extent", east=model["extent_x_m"], north=model["extent_y_m"]),
                 style={"color": "#6b7280", "fontSize": "0.9rem"},
             ),
             html.Div(
-                f"Ячейка ядра (восток/север): {model.get('core_cell_size_x_m', np.nan):.1f} / "
-                f"{model.get('core_cell_size_y_m', np.nan):.1f} Рј, "
-                f"отступы N/S/E/W: {margin_n}/{margin_s}/{margin_e}/{margin_w} яч",
+                message_text("regular.export_cell_margins", east=model.get("core_cell_size_x_m", np.nan),
+                             north=model.get("core_cell_size_y_m", np.nan),
+                             margins=f"{margin_n}/{margin_s}/{margin_e}/{margin_w}"),
                 style={"color": "#6b7280", "fontSize": "0.9rem"},
             ),
             html.Div(
-                f"Сдвиг origin (восток/север): {model.get('origin_shift_x_m', 0.0):.2f} / "
-                f"{model.get('origin_shift_y_m', 0.0):.2f} Рј",
+                message_text("regular.export_origin_shift", east=model.get("origin_shift_x_m", 0.0),
+                             north=model.get("origin_shift_y_m", 0.0)),
                 style={"color": "#6b7280", "fontSize": "0.9rem"},
             ),
             html.Div(
@@ -5111,19 +5092,13 @@ def register_model_building_callbacks(
                 style={"color": "#6b7280", "fontSize": "0.9rem"},
             ),
             html.Div(
-                _format_wave_sign_summary(
-                    impedance_sign=dat_wave_sign_impedance,
-                    tipper_sign=(
-                        None
-                        if dat_result is None or not bool(dat_include_tipper)
-                        else dat_wave_sign_tipper
+                message_text(
+                    "regular.dat_convention", signs=_format_wave_sign_summary(
+                        impedance_sign=dat_wave_sign_impedance,
+                        tipper_sign=dat_wave_sign_tipper if dat_result is not None and dat_include_tipper else None,
+                        magnetic_sign=dat_wave_sign_magnetic if dat_result is not None and dat_include_magnetic else None,
+                        prefix="",
                     ),
-                    magnetic_sign=(
-                        None
-                        if dat_result is None or not bool(dat_include_magnetic)
-                        else dat_wave_sign_magnetic
-                    ),
-                    prefix=".dat convention",
                 ),
                 style={"color": "#6b7280", "fontSize": "0.9rem"},
             ),
@@ -5136,23 +5111,19 @@ def register_model_building_callbacks(
         if model.get("topography_active"):
             status_children.append(
                 html.Div(
-                    "Рельеф и глубины (.ws): "
-                    f"{model.get('topography_source_name', 'XYZ')}, "
-                    f"Z {float(model.get('topography_surface_min_m', np.nan)):.3g} .. "
-                    f"{float(model.get('topography_surface_max_m', np.nan)):.3g} м, "
-                    f"добавлено верхних слоев {int(model.get('topography_air_layers', 0))}, "
-                    f"уровень моря на глубине {float(model.get('sea_level_depth_m', 0.0)):.3g} м от верха модели",
+                    message_text("regular.export_surface", source=model.get("topography_source_name", "XYZ"),
+                                 low=float(model.get("topography_surface_min_m", np.nan)),
+                                 high=float(model.get("topography_surface_max_m", np.nan)),
+                                 layers=int(model.get("topography_air_layers", 0)),
+                                 depth=float(model.get("sea_level_depth_m", 0.0))),
                     style={"color": "#6b7280", "fontSize": "0.9rem"},
                 )
             )
             status_children.append(
                 html.Div(
-                    f"Координаты станций в .dat приведены к сетке модели: "
-                    f"в центр ячеек перенесено "
-                    f"{int(dat_result.get('centered_station_count', 0)) if dat_result else 0}, "
-                    f"высота уточнена для "
-                    f"{int(dat_result.get('projected_station_count', 0)) if dat_result else 0}. "
-                    "В .cov маска 0 обозначает воздух, маска 9 - море.",
+                    message_text("regular.export_relocated_stations",
+                                 centered=int(dat_result.get("centered_station_count", 0)) if dat_result else 0,
+                                 projected=int(dat_result.get("projected_station_count", 0)) if dat_result else 0),
                     style={"color": "#92400e", "fontSize": "0.9rem"},
                 )
             )
@@ -5171,9 +5142,8 @@ def register_model_building_callbacks(
         if int(model.get("topography_clipped_model_cells", 0) or 0) > 0:
             status_children.append(
                 html.Div(
-                    f"Часть ячеек модели вышла за пределы покрытия файла рельефа "
-                    f"({int(model.get('topography_clipped_model_cells', 0) or 0)} ячеек). "
-                    "Вне покрытия использованы крайние значения файла, а не экстраполяция.",
+                    message_text("regular.export_clipped",
+                                 count=int(model.get("topography_clipped_model_cells", 0) or 0)),
                     style={"color": "#92400e", "fontSize": "0.9rem"},
                 )
             )
@@ -5213,7 +5183,8 @@ def register_model_building_callbacks(
         if projection_epsg:
             status_children.append(
                 html.Div(
-                    f"Проекция XY: EPSG:{projection_epsg} ({model.get('projection_method', 'utm')})",
+                    message_text("regular.export_projection", epsg=projection_epsg,
+                                 method=model.get("projection_method", "utm")),
                     style={"color": "#6b7280", "fontSize": "0.9rem"},
                 )
             )
@@ -5228,12 +5199,13 @@ def register_model_building_callbacks(
         if dat_result is not None and dat_result.get("warning"):
             status_children.append(
                 html.Div(
-                    str(dat_result["warning"]),
+                    MessageText(dat_result.get("warning_source") or dat_result["warning"]),
                     style={"color": "#92400e", "fontSize": "0.9rem"},
                 )
             )
     
-        status = dmc.Paper(withBorder=True, radius="sm", p="sm", children=status_children)
+        status = dmc.Paper(withBorder=True, radius="sm", p="sm",
+                           children=_bind_regular_status_lines(status_children, "regular-modem-export"))
     
         return (
             {"content": ws_text, "filename": ws_file_name, "type": "text/plain"},
@@ -5315,7 +5287,7 @@ def register_model_building_callbacks(
             return parsed
 
         if not stations:
-            raise ValueError("Failed to assemble FEMTIC observe.dat: no stations")
+            raise ValueError(message_text("regular.femtic_no_stations", source_locale="en"))
 
         source_projection = None
         if active_source_kind == "edi":
@@ -5329,16 +5301,16 @@ def register_model_building_callbacks(
         elif normalized_impedance_mode == "off_diagonal_impedance":
             normalized_impedance_mode = "off_diagonal"
         elif normalized_impedance_mode not in {"full", "off_diagonal", "none"}:
-            raise ValueError(f"Unsupported FEMTIC impedance mode: {dat_impedance_mode}")
+            raise ValueError(message_text("regular.femtic_impedance_mode", source_locale="en", mode=dat_impedance_mode))
         include_impedance = normalized_impedance_mode != "none"
         include_tipper = bool(dat_include_tipper)
         if not include_impedance and not include_tipper:
             raise ValueError(
-                "No FEMTIC observe.dat sections selected: impedance mode is none and tipper export is disabled"
+                message_text("regular.femtic_no_sections", source_locale="en")
             )
         topography_enabled = bool(use_topography)
         if topography_enabled and not isinstance(topography_grid_data, dict):
-            raise ValueError("Рельеф включён, но XYZ-сетка не загружена")
+            raise ValueError(message_text("regular.femtic_needs_relief"))
         if is_dhexa:
             if not active_dhexa_plan:
                 raise ValueError("Current D-Hexa plan is invalid or unavailable")
@@ -5701,6 +5673,11 @@ def register_model_building_callbacks(
         def _route_result(download=no_update, status=no_update, metrics=no_update):
             if is_dhexa:
                 return no_update, no_update, download, status, metrics
+            if status is not no_update:
+                if isinstance(status.children, list):
+                    _bind_regular_status_lines(status.children, "regular-femtic-export")
+                else:
+                    _bind_regular_status_lines([status], "regular-femtic-error")
             return download, status, no_update, no_update, no_update
 
         active_source_kind = _normalize_model_building_source_kind(source_kind_data)
@@ -5715,7 +5692,7 @@ def register_model_building_callbacks(
         if not stations:
             return _route_result(
                 status=html.Div(
-                    "Сначала импортируйте станции и соберите сетку.",
+                    message_text("regular.femtic_needs_stations"),
                     style={"color": "#92400e", "fontWeight": 500},
                 )
             )
@@ -5804,7 +5781,8 @@ def register_model_building_callbacks(
             logger.exception("Failed to generate FEMTIC mesh files: %s", error)
             return _route_result(
                 status=html.Div(
-                    f"Не удалось сформировать FEMTIC mesh-файлы: {error}",
+                    (f"Не удалось сформировать FEMTIC mesh-файлы: {error}" if is_dhexa
+                     else message_text("regular.femtic_failed", error=error)),
                     style={"color": "#b91c1c", "fontWeight": 500},
                 )
             )
@@ -5861,12 +5839,39 @@ def register_model_building_callbacks(
             ]
             if name
         ) or "none"
-        selection_text = (
-            f"Selection: impedance={normalized_impedance_mode}, tipper={'on' if include_tipper else 'off'}."
+        epsg = meshgen_result.get("projection_epsg")
+        if is_dhexa:
+            selection_text = (
+                f"Selection: impedance={normalized_impedance_mode}, tipper={'on' if include_tipper else 'off'}."
+            )
+            coordinate_text = "Координаты: local km из текущей модельной системы"
+            if epsg:
+                coordinate_text += f"; исходная проекция EPSG:{epsg}"
+        else:
+            selection_text = message_text(
+                "regular.femtic_selection", mode=normalized_impedance_mode,
+                tipper=message("regular.enabled" if include_tipper else "regular.disabled"),
+            )
+            coordinate_text = (message_text("regular.femtic_coords_epsg", epsg=epsg)
+                               if epsg else message_text("regular.femtic_coords"))
+        show_impedance_sign = is_dhexa or observe_result.get("has_impedance")
+        show_tipper_sign = include_tipper if is_dhexa else observe_result.get("has_tipper")
+        femtic_sign = "+" if is_dhexa else DEFAULT_FEMTIC_TARGET_WAVE_SIGN
+        source_signs = _format_wave_sign_summary(
+            impedance_sign=(prepared_meta.get("wave_sign_impedance", source_wave_sign_default)
+                            if show_impedance_sign else None),
+            tipper_sign=(prepared_meta.get("wave_sign_tipper", source_wave_sign_default)
+                         if show_tipper_sign else None),
+            prefix="",
         )
-        coordinate_text = "Координаты: local km из текущей модельной системы"
-        if meshgen_result.get("projection_epsg"):
-            coordinate_text += f"; исходная проекция EPSG:{meshgen_result['projection_epsg']}"
+        target_signs = _format_wave_sign_summary(
+            impedance_sign=femtic_sign if show_impedance_sign else None,
+            tipper_sign=femtic_sign if show_tipper_sign else None, prefix="",
+        )
+        sign_text = (
+            f"observe.dat source: {source_signs}; target: {target_signs}"
+            if is_dhexa else message_text("regular.femtic_signs", source=source_signs, target=target_signs)
+        )
         completion_text = (
             f"D-Hexa package ready in {server_total_seconds:.1f} s; "
             + (
@@ -5875,15 +5880,15 @@ def register_model_building_callbacks(
                 else "geometry generated by makeDHexaMesh."
             )
             if is_dhexa
-            else f"makeDHexaMesh завершён за {package_result['elapsed_seconds']:.1f} с"
+            else message_text("regular.femtic_done", seconds=package_result["elapsed_seconds"])
         )
         status = dmc.Paper(
             withBorder=True,
             radius="sm",
             p="sm",
             children=[
-                html.Div("Архив: femtic_model.zip"),
-                html.Div(f"Файлы: {', '.join(generated_files)}"),
+                html.Div(message_text("regular.femtic_archive", archive="femtic_model.zip")),
+                html.Div(message_text("regular.export_files", files=", ".join(generated_files))),
                 html.Div(
                     completion_text,
                     style={"color": "#166534", "fontSize": "0.9rem"},
@@ -5904,16 +5909,19 @@ def register_model_building_callbacks(
                     else []
                 ),
                 html.Div(
-                    f"Сетка (nx, ny, nz): {meshgen_result['nx']}, {meshgen_result['ny']}, {meshgen_result['nz']}"
+                    message_text("regular.export_mesh", nx=meshgen_result["nx"], ny=meshgen_result["ny"],
+                                 nz=meshgen_result["nz"])
                 ),
                 html.Div(
-                    f"X (км): {meshgen_result['x_min_km']:.3f} .. {meshgen_result['x_max_km']:.3f}"
+                    message_text("regular.femtic_axis_extent", axis="X",
+                                 low=meshgen_result["x_min_km"], high=meshgen_result["x_max_km"])
                 ),
                 html.Div(
-                    f"Y (км): {meshgen_result['y_min_km']:.3f} .. {meshgen_result['y_max_km']:.3f}"
+                    message_text("regular.femtic_axis_extent", axis="Y",
+                                 low=meshgen_result["y_min_km"], high=meshgen_result["y_max_km"])
                 ),
                 html.Div(
-                    f"Глубина (км): 0 .. {meshgen_result['depth_max_km']:.3f}"
+                    message_text("regular.femtic_depth_extent", depth=meshgen_result["depth_max_km"])
                 ),
                 html.Div(
                     coordinate_text,
@@ -5924,35 +5932,17 @@ def register_model_building_callbacks(
                         f"observe.dat: sections {observe_sections}; "
                         "frequency in Hz; periods/errors match current .dat export settings; "
                         "Z scaled by pi/2500; imag sign aligned to FEMTIC (-)."
+                        if is_dhexa else message_text("regular.femtic_observations", sections=observe_sections)
                     ),
                     style={"color": "#6b7280", "fontSize": "0.9rem"},
                 ),
                 html.Div(
-                    (
-                        "Отключено через SE < 0: "
-                        f"Z — {observe_result.get('masked_impedance_components', 0)}, "
-                        f"T — {observe_result.get('masked_tipper_components', 0)}."
-                    ),
+                    message_text("regular.femtic_masked", z=observe_result.get("masked_impedance_components", 0),
+                                 t=observe_result.get("masked_tipper_components", 0)),
                     style={"color": "#6b7280", "fontSize": "0.9rem"},
                 ),
                 html.Div(
-                    (
-                        _format_wave_sign_summary(
-                            impedance_sign=prepared_meta.get("wave_sign_impedance", source_wave_sign_default),
-                            tipper_sign=(
-                                prepared_meta.get("wave_sign_tipper", source_wave_sign_default)
-                                if include_tipper
-                                else None
-                            ),
-                            prefix="observe.dat source",
-                        )
-                        + "; target: "
-                        + _format_wave_sign_summary(
-                            impedance_sign="+",
-                            tipper_sign="+" if include_tipper else None,
-                            prefix="FEMTIC",
-                        ).replace("FEMTIC: ", "")
-                    ),
+                    sign_text,
                     style={"color": "#6b7280", "fontSize": "0.9rem"},
                 ),
                 html.Div(
@@ -5961,15 +5951,14 @@ def register_model_building_callbacks(
                 ),
                 html.Div(
                     (
-                        "Рельеф отключён; TOPO опущен."
+                        message_text("regular.femtic_topo_off")
                         if meshgen_result.get("topography_text") is None
-                        else (
-                            f"Рельеф: {meshgen_result['topography_point_count']} точек; "
-                            f"IDW N={meshgen_result['topography_max_points']}, "
-                            f"радиус={meshgen_result['topography_search_radius_km']:g} км, "
-                            f"ε={meshgen_result['topography_epsilon_km']:g} км; "
-                            f"Z={meshgen_result['topography_z_min_km']:.3f} .. "
-                            f"{meshgen_result['topography_z_max_km']:.3f} км."
+                        else message_text(
+                            "regular.femtic_topo_info", count=meshgen_result["topography_point_count"],
+                            points=meshgen_result["topography_max_points"],
+                            radius=meshgen_result["topography_search_radius_km"],
+                            epsilon=meshgen_result["topography_epsilon_km"], low=meshgen_result["topography_z_min_km"],
+                            high=meshgen_result["topography_z_max_km"],
                         )
                     ),
                     style={"color": "#6b7280", "fontSize": "0.9rem"},

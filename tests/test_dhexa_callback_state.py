@@ -1,6 +1,7 @@
 import pytest
 
 from mtvis.app import app
+from mtvis.i18n import translate
 from mtvis.io_parsers import project_stations_to_model_xy_m
 from mtvis.model_building_helpers import _recommend_ws_parameters, stations_to_store_payload
 from mtvis.mt_data_structures import Component, ComponentData, FrequencyData, StationData
@@ -202,9 +203,16 @@ def test_live_dhexa_plan_change_redraws_slices_without_tab_switch(
 
     assert old_slices.status_code == 200
     assert live_slices.status_code == 200
-    assert live_slices.data != old_slices.data
     assert switched_slices.status_code == 200
-    assert switched_slices.get_json()["response"] == live_slices.get_json()["response"]
+    old, live, switched = (
+        response.get_json()["response"] for response in (old_slices, live_slices, switched_slices)
+    )
+    for result in (old, live, switched):
+        for component_id, props in result.items():
+            if component_id.endswith("-graph"):
+                assert props["figure"]["layout"].pop("uirevision").startswith("mesh-slices-")
+    assert live != old
+    assert switched == live
 
 
 def test_regular_ignores_dhexa_only_slice_update():
@@ -456,7 +464,7 @@ def test_generated_total_is_current_only_for_the_same_plan_and_obs_state(monkeyp
     assert "Current Regular FEMTIC mesh total: 1,376,802 elements" in current
     assert "earth 1,048,992 + air 327,810" in current
     assert "D-Hexa is 80.6% smaller than current Regular FEMTIC mesh" in current
-    assert "Current Regular FEMTIC mesh" in _component_text(regular_info)
+    assert translate("regular.current_femtic_mesh", "ru") in _component_text(regular_info)
     assert "1 376 802" in _component_text(regular_info)
     assert "global + obs-site" in current
     assert "766,458" not in current

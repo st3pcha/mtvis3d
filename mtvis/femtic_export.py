@@ -7,6 +7,7 @@ import subprocess
 from typing import Any, Dict
 
 import numpy as np
+from mtvis.i18n import message_text
 from mtvis.mt_data_structures import ComponentData, FrequencyData, StationData
 
 DEFAULT_FEMTIC_AIR_LAYER_COUNT = 7
@@ -55,7 +56,7 @@ def _finite_float_or(value: Any, default: float) -> float:
 def _positive_float(value: Any, name: str) -> float:
     parsed = _finite_float_or(value, np.nan)
     if not np.isfinite(parsed) or parsed <= 0.0:
-        raise ValueError(f"{name} must be > 0")
+        raise ValueError(message_text("regular.positive", source_locale="en", field=name))
     return float(parsed)
 
 
@@ -121,7 +122,7 @@ def _femtic_impedance_scale_from_internal_units(units_text: Any) -> float:
         return float(np.pi / 2500.0)
     if normalized == "[v/m]/[t]":
         return float(4.0 * np.pi * 1.0e-7)
-    raise ValueError(f"Unsupported impedance units for FEMTIC export: {units_text}")
+    raise ValueError(message_text("regular.femtic_z_units", source_locale="en", units=units_text))
 
 
 def _component_is_finite(component: ComponentData | None) -> bool:
@@ -199,7 +200,7 @@ def _model_edges_km(model: Dict[str, Any]) -> tuple[np.ndarray, np.ndarray, np.n
     dy = np.asarray(model.get("dy", np.array([])), dtype=float)
     dz = np.asarray(model.get("dz", np.array([])), dtype=float)
     if dx.size == 0 or dy.size == 0 or dz.size == 0:
-        raise ValueError("Model must contain non-empty dx, dy, dz arrays")
+        raise ValueError(message_text("regular.femtic_mesh_dimensions", source_locale="en"))
 
     origin = model.get("origin", (0.0, 0.0, 0.0))
     origin_x = _finite_float_or(origin[0] if len(origin) > 0 else 0.0, 0.0)
@@ -278,11 +279,11 @@ def build_femtic_rectangular_meshgen(
     initial_resistivity_value = _positive_float(initial_resistivity, "initial_resistivity")
     air_resistivity_value = _positive_float(air_resistivity, "air_resistivity")
     if earth_depth_edges_km.size < 2:
-        raise ValueError("Model must contain at least one earth layer in dz")
+        raise ValueError(message_text("regular.femtic_earth_layers", source_locale="en"))
 
     earth_layer_thicknesses_km = np.diff(earth_depth_edges_km)
     if earth_layer_thicknesses_km.size == 0:
-        raise ValueError("Model must contain at least one earth layer in dz")
+        raise ValueError(message_text("regular.femtic_earth_layers", source_locale="en"))
     air_edges_km = _make_air_edges_km(
         min_earth_thickness_km=float(np.nanmin(earth_layer_thicknesses_km)),
         target_air_thickness_km=float(np.nanmax(earth_depth_edges_km)),
@@ -312,7 +313,7 @@ def build_femtic_rectangular_meshgen(
             or surface_east_m.size == 0
             or surface_north_m.size == 0
         ):
-            raise ValueError("Topography must contain matching x_values, y_values, and z_grid")
+            raise ValueError(message_text("regular.femtic_topo_shape", source_locale="en"))
         east_grid_m = np.asarray(topography.get("east_grid", []), dtype=float)
         north_grid_m = np.asarray(topography.get("north_grid", []), dtype=float)
         if east_grid_m.size or north_grid_m.size:
@@ -320,7 +321,7 @@ def build_femtic_rectangular_meshgen(
                 east_grid_m.shape != elevation_m.shape
                 or north_grid_m.shape != elevation_m.shape
             ):
-                raise ValueError("Topography point coordinates must match z_grid")
+                raise ValueError(message_text("regular.femtic_topo_points_shape", source_locale="en"))
         else:
             east_grid_m, north_grid_m = np.meshgrid(surface_east_m, surface_north_m)
         if not (
@@ -328,19 +329,19 @@ def build_femtic_rectangular_meshgen(
             and np.all(np.isfinite(north_grid_m))
             and np.all(np.isfinite(elevation_m))
         ):
-            raise ValueError("Topography contains non-finite coordinates")
+            raise ValueError(message_text("regular.femtic_invalid_topo_coords", source_locale="en"))
         if float(np.min(elevation_m)) < 0.0:
-            raise ValueError("Stage 1 FEMTIC topography export does not support bathymetry")
+            raise ValueError(message_text("regular.femtic_bathymetry", source_locale="en"))
 
         center_east_m = _finite_float_or(model.get("topography_center_east"), np.nan)
         center_north_m = _finite_float_or(model.get("topography_center_north"), np.nan)
         if not (np.isfinite(center_east_m) and np.isfinite(center_north_m)):
-            raise ValueError("Topography alignment with the model is unavailable")
+            raise ValueError(message_text("regular.femtic_topo_align", source_locale="en"))
 
         max_points_value = _positive_float(topography_max_points, "topography_max_points")
         max_points = int(max_points_value)
         if max_points != max_points_value:
-            raise ValueError("topography_max_points must be a positive integer")
+            raise ValueError(message_text("regular.femtic_topo_max_points", source_locale="en"))
         search_radius_km = _positive_float(
             topography_search_radius_km, "topography_search_radius_km"
         )
@@ -350,7 +351,7 @@ def build_femtic_rectangular_meshgen(
         surface_z_km = -elevation_m / 1000.0
 
         if float(np.min(surface_z_km)) < float(np.min(depth_edges_km)) - 1.0e-12:
-            raise ValueError("Topography exceeds the top of the FEMTIC air layers")
+            raise ValueError(message_text("regular.femtic_topo_air_limit", source_locale="en"))
 
         topography_lines = [
             "\t".join(
@@ -485,7 +486,7 @@ def build_femtic_observe_data_from_stations(
     station_provenance: dict[str, list[StationData]] | None = None,
 ) -> Dict[str, Any]:
     if not stations:
-        raise ValueError("No stations available for observe.dat generation")
+        raise ValueError(message_text("regular.femtic_observe_stations", source_locale="en"))
 
     sections: list[tuple[str, list[dict[str, Any]]]] = []
     masked_impedance_components = 0
@@ -675,7 +676,7 @@ def build_femtic_observe_data_from_stations(
         sections.append(("VTF", tipper_entries))
 
     if not sections:
-        raise ValueError("No valid impedance or tipper data for observe.dat generation")
+        raise ValueError(message_text("regular.femtic_observe_no_valid_tf", source_locale="en"))
 
     lines: list[str] = []
     station_registry: list[dict[str, Any]] = []

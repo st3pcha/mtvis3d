@@ -8,12 +8,14 @@ import math
 import numpy as np
 from dash import html
 
+from mtvis.i18n import message, message_text
 from mtvis.mt_data_structures import (
     StationData,
     apparent_resistivity_from_component,
     effective_apparent_resistivity,
     ordered_component_names,
 )
+from mtvis.visualization_i18n import bound_text
 
 project_stations_to_model_xy_m = None
 build_modem_ws_model_from_stations = None
@@ -529,9 +531,9 @@ def _require_positive_float(value: Any, field_name: str) -> float:
     try:
         parsed = float(value)
     except (TypeError, ValueError) as exc:
-        raise ValueError(f"Invalid value for {field_name}") from exc
+        raise ValueError(message_text("regular.invalid_field", source_locale="en", field=field_name)) from exc
     if not np.isfinite(parsed) or parsed <= 0.0:
-        raise ValueError(f"Invalid value for {field_name}")
+        raise ValueError(message_text("regular.invalid_field", source_locale="en", field=field_name))
     return float(parsed)
 
 
@@ -539,9 +541,9 @@ def _require_positive_int(value: Any, field_name: str) -> int:
     try:
         parsed = int(value)
     except (TypeError, ValueError) as exc:
-        raise ValueError(f"Invalid value for {field_name}") from exc
+        raise ValueError(message_text("regular.invalid_field", source_locale="en", field=field_name)) from exc
     if parsed <= 0:
-        raise ValueError(f"Invalid value for {field_name}")
+        raise ValueError(message_text("regular.invalid_field", source_locale="en", field=field_name))
     return int(parsed)
 
 
@@ -549,9 +551,9 @@ def _require_nonnegative_int(value: Any, field_name: str) -> int:
     try:
         parsed = int(value)
     except (TypeError, ValueError) as exc:
-        raise ValueError(f"Invalid value for {field_name}") from exc
+        raise ValueError(message_text("regular.invalid_field", source_locale="en", field=field_name)) from exc
     if parsed < 0:
-        raise ValueError(f"Invalid value for {field_name}")
+        raise ValueError(message_text("regular.invalid_field", source_locale="en", field=field_name))
     return int(parsed)
 
 
@@ -759,16 +761,17 @@ def _make_air_block_editor_rows(raw_blocks: Any, first_cell: Any) -> list:
             cell_min = cell_max = height = 0.0
         lower, upper = cumulative, cumulative + height
         cumulative = upper
-        readout = (
-            f"\u044f\u0447\u0435\u0439\u043a\u0430 {cell_min:.0f}\u2013{cell_max:.0f} \u043c \u00b7 "
-            f"\u0432\u044b\u0441\u043e\u0442\u0430 {lower:.0f}\u2013{upper:.0f} \u043c"
+        target = f"regular-block-air-{index}"
+        readout = bound_text(
+            message("regular.air_block_range", cell_min=cell_min, cell_max=cell_max, lower=lower, upper=upper),
+            f"{target}-range",
         )
         rows.append(
             dmc.Grid(
                 [
                     dmc.GridCol(
                         html.Div(
-                            f"\u0411\u043b\u043e\u043a {index + 1}",
+                            bound_text(message("regular.block", number=index + 1), f"{target}-title"),
                             style={
                                 "fontSize": "0.85rem",
                                 "paddingTop": "7px",
@@ -784,7 +787,7 @@ def _make_air_block_editor_rows(raw_blocks: Any, first_cell: Any) -> list:
                                 "axis": "air",
                                 "index": index,
                             },
-                            label="\u042f\u0447\u0435\u0435\u043a",
+                            label=bound_text(message("regular.block_cells"), f"{target}-count"),
                             value=count,
                             min=0,
                             step=1,
@@ -800,7 +803,7 @@ def _make_air_block_editor_rows(raw_blocks: Any, first_cell: Any) -> list:
                                 "axis": "air",
                                 "index": index,
                             },
-                            label="\u041a\u043e\u044d\u0444.",
+                            label=bound_text(message("regular.block_factor"), f"{target}-factor"),
                             value=factor,
                             min=0.001,
                             step=0.05,
@@ -850,12 +853,20 @@ def _make_padding_block_editor_rows(axis: str, raw_blocks: Any, id_prefix: str =
     )
     rows = []
     for idx, block in enumerate(blocks):
+        target = f"regular-block-{axis}-{idx}"
+        block_title = f"Блок {idx + 1}"
+        cells_label = "Ячеек"
+        factor_label = "Коэф."
+        if id_prefix == "ws":
+            block_title = bound_text(message("regular.block", number=idx + 1), f"{target}-title")
+            cells_label = bound_text(message("regular.block_cells"), f"{target}-count")
+            factor_label = bound_text(message("regular.block_factor"), f"{target}-factor")
         rows.append(
             dmc.Grid(
                 [
                     dmc.GridCol(
                         html.Div(
-                            f"\u0411\u043b\u043e\u043a {idx + 1}",
+                            block_title,
                             style={"fontSize": "0.85rem", "paddingTop": "7px", "color": "#374151"},
                         ),
                         span={"base": 12, "md": 2},
@@ -863,7 +874,7 @@ def _make_padding_block_editor_rows(axis: str, raw_blocks: Any, id_prefix: str =
                     dmc.GridCol(
                         dmc.NumberInput(
                             id={"type": f"{id_prefix}-pad-block-count", "axis": axis, "index": idx},
-                            label="\u042f\u0447\u0435\u0435\u043a",
+                            label=cells_label,
                             value=int(block.get("count", 0)),
                             min=0,
                             step=1,
@@ -875,7 +886,7 @@ def _make_padding_block_editor_rows(axis: str, raw_blocks: Any, id_prefix: str =
                     dmc.GridCol(
                         dmc.NumberInput(
                             id={"type": f"{id_prefix}-pad-block-factor", "axis": axis, "index": idx},
-                            label="\u041a\u043e\u044d\u0444.",
+                            label=factor_label,
                             value=float(block.get("factor", default_factor)),
                             min=0.001,
                             step=0.05,

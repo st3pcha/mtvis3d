@@ -24,7 +24,7 @@ from mtvis.mt_data_structures import (
 )
 from mtvis.app_logging import get_logger
 from mtvis.error_policy import resolve_error_policy
-from mtvis.i18n import join_messages, message, render_message
+from mtvis.i18n import MessageText, join_messages, message, message_text, render_message
 
 logger = get_logger(__name__)
 
@@ -111,13 +111,13 @@ def make_log_period_grid(
     ppd = float(periods_per_decade)
 
     if not (np.isfinite(p_min) and p_min > 0.0):
-        raise ValueError("period_min must be > 0")
+        raise ValueError(message_text("regular.positive", source_locale="en", field="period_min"))
     if not (np.isfinite(p_max) and p_max > 0.0):
-        raise ValueError("period_max must be > 0")
+        raise ValueError(message_text("regular.positive", source_locale="en", field="period_max"))
     if p_max < p_min:
-        raise ValueError("period_max must be >= period_min")
+        raise ValueError(message_text("regular.period_order", source_locale="en"))
     if not (np.isfinite(ppd) and ppd > 0.0):
-        raise ValueError("periods_per_decade must be > 0")
+        raise ValueError(message_text("regular.positive", source_locale="en", field="periods_per_decade"))
 
     if np.isclose(p_min, p_max, rtol=1e-12, atol=1e-12):
         return np.array([p_min], dtype=float)
@@ -1876,13 +1876,13 @@ def _interpolate_regular_surface_to_grid(
     qy = np.asarray(query_y, dtype=float)
 
     if x_arr.ndim != 1 or y_arr.ndim != 1:
-        raise ValueError("Topography axes must be one-dimensional")
+        raise ValueError(message_text("regular.topo_axes_1d", source_locale="en"))
     if x_arr.size < 2 or y_arr.size < 2:
-        raise ValueError("Topography grid must have at least two nodes along each axis")
+        raise ValueError(message_text("regular.topo_axes_nodes", source_locale="en"))
     if z_arr.shape != (y_arr.size, x_arr.size):
-        raise ValueError("Topography z_grid shape does not match x/y axes")
+        raise ValueError(message_text("regular.topo_grid_shape", source_locale="en"))
     if not np.all(np.diff(x_arr) > 0.0) or not np.all(np.diff(y_arr) > 0.0):
-        raise ValueError("Topography axes must be strictly increasing")
+        raise ValueError(message_text("regular.topo_axes_increasing", source_locale="en"))
 
     clipped_qx = np.clip(qx, x_arr[0], x_arr[-1])
     clipped_qy = np.clip(qy, y_arr[0], y_arr[-1])
@@ -2478,26 +2478,26 @@ def build_modem_ws_model_from_stations(
     air/ocean resistivities are written into ``res_model``.
     """
     if not stations:
-        raise ValueError("No stations available for model generation")
+        raise ValueError(message_text("regular.mesh_no_stations", source_locale="en"))
     if core_cell_size_x <= 0:
-        raise ValueError("core_cell_size_x must be > 0")
+        raise ValueError(message_text("regular.positive", source_locale="en", field="core_cell_size_x"))
     if core_cell_size_y <= 0:
-        raise ValueError("core_cell_size_y must be > 0")
+        raise ValueError(message_text("regular.positive", source_locale="en", field="core_cell_size_y"))
     if initial_resistivity <= 0:
-        raise ValueError("initial_resistivity must be > 0")
+        raise ValueError(message_text("regular.positive", source_locale="en", field="initial_resistivity"))
     if core_margin_cells < 0:
-        raise ValueError("core_margin_cells must be >= 0")
+        raise ValueError(message_text("regular.nonnegative", source_locale="en", field="core_margin_cells"))
     if air_resistivity <= 0:
-        raise ValueError("air_resistivity must be > 0")
+        raise ValueError(message_text("regular.positive", source_locale="en", field="air_resistivity"))
     air_resistivity = max(float(air_resistivity), 1e8)
     if ocean_resistivity <= 0:
-        raise ValueError("ocean_resistivity must be > 0")
+        raise ValueError(message_text("regular.positive", source_locale="en", field="ocean_resistivity"))
     ocean_mode_normalized = str(ocean_mode or "sea").strip().lower()
     if ocean_mode_normalized not in {"none", "sea"}:
-        raise ValueError("ocean_mode must be 'none' or 'sea'")
+        raise ValueError(message_text("regular.invalid_ocean_mode", source_locale="en"))
     ocean_fix_threshold = float(ocean_fix_threshold)
     if not 0.0 <= ocean_fix_threshold <= 1.0:
-        raise ValueError("ocean_fix_threshold must be between 0 and 1")
+        raise ValueError(message_text("regular.ocean_threshold_range", source_locale="en"))
 
     # Keep core cell sizes integer-like (meters), matching common ModEM meshes.
     core_cell_size_x = max(1.0, float(np.around(float(core_cell_size_x), decimals=0)))
@@ -2595,6 +2595,7 @@ def build_modem_ws_model_from_stations(
                         "center_lon": center_lon_value,
                         "model_epsg": geo_epsg,
                         "warning": geo_projection.get("warning", ""),
+                        "warning_source": geo_projection.get("warning_source"),
                     }
                 )
             except (TypeError, ValueError, RuntimeError):
@@ -2614,7 +2615,7 @@ def build_modem_ws_model_from_stations(
     lat0 = float(projection.get("center_lat", np.nan))
     lon0 = float(projection.get("center_lon", np.nan))
     if x_local.size == 0 or y_local.size == 0:
-        raise ValueError("No valid projected station coordinates")
+        raise ValueError(message_text("regular.invalid_projected_stations", source_locale="en"))
     x_min, x_max = float(np.nanmin(x_local)), float(np.nanmax(x_local))
     y_min, y_max = float(np.nanmin(y_local)), float(np.nanmax(y_local))
 
@@ -2688,7 +2689,7 @@ def build_modem_ws_model_from_stations(
     )
     vertical_count_effective = int(sum(int(block["count"]) for block in vertical_blocks_norm))
     if vertical_count_effective <= 0:
-        raise ValueError("vertical_count must be > 0")
+        raise ValueError(message_text("regular.positive", source_locale="en", field="vertical_count"))
     dz = _make_geometric_series_blocks(
         blocks=vertical_blocks_norm,
         first=float(vertical_first),
@@ -2755,9 +2756,9 @@ def build_modem_ws_model_from_stations(
         surface_y = np.asarray(topography.get("y_values", []), dtype=float)
         surface_z = np.asarray(topography.get("z_grid", []), dtype=float)
         if surface_x.size < 2 or surface_y.size < 2:
-            raise ValueError("Topography grid must contain at least 2 x-values and 2 y-values")
+            raise ValueError(message_text("regular.topo_too_small", source_locale="en"))
         if surface_z.shape != (surface_y.size, surface_x.size):
-            raise ValueError("Topography z_grid shape does not match x/y axes")
+            raise ValueError(message_text("regular.topo_grid_shape", source_locale="en"))
 
         topography_meta = topography.get("meta", {})
         if not isinstance(topography_meta, dict):
@@ -2828,7 +2829,7 @@ def build_modem_ws_model_from_stations(
                     "y_edges": _cell_edges_from_origin(origin_y, dy),
                 }
             elif sampling_mode != "bilinear":
-                raise ValueError("topography_sampling_mode must be 'bilinear' or 'adaptive'")
+                raise ValueError(message_text("regular.invalid_sampling_mode", source_locale="en"))
             sampled_surfaces, topography_clipped_cells = _sample_scattered_surfaces_to_grid(
                 surface_east - topography_center_east,
                 surface_north - topography_center_north,
@@ -2869,7 +2870,7 @@ def build_modem_ws_model_from_stations(
                 model_y_centers,
             )
         else:
-            raise ValueError("topography_sampling_mode must be 'bilinear' or 'adaptive'")
+            raise ValueError(message_text("regular.invalid_sampling_mode", source_locale="en"))
         core_x_start = int(pad_x.size)
         core_x_stop = int(pad_x.size + core_nx)
         core_y_start = int(pad_y.size)
@@ -3154,7 +3155,9 @@ def build_modem_ws_model_from_stations(
         "center_north": float(projection.get("center_north", np.nan)),
         "projection_epsg": projection.get("model_epsg"),
         "projection_method": projection.get("method", "utm"),
-        "projection_warning": projection.get("warning", ""),
+        "projection_warning": MessageText(
+            projection.get("warning_source") or projection.get("warning", ""), source_locale="en",
+        ),
         "projection_zone_counts": projection.get("zone_counts", {}),
         "projection_mixed_zones": projection.get("mixed_zones", False),
         "core_nx": core_nx,
@@ -3323,11 +3326,11 @@ def modem_ws_model_to_string(
     res_model = np.asarray(res_model, dtype=float)
 
     if res_model.ndim != 3:
-        raise ValueError("res_model must have shape (nz, ny, nx)")
+        raise ValueError(message_text("regular.model_res_shape", source_locale="en"))
 
     nz, ny, nx = res_model.shape
     if dx.size != nx or dy.size != ny or dz.size != nz:
-        raise ValueError("dx/dy/dz sizes must match res_model dimensions")
+        raise ValueError(message_text("regular.model_res_dimensions", source_locale="en"))
 
     lines: List[str] = []
     lines.append(_format_modem_model_metadata_comment(metadata) or comment)
@@ -3371,17 +3374,17 @@ def modem_covariance_to_string(
     - second horizontal axis (Y) -> east
     """
     if nx <= 0 or ny <= 0 or nz <= 0:
-        raise ValueError("Covariance dimensions must be positive")
+        raise ValueError(message_text("regular.cov_positive_dimensions", source_locale="en"))
 
     smoothing_xy = float(smoothing_horizontal)
     smoothing_z = float(smoothing_vertical)
     n_smooth = int(smoothing_iterations)
     if not np.isfinite(smoothing_xy) or smoothing_xy < 0.0:
-        raise ValueError("smoothing_horizontal must be >= 0")
+        raise ValueError(message_text("regular.nonnegative", source_locale="en", field="smoothing_horizontal"))
     if not np.isfinite(smoothing_z) or smoothing_z < 0.0:
-        raise ValueError("smoothing_vertical must be >= 0")
+        raise ValueError(message_text("regular.nonnegative", source_locale="en", field="smoothing_vertical"))
     if n_smooth < 0:
-        raise ValueError("smoothing_iterations must be >= 0")
+        raise ValueError(message_text("regular.nonnegative", source_locale="en", field="smoothing_iterations"))
 
     def _format_repeated_values(value: float, count: int) -> list[str]:
         values = [f"{value:.6g}" for _ in range(count)]
@@ -3424,7 +3427,7 @@ def modem_covariance_to_string(
     if mask_model is not None:
         mask_arr = np.asarray(mask_model, dtype=int)
         if mask_arr.shape != (nz, ny, nx):
-            raise ValueError("mask_model shape must match (nz, ny, nx)")
+            raise ValueError(message_text("regular.cov_mask_shape", source_locale="en"))
         for layer_index in range(nz):
             lines.append(f"{layer_index + 1} {layer_index + 1}")
             # COV blocks are transposed relative to WS layer rows:
@@ -3614,7 +3617,7 @@ def _normalize_impedance_export_mode(mode: Optional[str]) -> str:
         "none": "none",
     }
     if normalized not in alias_map:
-        raise ValueError(f"Unsupported impedance export mode: {mode}")
+        raise ValueError(message_text("regular.invalid_impedance_mode", source_locale="en", mode=mode))
     return alias_map[normalized]
 
 
@@ -3682,18 +3685,20 @@ def _validate_modem_station_groups(
                 f"x={s.x!r}, y={s.y!r}, z={s.z!r}, lat={s.lat!r}, lon={s.lon!r})"
                 for s in sources
             )
-            raise ValueError(f"Ambiguous ModEM station key {key!r}: {reason}; {details}")
+            raise ValueError(message_text(
+                "regular.dat_ambiguous_station", source_locale="en", key_name=key, reason=reason, details=details,
+            ))
 
         coordinates = [(s.x, s.y, s.z, s.lat, s.lon) for s in sources]
         if not all(np.all(np.isfinite(c)) for c in coordinates):
-            conflict("cannot confirm coordinates for merging")
+            conflict(message_text("regular.dat_merge_unverified_coords", source_locale="en"))
         if any(c != coordinates[0] for c in coordinates[1:]):
-            conflict("different source coordinates")
+            conflict(message_text("regular.dat_merge_source_coords", source_locale="en"))
         if any(Path(s.source_name or "").suffix.lower() == ".edi" for s in sources):
             # The EDI loader also uses zero for a missing individual lat/lon.
             if not all(-90 <= s.lat <= 90 and -180 <= s.lon <= 180
                        and s.lat != 0 and s.lon != 0 for s in sources):
-                conflict("cannot confirm EDI geography for merging")
+                conflict(message_text("regular.dat_merge_edi_geography", source_locale="en"))
 
         original_observations = {}
         for source in sources:
@@ -3706,7 +3711,8 @@ def _validate_modem_station_groups(
                     observation_key = (frequency.period, component.value)
                     if (observation_key in original_observations
                             and original_observations[observation_key] != observation):
-                        conflict(f"conflicting source observations at {observation_key!r}")
+                        conflict(message_text("regular.dat_merge_source_observations", source_locale="en",
+                                              observation=repr(observation_key)))
                     original_observations[observation_key] = observation
 
         # Follow the reader's period grouping and actual serialized values/errors.
@@ -3721,7 +3727,7 @@ def _validate_modem_station_groups(
                 )
                 coords = tuple(parsed[name] for name in ("x", "y", "z", "lat", "lon"))
                 if serialized_coordinates is not None and coords != serialized_coordinates:
-                    conflict("different serialized coordinates")
+                    conflict(message_text("regular.dat_merge_serialized_coords", source_locale="en"))
                 serialized_coordinates = coords
                 period = parsed["period"]
                 observations = next((items for p, items in periods if abs(p - period) < 1e-10), None)
@@ -3731,7 +3737,8 @@ def _validate_modem_station_groups(
                 component = parsed["component_str"]
                 observation = tuple(parsed[name] for name in ("real_val", "imag_val", "error_val"))
                 if component in observations and observations[component] != observation:
-                    conflict(f"conflicting serialized {component} observations at period {period!r}")
+                    conflict(message_text("regular.dat_merge_serialized_observations", source_locale="en",
+                                          component=component, period=period))
                 observations[component] = observation
 
 
@@ -3781,7 +3788,7 @@ def build_modem_data_from_stations(
     component_error_overrides: Optional[Dict[str, Dict[str, Optional[float]]]] = None,
 ) -> Dict[str, Any]:
     if not stations:
-        raise ValueError("No stations available for .dat generation")
+        raise ValueError(message_text("regular.dat_stations_empty", source_locale="en"))
 
     error_policy = resolve_error_policy(
         impedance_error_value, impedance_error_ceil_value,
@@ -3792,9 +3799,9 @@ def build_modem_data_from_stations(
     tipper_error_default = float(tipper_default_error)
     magnetic_error_default = float(magnetic_default_error)
     if tipper_error_default <= 0:
-        raise ValueError("tipper_default_error must be > 0")
+        raise ValueError(message_text("regular.positive", source_locale="en", field="tipper_default_error"))
     if magnetic_error_default <= 0:
-        raise ValueError("magnetic_default_error must be > 0")
+        raise ValueError(message_text("regular.positive", source_locale="en", field="magnetic_default_error"))
     normalized_wave_sign_impedance = _normalize_wave_sign(wave_sign_impedance) or "+"
     normalized_wave_sign_tipper = _normalize_wave_sign(wave_sign_tipper) or "+"
     normalized_wave_sign_magnetic = _normalize_wave_sign(wave_sign_magnetic) or "+"
@@ -3807,24 +3814,24 @@ def build_modem_data_from_stations(
     mesh_water_depth_arr = None
     if bool(center_stations_to_mesh_cells) or bool(project_stations_on_topography):
         if mesh_dx is None or mesh_dy is None or mesh_dz is None or mesh_origin is None:
-            raise ValueError("Mesh geometry is required for topo-aware .dat generation")
+            raise ValueError(message_text("regular.dat_mesh_required", source_locale="en"))
         if mesh_res_model is None:
-            raise ValueError("mesh_res_model is required for topo-aware .dat generation")
+            raise ValueError(message_text("regular.dat_model_required", source_locale="en"))
 
         mesh_dx_arr = np.asarray(mesh_dx, dtype=float)
         mesh_dy_arr = np.asarray(mesh_dy, dtype=float)
         mesh_dz_arr = np.asarray(mesh_dz, dtype=float)
         mesh_res_arr = np.asarray(mesh_res_model, dtype=float)
         if mesh_res_arr.shape != (mesh_dz_arr.size, mesh_dy_arr.size, mesh_dx_arr.size):
-            raise ValueError("mesh_res_model shape must match mesh dimensions")
+            raise ValueError(message_text("regular.dat_mesh_shape", source_locale="en"))
         if mesh_covariance_mask is not None:
             mesh_covariance_arr = np.asarray(mesh_covariance_mask, dtype=int)
             if mesh_covariance_arr.shape != mesh_res_arr.shape:
-                raise ValueError("mesh_covariance_mask shape must match mesh dimensions")
+                raise ValueError(message_text("regular.dat_cov_shape", source_locale="en"))
         if mesh_water_depth_grid is not None:
             mesh_water_depth_arr = np.asarray(mesh_water_depth_grid, dtype=float)
             if mesh_water_depth_arr.shape != (mesh_dy_arr.size, mesh_dx_arr.size):
-                raise ValueError("mesh_water_depth_grid shape must match horizontal mesh dimensions")
+                raise ValueError(message_text("regular.dat_water_shape", source_locale="en"))
 
         mesh_x_edges = _cell_edges_from_origin(float(mesh_origin[0]), mesh_dx_arr)
         mesh_y_edges = _cell_edges_from_origin(float(mesh_origin[1]), mesh_dy_arr)
@@ -3837,7 +3844,7 @@ def build_modem_data_from_stations(
         include_magnetic=bool(include_magnetic),
     )
     if not block_configs:
-        raise ValueError("No ModEM data blocks selected for export")
+        raise ValueError(message_text("regular.dat_blocks_empty", source_locale="en"))
 
     selected_component_defs: Dict[str, Tuple[str, str, Component]] = {}
     for block in block_configs:
@@ -3862,7 +3869,7 @@ def build_modem_data_from_stations(
         max_station_periods = max(max_station_periods, len(station_periods))
 
     if not all_periods:
-        raise ValueError("No selected-component periods found in stations")
+        raise ValueError(message_text("regular.dat_periods_empty", source_locale="en"))
 
     all_periods_arr = np.asarray(sorted(set(all_periods)), dtype=float)
     if use_edi_periods:
@@ -3875,7 +3882,7 @@ def build_modem_data_from_stations(
                 dtype=float,
             )
             if target_periods.size == 0:
-                raise ValueError("target_periods is empty after validation")
+                raise ValueError(message_text("regular.dat_target_empty", source_locale="en"))
         else:
             p_min = float(period_min) if period_min is not None else float(np.nanmin(all_periods_arr))
             p_max = float(period_max) if period_max is not None else float(np.nanmax(all_periods_arr))
@@ -3888,13 +3895,13 @@ def build_modem_data_from_stations(
             else:
                 p_count = int(period_count) if period_count is not None else int(max_station_periods)
                 if p_count <= 0:
-                    raise ValueError("period_count must be > 0")
+                    raise ValueError(message_text("regular.positive", source_locale="en", field="period_count"))
                 if not (np.isfinite(p_min) and p_min > 0.0):
-                    raise ValueError("period_min must be > 0")
+                    raise ValueError(message_text("regular.positive", source_locale="en", field="period_min"))
                 if not (np.isfinite(p_max) and p_max > 0.0):
-                    raise ValueError("period_max must be > 0")
+                    raise ValueError(message_text("regular.positive", source_locale="en", field="period_max"))
                 if p_max < p_min:
-                    raise ValueError("period_max must be >= period_min")
+                    raise ValueError(message_text("regular.period_order", source_locale="en"))
 
                 if p_count == 1 or np.isclose(p_min, p_max):
                     target_periods = np.array([p_min], dtype=float)
@@ -3951,6 +3958,7 @@ def build_modem_data_from_stations(
                         "center_lon": float(geo_projection.get("center_lon", np.nan)),
                         "model_epsg": geo_projection.get("model_epsg"),
                         "warning": geo_projection.get("warning", projection["warning"]),
+                        "warning_source": geo_projection.get("warning_source"),
                     }
                 )
                 xy_reference_frame = _station_xy_reference_frame(
@@ -4349,7 +4357,7 @@ def build_modem_data_from_stations(
 
     non_empty_blocks = [block for block in block_configs if block_rows[block["name"]]]
     if not non_empty_blocks:
-        raise ValueError("No valid rows to write into ModEM .dat")
+        raise ValueError(message_text("regular.dat_rows_empty", source_locale="en"))
 
     for block in non_empty_blocks:
         block_rows[block["name"]].sort(
@@ -4413,11 +4421,10 @@ def build_modem_data_from_stations(
             name = str(row["station"])
             if len(name.split()) != 1 or name.splitlines() != [name]:
                 source = row["source_station"]
-                raise ValueError(
-                    f"Invalid ModEM station key from {name!r}: expected one token; "
-                    f"source={source.source_name!r}, x={source.x!r}, y={source.y!r}, "
-                    f"lat={source.lat!r}, lon={source.lon!r}"
-                )
+                raise ValueError(message_text(
+                    "regular.dat_invalid_station_key", source_locale="en", name=name, source=source.source_name,
+                    x=source.x, y=source.y, lat=source.lat, lon=source.lon,
+                ))
             if block["kind"] == "magnetic":
                 text_lines.append(
                     f"{row['period']:<12.5e} "
@@ -4463,38 +4470,36 @@ def build_modem_data_from_stations(
     text = "\n".join(text_lines) + "\n"
     warning_parts: List[str] = []
     if projection.get("warning"):
-        warning_parts.append(str(projection["warning"]))
+        warning_parts.append(MessageText(projection.get("warning_source") or projection["warning"], source_locale="en"))
     if skipped_invalid_coords > 0:
         warning_parts.append(
-            f"Пропущено станций с невалидными координатами: {skipped_invalid_coords}"
+            message_text("regular.dat_skipped_coordinates", count=skipped_invalid_coords)
         )
     if fallback_remote_reference_used > 0:
         warning_parts.append(
-            "Для магнитного тензора использована резервная базовая станция "
-            f"{fallback_remote_reference_name or 'REMOTE'} "
-            f"для {fallback_remote_reference_used} станций"
+            message_text("regular.dat_fallback_reference", name=fallback_remote_reference_name or "REMOTE",
+                         count=fallback_remote_reference_used)
         )
     if missing_remote_reference > 0 and any(block["kind"] == "magnetic" for block in block_configs):
         warning_parts.append(
-            "Пропущены координаты базовой станции для магнитного тензора "
-            f"у {missing_remote_reference} станций"
+            message_text("regular.dat_missing_reference", count=missing_remote_reference)
         )
     if centered_station_count > 0:
         warning_parts.append(
-            f"Topo-aware .dat: stations centered to mesh cells: {centered_station_count}"
+            message_text("regular.dat_centered_stations", source_locale="en", count=centered_station_count)
         )
     if projected_station_count > 0:
         warning_parts.append(
-            f"Topo-aware .dat: stations projected to model topography: {projected_station_count}"
+            message_text("regular.dat_projected_stations", source_locale="en", count=projected_station_count)
         )
     if water_station_names:
         warning_parts.append(
-            "Станции в области воды: " + ", ".join(sorted(water_station_names))
+            message_text("regular.dat_water_stations", names=", ".join(sorted(water_station_names)))
         )
 
     for block in block_configs:
         if not block_rows[block["name"]]:
-            warning_parts.append(f"No rows written for block: {block['name']}")
+            warning_parts.append(message_text("regular.dat_block_empty", source_locale="en", block=block["name"]))
 
     return {
         "text": text,
@@ -4505,6 +4510,7 @@ def build_modem_data_from_stations(
         "projection_epsg": projection.get("model_epsg"),
         "projection_method": projection.get("method", "utm"),
         "warning": " | ".join(warning_parts),
+        "warning_source": join_messages(warning_parts, " | ").source,
         "used_edi_periods": bool(use_edi_periods),
         "target_periods": np.asarray(target_periods, dtype=float),
         "blocks": [block["name"] for block in non_empty_blocks],

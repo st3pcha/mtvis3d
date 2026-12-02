@@ -173,10 +173,10 @@ def message(key: str, **params: Any) -> dict[str, Any]:
 
 
 class MessageText(str):
-    """Keep the RU string API of parsers/builders and an explicit UI binding."""
+    """Keep the existing string API of parsers/builders and an explicit UI binding."""
 
-    def __new__(cls, source: Any) -> "MessageText":
-        value = super().__new__(cls, render_message(source, "ru"))
+    def __new__(cls, source: Any, source_locale: str = "ru") -> "MessageText":
+        value = super().__new__(cls, render_message(source, source_locale))
         value.source = source
         return value
 
@@ -194,8 +194,8 @@ def message_source(value: Any) -> Any:
     return value
 
 
-def message_text(key: str, **params: Any) -> MessageText:
-    return MessageText(message(key, **params))
+def message_text(key: str, *, source_locale: str = "ru", **params: Any) -> MessageText:
+    return MessageText(message(key, **params), source_locale)
 
 
 def join_messages(values: Iterable[Any], separator: str = "\n") -> MessageText:
