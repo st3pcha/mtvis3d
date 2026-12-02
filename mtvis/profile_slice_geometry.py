@@ -9,6 +9,7 @@ import numpy as np
 import vtk
 from vtk.util.numpy_support import numpy_to_vtk, vtk_to_numpy
 
+from mtvis.i18n import message_text
 from mtvis.vtk_render import AIR_RESISTIVITY_MIN
 
 
@@ -95,13 +96,13 @@ def _vtk_identity(value: Any) -> str:
 def _resistivity_array(dataset) -> Any:
     array = dataset.GetCellData().GetArray("resistivity")
     if array is None or array.GetNumberOfTuples() != dataset.GetNumberOfCells():
-        raise ValueError("Unstructured cell-data resistivity was not found")
+        raise ValueError(message_text("sections.cell_resistivity", source_locale="en"))
     return array
 
 
 def _dataset_cache_key(dataset) -> tuple[Any, ...]:
     if dataset is None or not dataset.IsA("vtkUnstructuredGrid"):
-        raise ValueError("Canonical profile slicing requires vtkUnstructuredGrid")
+        raise ValueError(message_text("sections.profile_grid_required", source_locale="en"))
     resistivity = _resistivity_array(dataset)
     points = dataset.GetPoints()
     cells = dataset.GetCells()
@@ -125,7 +126,7 @@ def _cell_type(dataset) -> int:
     dataset.GetCellTypes(cell_types)
     values = [cell_types.GetCellType(index) for index in range(cell_types.GetNumberOfTypes())]
     if values not in ([vtk.VTK_TETRA], [vtk.VTK_HEXAHEDRON]):
-        raise ValueError("Canonical profile slicing requires homogeneous tetra or hexa cells")
+        raise ValueError(message_text("sections.profile_cell_types", source_locale="en"))
     return int(values[0])
 
 
@@ -174,11 +175,11 @@ def _prepare_dataset(dataset, dataset_key: tuple[Any, ...]) -> _CanonicalCache:
 def _normalize_profile(profile_vertices: Any) -> np.ndarray:
     profile = np.asarray(profile_vertices, dtype=float)
     if profile.ndim != 2 or profile.shape[1] != 2 or profile.shape[0] < 2:
-        raise ValueError("Profile must contain at least two XY vertices")
+        raise ValueError(message_text("sections.profile_vertices", source_locale="en"))
     if not np.all(np.isfinite(profile)):
-        raise ValueError("Profile vertices must be finite")
+        raise ValueError(message_text("sections.profile_finite", source_locale="en"))
     if np.any(np.linalg.norm(np.diff(profile, axis=0), axis=1) <= 0.0):
-        raise ValueError("Profile contains a zero-length segment")
+        raise ValueError(message_text("sections.profile_zero_segment", source_locale="en"))
     return np.ascontiguousarray(profile)
 
 
@@ -359,7 +360,7 @@ def _cell_points(state: _CanonicalCache, cell_ids: list[int]) -> np.ndarray:
     starts = state.offsets[ids]
     sizes = state.offsets[ids + 1] - starts
     if not np.all(sizes == point_count):
-        raise ValueError("Unexpected cell connectivity in homogeneous grid")
+        raise ValueError(message_text("sections.profile_connectivity", source_locale="en"))
     connectivity_indices = starts[:, None] + np.arange(point_count)
     return state.points[state.connectivity[connectivity_indices]]
 
@@ -461,7 +462,7 @@ def _cutter_fragments(
     output = cutter.GetOutput()
     source_ids = output.GetCellData().GetArray("source_cell_id")
     if source_ids is None:
-        raise RuntimeError("vtkCutter did not preserve source_cell_id")
+        raise RuntimeError(message_text("sections.profile_cut_id_missing", source_locale="en"))
 
     fragments = []
     for output_id in range(output.GetNumberOfCells()):
@@ -470,7 +471,7 @@ def _cutter_fragments(
             continue
         source_cell_id = int(round(source_ids.GetTuple1(output_id)))
         if not 0 <= source_cell_id < state.resistivity.size:
-            raise RuntimeError("vtkCutter produced an invalid source_cell_id")
+            raise RuntimeError(message_text("sections.profile_cut_id_invalid", source_locale="en"))
         points = np.asarray(
             [cell.GetPoints().GetPoint(index) for index in range(cell.GetNumberOfPoints())]
         )
@@ -687,7 +688,7 @@ def clip_canonical_profile_slice_to_depth(
 ) -> CanonicalProfileSlice:
     depth = float(max_depth)
     if not np.isfinite(depth):
-        raise ValueError("Maximum depth must be finite")
+        raise ValueError(message_text("sections.depth_finite", source_locale="en"))
     z_range = canonical.diagnostics.get("z_range", (0.0, depth))
     scale = max(abs(float(z_range[0])), abs(float(z_range[1])), 1.0)
     tolerance = max(scale * 1.0e-11, 1.0e-10)
@@ -937,7 +938,7 @@ def rasterize_canonical_profile_slice(
 ) -> CanonicalProfileRaster:
     bounds = np.asarray([s_min, s_max, z_min, z_max], dtype=float)
     if not np.all(np.isfinite(bounds)) or s_min >= s_max or z_min >= z_max:
-        raise ValueError("Display bounds must be finite and increasing")
+        raise ValueError(message_text("sections.view_bounds", source_locale="en"))
     if (
         not isinstance(width_px, (int, np.integer))
         or not isinstance(height_px, (int, np.integer))
@@ -946,7 +947,7 @@ def rasterize_canonical_profile_slice(
         or width_px <= 0
         or height_px <= 0
     ):
-        raise ValueError("Display raster dimensions must be positive integers")
+        raise ValueError(message_text("sections.raster_dimensions", source_locale="en"))
     width = int(width_px)
     height = int(height_px)
     pixel_width = (float(s_max) - float(s_min)) / width

@@ -33,11 +33,13 @@
     }
 
     const curveGraph = "observed-curves-graph";
+    const sectionGraphs = ["profile-selection-graph", "profile-heatmap-graph", "pseudo-section-graph"];
     const curveOptionMessages = "observed-curves-station-option-messages";
     const curveSelectors = ["observed-curves-station-select", "observed-curves-station-multiselect"];
     const plotlyLocale = language => language === "en" ? "en-US" : "ru";
     const assignment = (location, value) => ({operation: "Assign", location, params: {value}});
     const patch = operations => ({__dash_patch_update: "__dash_patch_update", operations});
+    let clientMessages = {};
 
     function currentLanguage(getLayout) {
         return getLayout("ui-language")?.props?.value === "en" ? "en" : "ru";
@@ -64,7 +66,8 @@
     }
 
     window.mtvisLocalization = {
-        prepareLayout(layout, labels, directGraphs = []) {
+        prepareLayout(layout, labels, directGraphs = [], messages = {}) {
+            clientMessages = messages;
             // Dash 4.1 runs layout_post before its own persistence pass. Read
             // the same saved edit here without changing the selector's default.
             let saved;
@@ -73,7 +76,9 @@
             } catch {
                 return;
             }
-            if (!Array.isArray(saved) || saved[0] !== "en" || saved[1] !== "ru") return;
+            const language = Array.isArray(saved) && saved[0] === "en" && saved[1] === "ru" ? "en" : "ru";
+            if (typeof document !== "undefined") document.documentElement.lang = language;
+            if (language === "ru") return;
             visit(layout, props => {
                 Object.assign(props, labels[props.id]);
                 presentText(props, props, "en");
@@ -91,7 +96,9 @@
                 visit(response?.[id]?.children, props => {
                     presentText(props, props, language);
                     presentFigure(props.figure, language);
-                    if (props.id === curveGraph && props.config) props.config.locale = plotlyLocale(language);
+                    if ((props.id === curveGraph || sectionGraphs.includes(props.id)) && props.config) {
+                        props.config.locale = plotlyLocale(language);
+                    }
                 });
             }
             const messages = response?.[curveOptionMessages]?.data;
@@ -114,6 +121,27 @@
             const getLayout = window.dash_component_api.getLayout;
             const language = currentLanguage(getLayout);
             for (const id of graphIds) updateGraphText(getLayout(id)?.props, language);
+        },
+
+        formatClientMessage(source, locale = currentLanguage(window.dash_component_api.getLayout)) {
+            const template = (clientMessages[locale] || clientMessages.ru)?.[source?.key] || "";
+            return template.replace(/\{(\w+)\}/g, (_, field) => String(source.params[field]));
+        },
+
+        updateSectionChrome() {
+            if (typeof document === "undefined") return;
+            const getLayout = window.dash_component_api.getLayout;
+            const language = currentLanguage(getLayout);
+            document.documentElement.lang = language;
+            const locale = plotlyLocale(language);
+            for (const id of sectionGraphs) {
+                if (!document.getElementById(id)) continue;
+                const config = getLayout(id)?.props?.config;
+                if (config && config.locale !== locale) {
+                    window.dash_clientside.set_props(id, {config: patch([assignment(["locale"], locale)])});
+                }
+            }
+            window.mtvisRefreshSliceFitNote?.();
         },
 
         updateNrmsFigures(graphIds) {

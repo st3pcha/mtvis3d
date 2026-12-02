@@ -44,8 +44,8 @@ Local machine paths:
 
 ## Important Architecture Differences
 
-- в этом проекте topo input принят как regular `XYZ`,
-  а не как обязательный `ArcGIS ASCII grid`
+- текущие поддерживаемые форматы и обработка рельефа описаны в
+  [спецификации ModEM](FEATURE_SPEC_MODEM_TOPOGRAPHY.md)
 - текущий проект строится вокруг Dash callbacks и своих data structures
 - `model-building` в проекте собирает outputs через текущий UI/export flow,
   а не через архитектуру `mtpy`

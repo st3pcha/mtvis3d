@@ -51,7 +51,16 @@ def test_selector_and_registered_outputs_are_text_only(application):
     dependencies = app.server.test_client().get("/_dash-dependencies").get_json()
     assert len({item["output"] for item in dependencies}) == len(dependencies)
     consumers = [item for item in dependencies if {"id": "ui-language", "property": "value"} in item["inputs"]]
-    assert len(consumers) == 11
+    status_ids = {"vtk-png-export-status", "inversion-rms-map-png-status", "inversion-rms-side-png-status",
+                  "nlcg-log-png-status", "misfit-history-png-status", "observed-curves-png-status"}
+    png_consumers = {item["output"].removesuffix(".children"): item for item in consumers
+                     if item["output"].removesuffix(".children") in status_ids}
+    assert png_consumers.keys() == status_ids
+    assert len(consumers) == 11 + len(status_ids)
+    for status_id, spec in png_consumers.items():
+        source_id = "vtk-png-source" if status_id == "vtk-png-export-status" else status_id.replace("-status", "-source")
+        assert spec["inputs"] == [{"id": source_id, "property": "data"}, {"id": "ui-language", "property": "value"}]
+        assert spec["clientside_function"] and not spec["state"]
     consumers = [item for item in consumers if "tab-model-building-label.children" in item["output"]]
     assert len(consumers) == 1
     assert not consumers[0]["prevent_initial_call"]

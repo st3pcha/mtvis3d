@@ -33,7 +33,7 @@ matplotlib.use("Agg")
 setup_logging()
 logger = get_logger(__name__)
 
-app = dash.Dash(__name__, title="MTvis3D", hooks=localization_hooks())
+app = dash.Dash(__name__, title="MTvis3D", update_title=None, hooks=localization_hooks())
 app.scripts.config.serve_locally = True
 app.css.config.serve_locally = True
 

@@ -80,9 +80,9 @@ Minimalism applies to how the solution is implemented, not to reducing the reque
 
 ## Project Memory and Context
 
-- Treat `docs/ai/REPO_MAP.md`, `docs/ai/DASH_CORE.md`, and `docs/ai/HANDOFF.md` as primary project memory.
+- Use [REPO_MAP.md](docs/ai/REPO_MAP.md) to find canonical documentation. Start with [DASH_CORE.md](docs/ai/DASH_CORE.md) for runtime architecture and [HANDOFF.md](docs/ai/HANDOFF.md) for current project status.
 - When present, use `docs/ai/ACTIVE_AREA.md` only if the task is clearly inside the current active subsystem or working zone. Do not update it for a narrow local fix unless subsystem, main file set, pipeline, risky zones, or open questions changed in a meaningful way.
-- For larger features, use and update `docs/ai/*.md` checkpoints instead of relying on long chat history.
+- For larger features, update the existing canonical specification and current status notes. Follow the [documentation policy](docs/ai/WORKFLOW_RULES.md#политика-документации).
 - Do not rescan the whole repository after context compression if the required scope is already described in `docs/ai/*.md`.
 - If more code context is required, identify the exact file, function, or class first.
 
@@ -197,14 +197,9 @@ Minimalism applies to how the solution is implemented, not to reducing the reque
 
 ## Checkpoint and Handoff Discipline
 
-- At the end of a major step, update the relevant `docs/ai/*.md` files instead of relying on chat memory.
-- Prefer short checkpoint summaries that record:
-  - what was implemented
-  - which files changed
-  - what remains unfinished
-  - risks or uncertainties
-  - the next minimal step
-- For large multi-step features, keep `docs/ai/FEATURE_SPEC_*.md` and `docs/ai/REFERENCE_*.md` aligned with the current implementation state.
+- At the end of a major step, replace superseded status in `HANDOFF.md` and close completed items in `ACTIVE_AREA.md`.
+- Keep durable contracts, rationale and scientifically relevant evidence in the existing canonical guides or specifications. Record inputs, parameters, versions and artifact locations needed to reproduce results.
+- Store historical audits, screenshots, temporary diagnostics and research-run outputs in the external archive described in [REPO_MAP.md](docs/ai/REPO_MAP.md#внешний-архив). Verify archived originals before removing repo copies. Keep files used by automatic checks in the repository.
 
 ## Internationalization requirements
 

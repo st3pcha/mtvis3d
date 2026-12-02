@@ -56,8 +56,8 @@ heatmaps, pseudo-sections, observed curves, profile/depth outputs.
 - `mtvis/dhexa_planner.py`
 
 Ответственность:
-экспорт в FEMTIC-совместимые структуры и преобразование существующей Regular
-resolution envelope в adaptive D-Hexa initial mesh + global CUBOIDS.
+экспорт в FEMTIC-совместимые структуры. D-Hexa строит собственную опорную
+геометрию, на её основе рассчитываются начальная сетка и глобальные CUBOIDS.
 
 ## Key Stable Files
 
@@ -75,11 +75,24 @@ resolution envelope в adaptive D-Hexa initial mesh + global CUBOIDS.
 12. `mtvis/mt_data_analysis.py`
 13. `mtvis/femtic_export.py`
 
-## Rule of Thumb
+## Документация
 
-- `REPO_MAP.md` отвечает только за стабильную верхнеуровневую карту.
-- Текущий topo-aware ModEM scope вынесен в:
-  `ACTIVE_AREA.md`,
-  `FEATURE_SPEC_MODEM_TOPOGRAPHY.md`,
-  `REFERENCE_MTPY_TOPOGRAPHY.md`,
-  `VALIDATION_MODEM_TOPOGRAPHY.md`.
+| Роль | Документы |
+|---|---|
+| Постоянные инструкции | [AGENTS.md](../../AGENTS.md), [порядок работы](WORKFLOW_RULES.md), [кодировка](ENCODING_RULES.md), [ограничения среды](ENVIRONMENT_LIMITS.md) |
+| Архитектура | [ядро Dash и визуализация](DASH_CORE.md), [Regular/D-Hexa и экспорт FEMTIC](DHEXA_BUILDER_CURRENT_LOGIC.md), [локализация](LOCALIZATION.md) |
+| Спецификации | [загрузка и смена набора](FEATURE_SPEC_DATA_LOADING.md), [обрезка FEMTIC](FEATURE_SPEC_FEMTIC_CLIP.md), [сходимость и история невязок](FEATURE_SPEC_MISFIT_HISTORY.md), [рельеф ModEM](FEATURE_SPEC_MODEM_TOPOGRAPHY.md) |
+| Внешний технический ориентир | [сопоставление с mtpy](REFERENCE_MTPY_TOPOGRAPHY.md) |
+| Текущее состояние | [HANDOFF.md](HANDOFF.md), [ACTIVE_AREA.md](ACTIVE_AREA.md) |
+| Локализация, данные и правила проверки | [инвентаризация](LOCALIZATION_MESSAGE_INVENTORY.md), [проверяемый JSON](localization_message_inventory.json), [проверка покрытия](../../tools/check_localization_coverage.py), [регрессии](../../tests/test_localization_message_coverage.py) |
+
+## Внешний архив
+
+Исторические материалы этой ревизии хранятся в
+`B:\Work\ModEM_read_output\mtvis3d_audit_archive`. В корне архива находятся
+оригиналы `HANDOFF.md`, `ACTIVE_AREA.md`, прежние спецификации
+`DHEXA_BUILDER_CURRENT_LOGIC.md` и `FEATURE_SPEC_DATA_LOADING.md`, отчёты
+по сходимости, D-Hexa и рельефу ModEM, а также `promts.txt` и
+`VIS_TAB_RENAMES.md`. Оригинал `LOCALIZATION_FINAL_AUDIT.md` лежит рядом
+с `localization_final_screenshots/`. Привязки исторических ссылок к
+исходникам относятся к исходному расположению и ревизии отчёта.

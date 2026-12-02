@@ -3,7 +3,7 @@ import math
 
 import numpy as np
 
-from mtvis.i18n import message
+from mtvis.i18n import message, message_text
 from mtvis.visualization_i18n import bound_text
 
 
@@ -3652,7 +3652,7 @@ def create_vtk_visualization(
             # Keep the slots mounted; see `_scene_slots`.
             scene_children=_scene_slots(None, [], None, [0.0, 0.0, 0.0]),
             status_children=[
-                html.P(bound_text(message("vis.status.error", error=str(e)), "vtk-error"), style={"color": "red"}),
+                html.P(bound_text(message("vis.status.error", error=e), "vtk-error"), style={"color": "red"}),
                 html.Pre(traceback.format_exc(), style={"fontSize": "10px"}),
             ]
         )
@@ -4061,7 +4061,7 @@ def clip_by_profile_pyvista(
     )
     cell_centers = np.asarray(pv.wrap(center_grid).cell_centers().points, dtype=float)
     if cell_centers.ndim != 2 or cell_centers.shape[0] == 0:
-        raise ValueError("No cell centers available for profile clipping")
+        raise ValueError(message_text("vis.clip_centres_missing", source_locale="en"))
 
     signed_offsets, chainages = _project_points_to_polyline_signed_offset(
         cell_centers[:, :2],
@@ -4079,7 +4079,7 @@ def clip_by_profile_pyvista(
     )
 
     if kept_indices.size == 0:
-        raise ValueError("Profile clipping removed all cells")
+        raise ValueError(message_text("vis.clip_all_cells", source_locale="en"))
 
     grid_clipped = grid.extract_cells(kept_indices)
 

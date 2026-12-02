@@ -2232,10 +2232,11 @@ def register_visualization_callbacks(
     # the white background around the model.
     app.clientside_callback(
         """
-        async function(nClicks, scaleValue, trimValue) {
+        function(nClicks, scaleValue, trimValue) {
             if (!nClicks) {
                 return window.dash_clientside.no_update;
             }
+            return (async () => {
             const findView = () => {
                 const element = document.getElementById(__SURFACE_ID__);
                 if (!element) {
@@ -2262,7 +2263,7 @@ def register_visualization_callbacks(
             const view = findView();
             const container = view && view.containerRef && view.containerRef.current;
             if (!container) {
-                return "3D-сцена не найдена";
+                return {key: "vis.png_no_scene"};
             }
             const glWindow = view.openglRenderWindow;
             const gl = glWindow.get3DContext();
@@ -2353,7 +2354,7 @@ def register_visualization_callbacks(
             }
             const blob = await new Promise((resolve) => output.toBlob(resolve, "image/png"));
             if (!blob) {
-                return "Не удалось сохранить PNG";
+                return {key: "vis.png_failure"};
             }
             const link = document.createElement("a");
             link.href = URL.createObjectURL(blob);
@@ -2362,10 +2363,14 @@ def register_visualization_callbacks(
             link.click();
             link.remove();
             window.setTimeout(() => URL.revokeObjectURL(link.href), 10000);
-            return `Сохранено: ${output.width}×${output.height} px`;
+            return {key: "vis.png_saved", params: {width: output.width, height: output.height}};
+            })().catch(error => {
+                console.error("VTK PNG export failed", error);
+                return {key: "vis.png_failure"};
+            });
         }
         """.replace("__SURFACE_ID__", f'"{MODEL_SURFACE_REPRESENTATION_ID}"'),
-        Output("vtk-png-export-status", "children"),
+        Output("vtk-png-source", "data"),
         Input("vtk-png-export-button", "n_clicks"),
         State("vtk-png-export-scale", "value"),
         State("vtk-png-export-trim", "value"),

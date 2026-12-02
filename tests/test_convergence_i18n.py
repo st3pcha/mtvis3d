@@ -190,7 +190,8 @@ def test_convergence_file_formats_modes_and_replacement(application, source, ext
         "Regularization<br>parameter, λ" if source == "modem" else "Damping coefficient"
     )
     summary, = _check_messages(application, response, "nlcg-log-section")
-    assert f"Files: 2, iterations: {2 if source == 'modem' else 4}" in summary
+    expected_count = "iterations: 2" if source == "modem" else "evaluations (including retries): 4"
+    assert f"Files: 2, {expected_count}" in summary
     rms_only = _log(application, {
         **two_files, ("nlcg-log-show-only-nrms", "checked"): True, ("nlcg-log-label-by-alpha", "checked"): True,
     })[LOG_ID]["figure"]
