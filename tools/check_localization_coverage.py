@@ -26,8 +26,11 @@ GUARDED_FILES = (
     "mtvis/assets/slice_figure_fit.js",
     "mtvis/app_runtime.py",
     "mtvis/callbacks/model_building_callbacks.py",
+    "mtvis/error_policy.py",
+    "mtvis/femtic_export.py",
     "mtvis/io_parsers.py",
     "mtvis/layout/main_layout.py",
+    "mtvis/model_building_helpers.py",
     "mtvis/plotly_views.py",
 )
 SCOPED_FUNCTIONS = {
@@ -38,10 +41,28 @@ SCOPED_FUNCTIONS = {
         "import_topography_xyz_callback", "process_regular_topography", "update_model_origin_geo_info",
         "update_dat_total_periods_label", "update_dhexa_preview_label", "update_model_building_map_from_preview",
         "update_ws_slice_figures", "empty_slices", "update_apparent_rho_figure", "empty_annotation",
+        "_run_make_dhexa_mesh_package", "_run_make_dhexa_mesh_package_once",
+        "topography_alignment_warning_text", "_air_overshoot_text", "topography_air_budget_text",
+        "ocean_diagnostic_messages", "_topography_relief_extremes_text", "_topography_air_info_children",
+        "_augment_topography_meta_with_model_coverage", "_topography_stats_children",
+        "update_ws_grid_info", "generate_ws_model_callback", "_prepare_femtic_package_inputs",
+        "generate_femtic_mesh_callback", "build_preview_model_store",
     },
-    "mtvis/io_parsers.py": {"project_stations_to_model_xy_m"},
+    "mtvis/femtic_export.py": {
+        "_positive_float", "build_femtic_rectangular_meshgen", "build_femtic_observe_data_from_stations",
+    },
+    "mtvis/io_parsers.py": {
+        "project_stations_to_model_xy_m", "make_log_period_grid", "build_modem_ws_model_from_stations",
+        "modem_ws_model_to_string", "modem_covariance_to_string", "build_modem_data_from_stations",
+        "_normalize_impedance_export_mode", "_validate_modem_station_groups", "conflict",
+    },
     "mtvis/layout/main_layout.py": {
         "_origin_controls", "_dhexa_physical_controls", "_data_configuration_panel", "_builder_graph_config",
+        "_vertical_grid_panel", "build_app_layout [Regular]",
+    },
+    "mtvis/model_building_helpers.py": {
+        "_make_air_block_editor_rows", "_make_padding_block_editor_rows",
+        "_require_positive_float", "_require_positive_int", "_require_nonnegative_int",
     },
     "mtvis/plotly_views.py": {
         "_topography_raster_trace", "create_empty_edi_map_figure", "create_empty_mesh_slice_figure",
@@ -54,7 +75,10 @@ SCOPED_FUNCTIONS = {
         "build_convergence_tab_layout", "convergence_hint",
     },
 }
-LOCALIZED = {"localized_p1", "localized_curves", "localized_nrms", "localized_convergence", "localized_builder"}
+LOCALIZED = {
+    "localized_p1", "localized_curves", "localized_nrms", "localized_convergence",
+    "localized_builder", "localized_regular",
+}
 CYRILLIC = re.compile("[А-Яа-яЁё]")
 
 
@@ -91,6 +115,16 @@ def source_messages(path: Path) -> list[dict]:
                 continue
             scope = next((parent.name for parent in chain
                           if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef))), "module")
+            if scope == "build_app_layout" and path.name == "main_layout.py" and any(
+                (ast.unparse(parent.func), keyword.arg, keyword.value.value) in (
+                    ("dmc.TabsPanel", "value", "regular"),
+                    ("html.Div", "id", "regular-export-controls"),
+                )
+                for parent in chain if isinstance(parent, ast.Call)
+                for keyword in parent.keywords
+                if isinstance(keyword.value, ast.Constant)
+            ):
+                scope = "build_app_layout [Regular]"
             text = ast.unparse(node) if isinstance(node, ast.JoinedStr) else node.value
             if "\n" in text and "function" in text:
                 values.extend((node.lineno + i, scope + " [JavaScript]", line.strip())

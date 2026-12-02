@@ -2,6 +2,8 @@
 
 from math import isfinite
 
+from mtvis.i18n import message_text
+
 
 ERROR_COMPONENTS = ("zxx", "zxy", "zyx", "zyy", "tx", "ty")
 
@@ -19,7 +21,7 @@ def component_error_overrides(values: tuple) -> dict:
     if not values:
         return {}
     if len(values) != 2 * len(ERROR_COMPONENTS):
-        raise ValueError("Expected twelve component error values")
+        raise ValueError(message_text("regular.error_policy_count", source_locale="en"))
     return {
         component: {"floor": values[2 * i], "ceil": values[2 * i + 1]}
         for i, component in enumerate(ERROR_COMPONENTS)
@@ -30,13 +32,13 @@ def _positive_number(value, name: str, *, optional: bool = False) -> float | Non
     if value is None or value == "":
         if optional:
             return None
-        raise ValueError(f"{name} must be finite and > 0")
+        raise ValueError(message_text("regular.error_policy_positive", source_locale="en", field=name))
     try:
         number = float(value)
     except (TypeError, ValueError) as error:
-        raise ValueError(f"{name} must be finite and > 0") from error
+        raise ValueError(message_text("regular.error_policy_positive", source_locale="en", field=name)) from error
     if not isfinite(number) or number <= 0:
-        raise ValueError(f"{name} must be finite and > 0")
+        raise ValueError(message_text("regular.error_policy_positive", source_locale="en", field=name))
     return number
 
 

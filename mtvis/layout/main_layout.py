@@ -443,7 +443,7 @@ def build_app_layout(
                                 dmc.GridCol(
                                     dmc.Checkbox(
                                         id=f"{id_prefix}-include-magnetic",
-                                        label="Добавить магнитный тензор M",
+                                        label=translate("regular.include_magnetic", "ru"),
                                         checked=False,
                                         color="blue",
                                         mt=30,
@@ -627,7 +627,12 @@ def build_app_layout(
         return dmc.AccordionItem(
             value="z",
             children=[
-                dmc.AccordionControl("Вертикальная ось Z", icon=DashIconify(icon="tabler:stack-2", width=20), styles={"control": {"backgroundColor": "#ECECF7"}}),
+                dmc.AccordionControl(
+                    translate("regular.vertical", "ru") if id_prefix == "ws" else "Вертикальная ось Z",
+                    id=f"{id_prefix}-vertical-title",
+                    icon=DashIconify(icon="tabler:stack-2", width=20),
+                    styles={"control": {"backgroundColor": "#ECECF7"}},
+                ),
                 dmc.AccordionPanel(
                     dmc.Grid(
                         [
@@ -635,7 +640,8 @@ def build_app_layout(
                                 html.Div(
                                     [
                                         html.Div(
-                                            "Всего слоев по Z",
+                                            translate("regular.vertical_total", "ru") if id_prefix == "ws" else "Всего слоев по Z",
+                                            id=f"{id_prefix}-vertical-total-caption",
                                             style={
                                                 "fontSize": "0.85rem",
                                                 "marginBottom": "4px",
@@ -659,7 +665,7 @@ def build_app_layout(
                             dmc.GridCol(
                                 dmc.NumberInput(
                                     id=f"{id_prefix}-vertical-first",
-                                    label="Верхний слой, м",
+                                    label=translate("regular.vertical_first", "ru") if id_prefix == "ws" else 'Верхний слой, м',
                                     value=50,
                                     min=1,
                                     step=10,
@@ -671,7 +677,7 @@ def build_app_layout(
                             dmc.GridCol(
                                 dmc.NumberInput(
                                     id=f"{id_prefix}-vertical-factor",
-                                    label="Рост Z (коэф. нового блока)",
+                                    label=translate("regular.vertical_factor", "ru") if id_prefix == "ws" else 'Рост Z (коэф. нового блока)',
                                     value=1.2,
                                     min=0.001,
                                     step=0.05,
@@ -685,13 +691,13 @@ def build_app_layout(
                                 dmc.Group(
                                     [
                                         dmc.Button(
-                                            "Добавить блок",
+                                            translate("regular.add_block", "ru") if id_prefix == "ws" else 'Добавить блок',
                                             id=f"{id_prefix}-vertical-blocks-add",
                                             variant="light",
                                             size="xs",
                                         ),
                                         dmc.Button(
-                                            "Удалить последний",
+                                            translate("regular.remove_block", "ru") if id_prefix == "ws" else 'Удалить последний',
                                             id=f"{id_prefix}-vertical-blocks-remove",
                                             variant="outline",
                                             color="red",
@@ -716,7 +722,8 @@ def build_app_layout(
                                 html.Div(
                                     [
                                         html.Div(
-                                            "Итоговая глубина Z, м",
+                                            translate("regular.mesh_depth", "ru") if id_prefix == "ws" else "Итоговая глубина Z, м",
+                                            id=f"{id_prefix}-vertical-depth-caption",
                                             style={
                                                 "fontSize": "0.85rem",
                                                 "marginBottom": "4px",
@@ -2035,14 +2042,14 @@ def build_app_layout(
                                                         dmc.AccordionItem(
                                                             value="local",
                                                             children=[
-                                                                dmc.AccordionControl("Среднее количество ячеек между точками", icon=DashIconify(icon="tabler:grid-dots", width=20), styles={"control": {"backgroundColor": "#E7F3ED"}}),
+                                                                dmc.AccordionControl(translate("regular.cells_between", "ru"), id="ws-cells-between-title", icon=DashIconify(icon="tabler:grid-dots", width=20), styles={"control": {"backgroundColor": "#E7F3ED"}}),
                                                                 dmc.AccordionPanel(
                                                                     dmc.Grid(
                                                                         [
                                                         dmc.GridCol(
                                                             dmc.NumberInput(
                                                                 id="ws-cells-between-points",
-                                                                label="Среднее количество ячеек между точками",
+                                                                label=translate("regular.cells_between", "ru"),
                                                                 value=5,
                                                                 min=0.1,
                                                                 step=0.5,
@@ -2061,14 +2068,14 @@ def build_app_layout(
                                                         dmc.AccordionItem(
                                                             value="east",
                                                             children=[
-                                                                dmc.AccordionControl("Ось Y (восток): ядро и паддинг", icon=DashIconify(icon="tabler:arrows-horizontal", width=20), styles={"control": {"backgroundColor": "#E4F1F2"}}),
+                                                                dmc.AccordionControl(translate("regular.east_grid", "ru"), id="ws-east-grid-title", icon=DashIconify(icon="tabler:arrows-horizontal", width=20), styles={"control": {"backgroundColor": "#E4F1F2"}}),
                                                                 dmc.AccordionPanel(
                                                                     dmc.Grid(
                                                                         [
                                                         dmc.GridCol(
                                                             dmc.NumberInput(
                                                                 id="ws-core-cell-size-x",
-                                                                label="Ячейка ядра (Y), м",
+                                                                label=translate("regular.east_cell", "ru"),
                                                                 value=1000,
                                                                 min=1,
                                                                 step=100,
@@ -2080,7 +2087,7 @@ def build_app_layout(
                                                         dmc.GridCol(
                                                             dmc.NumberInput(
                                                                 id="ws-core-count-x",
-                                                                label="Количество ячеек ядра (без отступов)",
+                                                                label=translate("regular.core_cell_count", "ru"),
                                                                 value=20,
                                                                 min=1,
                                                                 step=1,
@@ -2093,7 +2100,7 @@ def build_app_layout(
                                                             html.Div(
                                                                 [
                                                                     html.Div(
-                                                                        "Итоговая ширина ядра по Y, м",
+                                                                        translate("regular.east_core_width", "ru"), id="ws-east-core-width-caption",
                                                                         style={
                                                                             "fontSize": "0.85rem",
                                                                             "marginBottom": "4px",
@@ -2124,7 +2131,7 @@ def build_app_layout(
                                                         ),
                                                         dmc.GridCol(
                                                             html.Div(
-                                                                "Отступы ядра по оси Y",
+                                                                translate("regular.east_core_margins", "ru"), id="ws-east-margins-title",
                                                                 style={
                                                                     "fontWeight": 600,
                                                                     "color": "#374151",
@@ -2135,7 +2142,7 @@ def build_app_layout(
                                                         dmc.GridCol(
                                                             dmc.NumberInput(
                                                                 id="ws-margin-n-x",
-                                                                label="Отступ W, яч",
+                                                                label=translate("regular.west_margin", "ru"),
                                                                 value=5,
                                                                 min=0,
                                                                 step=1,
@@ -2147,7 +2154,7 @@ def build_app_layout(
                                                         dmc.GridCol(
                                                             dmc.NumberInput(
                                                                 id="ws-margin-s-x",
-                                                                label="Отступ E, яч",
+                                                                label=translate("regular.east_margin", "ru"),
                                                                 value=5,
                                                                 min=0,
                                                                 step=1,
@@ -2160,7 +2167,7 @@ def build_app_layout(
                                                             html.Div(
                                                                 [
                                                                     html.Div(
-                                                                        "Всего ячеек ядра по оси Y",
+                                                                        translate("regular.east_core_total", "ru"), id="ws-east-core-count-caption",
                                                                         style={
                                                                             "fontSize": "0.85rem",
                                                                             "marginBottom": "4px",
@@ -2191,7 +2198,7 @@ def build_app_layout(
                                                         ),
                                                         dmc.GridCol(
                                                             html.Div(
-                                                                "Паддинг по оси Y",
+                                                                translate("regular.east_padding", "ru"), id="ws-east-padding-title",
                                                                 style={
                                                                     "fontWeight": 600,
                                                                     "color": "#374151",
@@ -2203,7 +2210,7 @@ def build_app_layout(
                                                             html.Div(
                                                                 [
                                                                     html.Div(
-                                                                        "Всего паддинг-ячеек по оси Y",
+                                                                        translate("regular.east_padding_total", "ru"), id="ws-east-padding-count-caption",
                                                                         style={
                                                                             "fontSize": "0.85rem",
                                                                             "marginBottom": "4px",
@@ -2227,7 +2234,7 @@ def build_app_layout(
                                                         dmc.GridCol(
                                                             dmc.NumberInput(
                                                                 id="ws-pad-first-x",
-                                                                label="Паддинг по Y: 1-я ячейка, м",
+                                                                label=translate("regular.east_padding_first", "ru"),
                                                                 value=1000,
                                                                 min=1,
                                                                 step=100,
@@ -2239,7 +2246,7 @@ def build_app_layout(
                                                         dmc.GridCol(
                                                             dmc.NumberInput(
                                                                 id="ws-pad-factor-x",
-                                                                label="Паддинг по Y: коэф. нового блока",
+                                                                label=translate("regular.east_padding_factor", "ru"),
                                                                 value=1.35,
                                                                 min=0.001,
                                                                 step=0.1,
@@ -2253,13 +2260,13 @@ def build_app_layout(
                                                             dmc.Group(
                                                                 [
                                                                     dmc.Button(
-                                                                        "Добавить блок",
+                                                                        translate("regular.add_block", "ru"),
                                                                         id="ws-pad-blocks-x-add",
                                                                         variant="light",
                                                                         size="xs",
                                                                     ),
                                                                     dmc.Button(
-                                                                        "Удалить последний",
+                                                                        translate("regular.remove_block", "ru"),
                                                                         id="ws-pad-blocks-x-remove",
                                                                         variant="outline",
                                                                         color="red",
@@ -2284,7 +2291,7 @@ def build_app_layout(
                                                             html.Div(
                                                                 [
                                                                     html.Div(
-                                                                        "Итоговая ширина паддинга по Y, м",
+                                                                        translate("regular.east_padding_width", "ru"), id="ws-east-padding-width-caption",
                                                                         style={
                                                                             "fontSize": "0.85rem",
                                                                             "marginBottom": "4px",
@@ -2313,14 +2320,14 @@ def build_app_layout(
                                                         dmc.AccordionItem(
                                                             value="north",
                                                             children=[
-                                                                dmc.AccordionControl("Ось X (север): ядро и паддинг", icon=DashIconify(icon="tabler:arrows-vertical", width=20), styles={"control": {"backgroundColor": "#E6EEF6"}}),
+                                                                dmc.AccordionControl(translate("regular.north_grid", "ru"), id="ws-north-grid-title", icon=DashIconify(icon="tabler:arrows-vertical", width=20), styles={"control": {"backgroundColor": "#E6EEF6"}}),
                                                                 dmc.AccordionPanel(
                                                                     dmc.Grid(
                                                                         [
                                                         dmc.GridCol(
                                                             dmc.NumberInput(
                                                                 id="ws-core-cell-size-y",
-                                                                label="Ячейка ядра (X), м",
+                                                                label=translate("regular.north_cell", "ru"),
                                                                 value=1000,
                                                                 min=1,
                                                                 step=100,
@@ -2332,7 +2339,7 @@ def build_app_layout(
                                                         dmc.GridCol(
                                                             dmc.NumberInput(
                                                                 id="ws-core-count-y",
-                                                                label="Количество ячеек ядра (без отступов)",
+                                                                label=translate("regular.core_cell_count", "ru"),
                                                                 value=20,
                                                                 min=1,
                                                                 step=1,
@@ -2345,7 +2352,7 @@ def build_app_layout(
                                                             html.Div(
                                                                 [
                                                                     html.Div(
-                                                                        "Итоговая ширина ядра по X, м",
+                                                                        translate("regular.north_core_width", "ru"), id="ws-north-core-width-caption",
                                                                         style={
                                                                             "fontSize": "0.85rem",
                                                                             "marginBottom": "4px",
@@ -2376,7 +2383,7 @@ def build_app_layout(
                                                         ),
                                                         dmc.GridCol(
                                                             html.Div(
-                                                                "Отступы ядра по оси X",
+                                                                translate("regular.north_core_margins", "ru"), id="ws-north-margins-title",
                                                                 style={
                                                                     "fontWeight": 600,
                                                                     "color": "#374151",
@@ -2387,7 +2394,7 @@ def build_app_layout(
                                                         dmc.GridCol(
                                                             dmc.NumberInput(
                                                                 id="ws-margin-e-y",
-                                                                label="Отступ N, яч",
+                                                                label=translate("regular.north_margin", "ru"),
                                                                 value=5,
                                                                 min=0,
                                                                 step=1,
@@ -2399,7 +2406,7 @@ def build_app_layout(
                                                         dmc.GridCol(
                                                             dmc.NumberInput(
                                                                 id="ws-margin-w-y",
-                                                                label="Отступ S, яч",
+                                                                label=translate("regular.south_margin", "ru"),
                                                                 value=5,
                                                                 min=0,
                                                                 step=1,
@@ -2412,7 +2419,7 @@ def build_app_layout(
                                                             html.Div(
                                                                 [
                                                                     html.Div(
-                                                                        "Всего ячеек ядра по оси X",
+                                                                        translate("regular.north_core_total", "ru"), id="ws-north-core-count-caption",
                                                                         style={
                                                                             "fontSize": "0.85rem",
                                                                             "marginBottom": "4px",
@@ -2443,7 +2450,7 @@ def build_app_layout(
                                                         ),
                                                         dmc.GridCol(
                                                             html.Div(
-                                                                "Паддинг по оси X",
+                                                                translate("regular.north_padding", "ru"), id="ws-north-padding-title",
                                                                 style={
                                                                     "fontWeight": 600,
                                                                     "color": "#374151",
@@ -2455,7 +2462,7 @@ def build_app_layout(
                                                             html.Div(
                                                                 [
                                                                     html.Div(
-                                                                        "Всего паддинг-ячеек по оси X",
+                                                                        translate("regular.north_padding_total", "ru"), id="ws-north-padding-count-caption",
                                                                         style={
                                                                             "fontSize": "0.85rem",
                                                                             "marginBottom": "4px",
@@ -2479,7 +2486,7 @@ def build_app_layout(
                                                         dmc.GridCol(
                                                             dmc.NumberInput(
                                                                 id="ws-pad-first-y",
-                                                                label="Паддинг по X: 1-я ячейка, м",
+                                                                label=translate("regular.north_padding_first", "ru"),
                                                                 value=1000,
                                                                 min=1,
                                                                 step=100,
@@ -2491,7 +2498,7 @@ def build_app_layout(
                                                         dmc.GridCol(
                                                             dmc.NumberInput(
                                                                 id="ws-pad-factor-y",
-                                                                label="Паддинг по X: коэф. нового блока",
+                                                                label=translate("regular.north_padding_factor", "ru"),
                                                                 value=1.35,
                                                                 min=0.001,
                                                                 step=0.1,
@@ -2505,13 +2512,13 @@ def build_app_layout(
                                                             dmc.Group(
                                                                 [
                                                                     dmc.Button(
-                                                                        "Добавить блок",
+                                                                        translate("regular.add_block", "ru"),
                                                                         id="ws-pad-blocks-y-add",
                                                                         variant="light",
                                                                         size="xs",
                                                                     ),
                                                                     dmc.Button(
-                                                                        "Удалить последний",
+                                                                        translate("regular.remove_block", "ru"),
                                                                         id="ws-pad-blocks-y-remove",
                                                                         variant="outline",
                                                                         color="red",
@@ -2536,7 +2543,7 @@ def build_app_layout(
                                                             html.Div(
                                                                 [
                                                                     html.Div(
-                                                                        "Итоговая ширина паддинга по X, м",
+                                                                        translate("regular.north_padding_width", "ru"), id="ws-north-padding-width-caption",
                                                                         style={
                                                                             "fontSize": "0.85rem",
                                                                             "marginBottom": "4px",
@@ -2566,7 +2573,7 @@ def build_app_layout(
                                                         dmc.AccordionItem(
                                                             value="total",
                                                             children=[
-                                                                dmc.AccordionControl("Общее количество ячеек модели", icon=DashIconify(icon="tabler:sum", width=20), styles={"control": {"backgroundColor": "#F1EBF5"}}),
+                                                                dmc.AccordionControl(translate("regular.total_cells", "ru"), id="ws-total-cells-title", icon=DashIconify(icon="tabler:sum", width=20), styles={"control": {"backgroundColor": "#F1EBF5"}}),
                                                                 dmc.AccordionPanel(
                                                                     dmc.Grid(
                                                                         [
@@ -2672,11 +2679,9 @@ def build_app_layout(
                                                                 dmc.AccordionControl(
                                                                     dmc.Group(
                                                                         [
-                                                                            html.Div("Рельеф и глубины"),
+                                                                            html.Div(translate("builder.relief_trace", "ru"), id="ws-relief-title"),
                                                                 _help_icon(
-                                                                    "Формат файла: регулярная сетка XYZ (x y z) или ESRI ASCII (.asc). "
-                                                                    "Координаты — проекционные (м) или географические (широта/долгота). "
-                                                                    "Z — высоты в метрах: положительные — суша, отрицательные — глубины моря."
+                                                                    translate("regular.relief_help", "ru"), "ws-relief-help"
                                                                 ),
                                                                         ],
                                                                         gap=4,
@@ -2718,12 +2723,12 @@ def build_app_layout(
                                                                 dmc.GridCol(
                                                                     dmc.Select(
                                                                         id="topography-sampling-mode",
-                                                                        label="Расчёт высоты рельефа",
+                                                                        label=translate("regular.relief_sampling", "ru"),
                                                                         value="adaptive",
                                                                         clearable=False,
                                                                         data=[
-                                                                            {"value": "adaptive", "label": "Автоматически"},
-                                                                            {"value": "bilinear", "label": "По центру ячейки"},
+                                                                            {"value": "adaptive", "label": translate("regular.sampling_adaptive", "ru")},
+                                                                            {"value": "bilinear", "label": translate("regular.sampling_bilinear", "ru")},
                                                                         ],
                                                                         size="sm",
                                                                     ),
@@ -2732,12 +2737,12 @@ def build_app_layout(
                                                                 dmc.GridCol(
                                                                     dmc.Select(
                                                                         id="topography-ocean-mode",
-                                                                        label="Учёт моря",
+                                                                        label=translate("regular.ocean_mode", "ru"),
                                                                         value="sea",
                                                                         clearable=False,
                                                                         data=[
-                                                                            {"value": "none", "label": "Без воды"},
-                                                                            {"value": "sea", "label": "Море"},
+                                                                            {"value": "none", "label": translate("regular.ocean_none", "ru")},
+                                                                            {"value": "sea", "label": translate("regular.ocean_sea", "ru")},
                                                                         ],
                                                                         size="sm",
                                                                     ),
@@ -2746,7 +2751,7 @@ def build_app_layout(
                                                                 dmc.GridCol(
                                                                     dmc.NumberInput(
                                                                         id="topography-ocean-resistivity",
-                                                                        label="УЭС моря, Ом·м",
+                                                                        label=translate("regular.ocean_resistivity", "ru"),
                                                                         value=0.3,
                                                                         min=0.001,
                                                                         step=0.1,
@@ -2758,10 +2763,10 @@ def build_app_layout(
                                                                 dmc.GridCol(
                                                                     html.Details(
                                                                         [
-                                                                            html.Summary("Расширенные настройки моря"),
+                                                                            html.Summary(translate("regular.ocean_advanced", "ru"), id="ws-ocean-advanced-title"),
                                                                             dmc.NumberInput(
                                                                                 id="topography-ocean-fix-threshold",
-                                                                                label="Порог закрепления воды",
+                                                                                label=translate("regular.ocean_fixed_threshold", "ru"),
                                                                                 value=1.0,
                                                                                 min=0.0,
                                                                                 max=1.0,
@@ -2777,12 +2782,12 @@ def build_app_layout(
                                                                 dmc.GridCol(
                                                                     dmc.Select(
                                                                         id="topography-ocean-station-position",
-                                                                        label="Морские станции",
+                                                                        label=translate("regular.ocean_station_position", "ru"),
                                                                         value="surface",
                                                                         clearable=False,
                                                                         data=[
-                                                                            {"value": "surface", "label": "На поверхности воды"},
-                                                                            {"value": "seafloor", "label": "На морском дне"},
+                                                                            {"value": "surface", "label": translate("regular.ocean_station_surface", "ru")},
+                                                                            {"value": "seafloor", "label": translate("regular.ocean_station_bottom", "ru")},
                                                                         ],
                                                                         size="sm",
                                                                     ),
@@ -2791,13 +2796,13 @@ def build_app_layout(
                                                                 dmc.GridCol(
                                                                     dmc.Select(
                                                                         id="topography-air-resistivity",
-                                                                        label="УЭС воздуха",
+                                                                        label=translate("regular.air_resistivity", "ru"),
                                                                         value="1e12",
                                                                         clearable=False,
                                                                         data=[
-                                                                            {"value": "1e8", "label": "10^8 Ом·м"},
-                                                                            {"value": "1e10", "label": "10^10 Ом·м"},
-                                                                            {"value": "1e12", "label": "10^12 Ом·м"},
+                                                                            {"value": "1e8", "label": translate("regular.air_rho_8", "ru")},
+                                                                            {"value": "1e10", "label": translate("regular.air_rho_10", "ru")},
+                                                                            {"value": "1e12", "label": translate("regular.air_rho_12", "ru")},
                                                                         ],
                                                                         size="sm",
                                                                     ),
@@ -2807,7 +2812,7 @@ def build_app_layout(
                                                                     dmc.GridCol(
                                                                         dmc.NumberInput(
                                                                             id=f"topography-land-taper-{side}-cells",
-                                                                            label=f"Сглаживание суши: {label}, яч.",
+                                                                            label=translate(f"regular.taper_{side}", "ru"),
                                                                             value=0,
                                                                             min=0,
                                                                             step=1,
@@ -2816,12 +2821,7 @@ def build_app_layout(
                                                                         ),
                                                                         span={"base": 6, "md": 3},
                                                                     )
-                                                                    for side, label in (
-                                                                        ("north", "север"),
-                                                                        ("south", "юг"),
-                                                                        ("east", "восток"),
-                                                                        ("west", "запад"),
-                                                                    )
+                                                                    for side in ("north", "south", "east", "west")
                                                                 ],
                                                             ],
                                                             gutter="xs",
@@ -2843,7 +2843,7 @@ def build_app_layout(
                                                             style={"marginTop": "12px"},
                                                             children=[
                                                                 html.Div(
-                                                                    "Настройка слоёв воздуха",
+                                                                    translate("regular.air_editor", "ru"), id="ws-air-editor-title",
                                                                     style={
                                                                         "fontWeight": 600,
                                                                         "marginBottom": "6px",
@@ -2851,8 +2851,8 @@ def build_app_layout(
                                                                 ),
                                                                 dmc.NumberInput(
                                                                     id="ws-air-first-cell",
-                                                                    label="Первая ячейка воздуха, м",
-                                                                    description="Air first cell size; air auto-fits to the relief height.",
+                                                                    label=translate("regular.air_first", "ru"),
+                                                                    description=translate("regular.air_first_help", "ru"),
                                                                     value=50,
                                                                     min=1,
                                                                     step=10,
@@ -2863,15 +2863,14 @@ def build_app_layout(
                                                                     id="ws-air-mode",
                                                                     value="fixed",
                                                                     data=[
-                                                                        {"value": "fixed", "label": "Фиксированный шаг"},
-                                                                        {"value": "blocks", "label": "Настраиваемые блоки"},
+                                                                        {"value": "fixed", "label": translate("regular.air_fixed", "ru")},
+                                                                        {"value": "blocks", "label": translate("regular.air_blocks", "ru")},
                                                                     ],
                                                                     size="sm",
                                                                     style={"marginTop": "8px"},
                                                                 ),
                                                                 html.Div(
-                                                                    "Воздух рассчитывается автоматически с равномерным шагом. "
-                                                                    "Выберите «Настраиваемые блоки», чтобы настроить слои.",
+                                                                    translate("regular.air_auto_note", "ru"),
                                                                     id="ws-air-auto-note",
                                                                     style={
                                                                         "color": "#6b7280",
@@ -2889,13 +2888,13 @@ def build_app_layout(
                                                                     children=dmc.Group(
                                                                         [
                                                                             dmc.Button(
-                                                                                "Добавить блок",
+                                                                                translate("regular.add_block", "ru"),
                                                                                 id="ws-air-blocks-add",
                                                                                 variant="light",
                                                                                 size="xs",
                                                                             ),
                                                                             dmc.Button(
-                                                                                "Удалить последний блок",
+                                                                                translate("regular.remove_block", "ru"),
                                                                                 id="ws-air-blocks-remove",
                                                                                 variant="outline",
                                                                                 color="red",
@@ -2929,14 +2928,14 @@ def build_app_layout(
                                                         dmc.AccordionItem(
                                                             value="cov",
                                                             children=[
-                                                                dmc.AccordionControl("Параметры файла ковариации ModEM (.cov)", icon=DashIconify(icon="tabler:layers-subtract", width=20), styles={"control": {"backgroundColor": "#F7F3E5"}}),
+                                                                dmc.AccordionControl(translate("regular.cov_settings", "ru"), id="ws-cov-title", icon=DashIconify(icon="tabler:layers-subtract", width=20), styles={"control": {"backgroundColor": "#F7F3E5"}}),
                                                                 dmc.AccordionPanel(
                                                 dmc.Grid(
                                                     [
                                                         dmc.GridCol(
                                                             dmc.Checkbox(
                                                                 id="cov-create-enabled",
-                                                                label="Создать .cov файл",
+                                                                label=translate("regular.cov_enable", "ru"),
                                                                 checked=True,
                                                                 color="blue",
                                                             ),
@@ -2945,7 +2944,7 @@ def build_app_layout(
                                                         dmc.GridCol(
                                                             dmc.NumberInput(
                                                                 id="cov-smoothing-horizontal",
-                                                                label="Сглаживание по X/Y",
+                                                                label=translate("regular.cov_horizontal", "ru"),
                                                                 value=0.3,
                                                                 min=0.0,
                                                                 step=0.1,
@@ -2958,7 +2957,7 @@ def build_app_layout(
                                                         dmc.GridCol(
                                                             dmc.NumberInput(
                                                                 id="cov-smoothing-vertical",
-                                                                label="Сглаживание по Z",
+                                                                label=translate("regular.cov_vertical", "ru"),
                                                                 value=0.3,
                                                                 min=0.0,
                                                                 step=0.1,
@@ -2971,7 +2970,7 @@ def build_app_layout(
                                                         dmc.GridCol(
                                                             dmc.NumberInput(
                                                                 id="cov-smoothing-iterations",
-                                                                label="Количество сглаживаний",
+                                                                label=translate("regular.cov_iterations", "ru"),
                                                                 value=2,
                                                                 min=0,
                                                                 step=1,
@@ -2990,7 +2989,7 @@ def build_app_layout(
                                                         dmc.AccordionItem(
                                                             value="export",
                                                             children=[
-                                                                dmc.AccordionControl("Экспорт файлов модели", icon=DashIconify(icon="tabler:package-export", width=20), styles={"control": {"backgroundColor": "#EEF2E7"}}),
+                                                                dmc.AccordionControl(translate("regular.model_export", "ru"), id="ws-model-export-title", icon=DashIconify(icon="tabler:package-export", width=20), styles={"control": {"backgroundColor": "#EEF2E7"}}),
                                                                 dmc.AccordionPanel(
                                                                     children=[
                                                 dmc.Group(
@@ -2998,7 +2997,7 @@ def build_app_layout(
                                                         html.Div(
                                                             [
                                                                 html.Div(
-                                                                    "Базовое имя файлов",
+                                                                    translate("regular.export_basename", "ru"), id="ws-basename-caption",
                                                                     style={
                                                                         "fontSize": "0.85rem",
                                                                         "marginBottom": "4px",
@@ -3019,7 +3018,7 @@ def build_app_layout(
                                                             ],
                                                         ),
                                                         dmc.Button(
-                                                            "Сгенерировать файлы",
+                                                            translate("regular.generate_modem", "ru"),
                                                             id="ws-generate-button",
                                                             variant="filled",
                                                         ),
@@ -3039,14 +3038,14 @@ def build_app_layout(
                                                             value="femtic",
                                                             children=[
                                                                 dmc.AccordionControl(
-                                                                    "Экспорт FEMTIC mesh",
+                                                                    translate("regular.femtic_export", "ru"), id="ws-femtic-export-title",
                                                                     icon=DashIconify(icon="tabler:hexagon", width=20),
                                                                     styles={"control": {"backgroundColor": "#E8F1EB"}},
                                                                 ),
                                                                 dmc.AccordionPanel(
                                                                     children=[
                                                                         html.Div(
-                                                                            "Экспорт конформной FEMTIC Hexa-сетки из текущей Regular mesh. Локальное сгущение отключено.",
+                                                                            translate("regular.femtic_export_help", "ru"), id="ws-femtic-export-help",
                                                                             style={"color": "#6b7280", "fontSize": "0.9rem", "marginBottom": "10px"},
                                                                         ),
                                                                         dmc.Grid(
@@ -3054,8 +3053,8 @@ def build_app_layout(
                                                                                 dmc.GridCol(
                                                                                     dmc.NumberInput(
                                                                                         id="femtic-topography-max-points",
-                                                                                        label="Точек рельефа для расчёта",
-                                                                                        description="Сколько ближайших точек участвует в расчёте.",
+                                                                                        label=translate("regular.femtic_idw_points", "ru"),
+                                                                                        description=translate("regular.femtic_idw_points_help", "ru"),
                                                                                         value=3,
                                                                                         min=1,
                                                                                         step=1,
@@ -3067,8 +3066,8 @@ def build_app_layout(
                                                                                 dmc.GridCol(
                                                                                     dmc.NumberInput(
                                                                                         id="femtic-topography-search-radius",
-                                                                                        label="Радиус поиска точек, км",
-                                                                                        description="Максимальное расстояние до используемых точек.",
+                                                                                        label=translate("regular.femtic_idw_radius", "ru"),
+                                                                                        description=translate("regular.femtic_idw_radius_help", "ru"),
                                                                                         value=3.0,
                                                                                         min=0.000001,
                                                                                         step=0.1,
@@ -3081,8 +3080,8 @@ def build_app_layout(
                                                                                 dmc.GridCol(
                                                                                     dmc.NumberInput(
                                                                                         id="femtic-topography-epsilon",
-                                                                                        label="Защитная поправка расстояния, км",
-                                                                                        description="Предотвращает деление на ноль; обычно менять не требуется.",
+                                                                                        label=translate("regular.femtic_idw_epsilon", "ru"),
+                                                                                        description=translate("regular.femtic_idw_epsilon_help", "ru"),
                                                                                         value=0.001,
                                                                                         min=0.000001,
                                                                                         step=0.001,
@@ -3097,7 +3096,7 @@ def build_app_layout(
                                                                             mb="sm",
                                                                         ),
                                                                         dmc.Button(
-                                                                            "Сформировать FEMTIC mesh",
+                                                                            translate("regular.generate_femtic", "ru"),
                                                                             id="femtic-generate-button",
                                                                             variant="light",
                                                                         ),

@@ -268,9 +268,114 @@ BUILDER_CHOICES = (
 )
 
 
+REGULAR_LABELS = (
+    ("regular-include-magnetic", "label", "regular.include_magnetic"),
+    ("ws-vertical-title", "children", "regular.vertical"),
+    ("ws-vertical-total-caption", "children", "regular.vertical_total"),
+    ("ws-vertical-first", "label", "regular.vertical_first"),
+    ("ws-vertical-factor", "label", "regular.vertical_factor"),
+    ("ws-vertical-blocks-add", "children", "regular.add_block"),
+    ("ws-vertical-blocks-remove", "children", "regular.remove_block"),
+    ("ws-vertical-depth-caption", "children", "regular.mesh_depth"),
+    ("ws-cells-between-title", "children", "regular.cells_between"),
+    ("ws-cells-between-points", "label", "regular.cells_between"),
+    ("ws-east-grid-title", "children", "regular.east_grid"),
+    ("ws-core-cell-size-x", "label", "regular.east_cell"),
+    ("ws-core-count-x", "label", "regular.core_cell_count"),
+    ("ws-east-core-width-caption", "children", "regular.east_core_width"),
+    ("ws-east-margins-title", "children", "regular.east_core_margins"),
+    ("ws-margin-n-x", "label", "regular.west_margin"),
+    ("ws-margin-s-x", "label", "regular.east_margin"),
+    ("ws-east-core-count-caption", "children", "regular.east_core_total"),
+    ("ws-east-padding-title", "children", "regular.east_padding"),
+    ("ws-east-padding-count-caption", "children", "regular.east_padding_total"),
+    ("ws-pad-first-x", "label", "regular.east_padding_first"),
+    ("ws-pad-factor-x", "label", "regular.east_padding_factor"),
+    ("ws-pad-blocks-x-add", "children", "regular.add_block"),
+    ("ws-pad-blocks-x-remove", "children", "regular.remove_block"),
+    ("ws-east-padding-width-caption", "children", "regular.east_padding_width"),
+    ("ws-north-grid-title", "children", "regular.north_grid"),
+    ("ws-core-cell-size-y", "label", "regular.north_cell"),
+    ("ws-core-count-y", "label", "regular.core_cell_count"),
+    ("ws-north-core-width-caption", "children", "regular.north_core_width"),
+    ("ws-north-margins-title", "children", "regular.north_core_margins"),
+    ("ws-margin-e-y", "label", "regular.north_margin"),
+    ("ws-margin-w-y", "label", "regular.south_margin"),
+    ("ws-north-core-count-caption", "children", "regular.north_core_total"),
+    ("ws-north-padding-title", "children", "regular.north_padding"),
+    ("ws-north-padding-count-caption", "children", "regular.north_padding_total"),
+    ("ws-pad-first-y", "label", "regular.north_padding_first"),
+    ("ws-pad-factor-y", "label", "regular.north_padding_factor"),
+    ("ws-pad-blocks-y-add", "children", "regular.add_block"),
+    ("ws-pad-blocks-y-remove", "children", "regular.remove_block"),
+    ("ws-north-padding-width-caption", "children", "regular.north_padding_width"),
+    ("ws-total-cells-title", "children", "regular.total_cells"),
+    ("ws-relief-title", "children", "builder.relief_trace"),
+    ("ws-relief-help", "label", "regular.relief_help"),
+    ("topography-sampling-mode", "label", "regular.relief_sampling"),
+    ("topography-ocean-mode", "label", "regular.ocean_mode"),
+    ("topography-ocean-resistivity", "label", "regular.ocean_resistivity"),
+    ("ws-ocean-advanced-title", "children", "regular.ocean_advanced"),
+    ("topography-ocean-fix-threshold", "label", "regular.ocean_fixed_threshold"),
+    ("topography-ocean-station-position", "label", "regular.ocean_station_position"),
+    ("topography-air-resistivity", "label", "regular.air_resistivity"),
+    ("ws-air-editor-title", "children", "regular.air_editor"),
+    ("ws-air-first-cell", "label", "regular.air_first"),
+    ("ws-air-first-cell", "description", "regular.air_first_help"),
+    ("ws-air-auto-note", "children", "regular.air_auto_note"),
+    ("ws-air-blocks-add", "children", "regular.add_block"),
+    ("ws-air-blocks-remove", "children", "regular.remove_block"),
+    ("ws-cov-title", "children", "regular.cov_settings"),
+    ("cov-create-enabled", "label", "regular.cov_enable"),
+    ("cov-smoothing-horizontal", "label", "regular.cov_horizontal"),
+    ("cov-smoothing-vertical", "label", "regular.cov_vertical"),
+    ("cov-smoothing-iterations", "label", "regular.cov_iterations"),
+    ("ws-model-export-title", "children", "regular.model_export"),
+    ("ws-basename-caption", "children", "regular.export_basename"),
+    ("ws-generate-button", "children", "regular.generate_modem"),
+    ("ws-femtic-export-title", "children", "regular.femtic_export"),
+    ("ws-femtic-export-help", "children", "regular.femtic_export_help"),
+    ("femtic-topography-max-points", "label", "regular.femtic_idw_points"),
+    ("femtic-topography-max-points", "description", "regular.femtic_idw_points_help"),
+    ("femtic-topography-search-radius", "label", "regular.femtic_idw_radius"),
+    ("femtic-topography-search-radius", "description", "regular.femtic_idw_radius_help"),
+    ("femtic-topography-epsilon", "label", "regular.femtic_idw_epsilon"),
+    ("femtic-topography-epsilon", "description", "regular.femtic_idw_epsilon_help"),
+    ("femtic-generate-button", "children", "regular.generate_femtic"),
+    ("topography-land-taper-north-cells", "label", "regular.taper_north"),
+    ("topography-land-taper-south-cells", "label", "regular.taper_south"),
+    ("topography-land-taper-east-cells", "label", "regular.taper_east"),
+    ("topography-land-taper-west-cells", "label", "regular.taper_west"),
+)
+
+REGULAR_CHOICES = (
+    ("topography-sampling-mode", "data", (
+        ("adaptive", "regular.sampling_adaptive"),
+        ("bilinear", "regular.sampling_bilinear"),
+    )),
+    ("topography-ocean-mode", "data", (
+        ("none", "regular.ocean_none"),
+        ("sea", "regular.ocean_sea"),
+    )),
+    ("topography-ocean-station-position", "data", (
+        ("surface", "regular.ocean_station_surface"),
+        ("seafloor", "regular.ocean_station_bottom"),
+    )),
+    ("topography-air-resistivity", "data", (
+        ("1e8", "regular.air_rho_8"),
+        ("1e10", "regular.air_rho_10"),
+        ("1e12", "regular.air_rho_12"),
+    )),
+    ("ws-air-mode", "data", (
+        ("fixed", "regular.air_fixed"),
+        ("blocks", "regular.air_blocks"),
+    )),
+)
+
+
 TEXT_LABELS = (
     PILOT_LABELS + SECTION_LABELS + VISUALIZATION_LABELS + CURVE_TEXT_LABELS
-    + NRMS_TEXT_LABELS + CONVERGENCE_TEXT_LABELS + BUILDER_LABELS
+    + NRMS_TEXT_LABELS + CONVERGENCE_TEXT_LABELS + BUILDER_LABELS + REGULAR_LABELS
 )
 CHOICE_LABELS = (
     ("slice-legend-layout", "data", (("vertical", "slice.legend_right"), ("horizontal", "slice.legend_top"))),
@@ -284,7 +389,7 @@ CHOICE_LABELS = (
     ("vis-load-reset-settings", "data", tuple((scope, f"vis.reset.{scope}") for scope in ("nothing", "limits", "all"))),
     ("vis-file-axis-order", "data", (("north_east", "vis.file_x_north"), ("east_north", "vis.file_x_east"))),
     ("colormap-dropdown", "data", VIS_PALETTE_LABELS),
-) + CURVE_CHOICE_LABELS + NRMS_CHOICE_LABELS + CONVERGENCE_CHOICE_LABELS + BUILDER_CHOICES
+) + CURVE_CHOICE_LABELS + NRMS_CHOICE_LABELS + CONVERGENCE_CHOICE_LABELS + BUILDER_CHOICES + REGULAR_CHOICES
 
 
 def _label_values(locale):
@@ -313,6 +418,10 @@ DYNAMIC_TEXT_CONTAINERS = (
     "edi-import-status", "topography-import-status", "dhexa-preview-label",
     "regular-period-total", "dhexa-period-total",
     "ws-slice-xy-title", "ws-slice-xz-title", "ws-slice-yz-title",
+    "ws-pad-blocks-x-container", "ws-pad-blocks-y-container", "ws-vertical-blocks-container",
+    "ws-air-blocks-container", "ws-total-cells-info", "femtic-total-cells-info",
+    "ws-topography-alignment-info", "ws-air-info", "topography-import-stats",
+    "ws-generation-status", "femtic-generation-status",
 )
 
 

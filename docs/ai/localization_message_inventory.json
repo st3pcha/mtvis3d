@@ -3128,8 +3128,11 @@
     "function": "_data_configuration_panel",
     "text": "Добавить магнитный тензор M",
     "line": 446,
-    "classification": "deferred_regular",
-    "reason": "Magnetic tensor M is an observation export control owned by Regular."
+    "classification": "localized_regular",
+    "reason": "Regular-only observation export control with text-only bindings.",
+    "translation_keys": [
+      "regular.include_magnetic"
+    ]
   },
   {
     "file": "mtvis/plotly_views.py",
@@ -3138,5 +3141,2648 @@
     "line": 1141,
     "classification": "technical_literal",
     "reason": "Legacy missing-component token in customdata. Hover binds the visible fallback to builder.no_components."
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "topography_alignment_warning_text",
+    "text": "f'Совмещение рельефа со станциями: невязка ≈ {residual:.0f} м (превышает порог {int(TOPOGRAPHY_ALIGNMENT_RESIDUAL_THRESHOLD_M)} м). {relief_crs_text} Проверьте проекцию/зону файла рельефа.'",
+    "line": 681,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.alignment_warning"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_air_overshoot_text",
+    "text": "f'Воздух покрывает рельеф; верхний слой ячеек обрезан на {overshoot:.0f} м ({nominal:.0f}−{overshoot:.0f}={actual:.0f} м).'",
+    "line": 702,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.air_overshoot"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "topography_alignment_warning_text",
+    "text": "Координаты рельефа приняты как есть (проекция файла не задана).",
+    "line": 678,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.alignment_projected"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_air_info_children",
+    "text": "f\"Слоёв воздуха: {int(model.get('topography_air_layers', 0) or 0)}.\"",
+    "line": 845,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.air_layer_count"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_run_make_dhexa_mesh_package",
+    "text": "f'makeDHexaMesh.exe не найден: {executable_path}'",
+    "line": 352,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.generator_not_found"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "topography_alignment_warning_text",
+    "text": "f'Рельеф спроецирован в EPSG:{used_epsg} (как у станций).'",
+    "line": 672,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.alignment_epsg"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "topography_alignment_warning_text",
+    "text": "Рельеф задан географическими координатами.",
+    "line": 674,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.alignment_geographic"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "topography_air_budget_text",
+    "text": "f'Воздух не покрывает весь рельеф: автоматически добавлено {autofill:.0f} м одной ячейкой — добавьте слои/ячейки воздуха.'",
+    "line": 728,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.air_autofill"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "topography_air_budget_text",
+    "text": "f'{excess} лишних воздушных слоёв выше рельефа отброшено — уменьшите число ячеек.'",
+    "line": 733,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.air_excess"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "ocean_diagnostic_messages",
+    "text": "f'Море: погрешность суммарной проводимости {whole_error:+.2f}% по всей сетке и {core_error:+.2f}% в рабочей области; пограничных ячеек {mixed}, из них {mixed_core} в рабочей области.'",
+    "line": 764,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.ocean_conductance"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_relief_extremes_text",
+    "text": "станции",
+    "line": 826,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.area_stations"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_relief_extremes_text",
+    "text": "ядро",
+    "line": 827,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.area_core"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_relief_extremes_text",
+    "text": "паддинг",
+    "line": 828,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.area_padding"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_air_info_children",
+    "text": "f'Макс. перепад высот соседних ячеек: ядро {step_core:.0f} м, всего {step_all:.0f} м.'",
+    "line": 851,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.relief_max_step"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_stats_children",
+    "text": "Покрытие станций: файл рельефа покрывает область станций.",
+    "line": 1226,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.coverage_stations_yes"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_stats_children",
+    "text": "Покрытие сетки модели: файл рельефа покрывает текущую сетку.",
+    "line": 1239,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.coverage_mesh_yes"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_stats_children",
+    "text": "Генерация с учетом рельефа и глубин недоступна, пока файл не покроет все станции.",
+    "line": 1263,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.coverage_not_ready"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_stats_children",
+    "text": "Координаты файла: проекционные (зона не задана)",
+    "line": 1285,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.topo_projected"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_ws_model_callback",
+    "text": ".dat: не сформирован",
+    "line": 5054,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.dat_missing"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_ws_model_callback",
+    "text": "f\".dat: строк данных {dat_result.get('rows_count', 0)}, периодов {dat_result.get('periods_count', 0)}, станций {dat_result.get('stations_count', 0)}\"",
+    "line": 5059,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.dat_summary"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_ws_model_callback",
+    "text": "f\"Периоды .dat: лог-сетка {_num(dat_period_min, 0.01, float):.6g}..{_num(dat_period_max, 1000.0, float):.6g}, {_num(dat_periods_per_decade, 5.0, float):.3g} / декаду, всего N={int(np.asarray(dat_result.get('target_periods', np.array([]))).size)}\"",
+    "line": 5064,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.dat_period_grid"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_femtic_mesh_callback",
+    "text": "f\"; исходная проекция EPSG:{meshgen_result['projection_epsg']}\"",
+    "line": 5869,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.femtic_coords_epsg"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_femtic_mesh_callback",
+    "text": "f\"makeDHexaMesh завершён за {package_result['elapsed_seconds']:.1f} с\"",
+    "line": 5878,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.femtic_done"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "ocean_diagnostic_messages",
+    "text": "f'Море отключено: {negative_nodes} отрицательных отметок рельефа считаются сушей.'",
+    "line": 752,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.ocean_disabled"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "ocean_diagnostic_messages",
+    "text": "f'Море вышло за покрытие файла рельефа в {extrapolated} ячейках; там использованы крайние значения файла.'",
+    "line": 773,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.ocean_clipped"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "ocean_diagnostic_messages",
+    "text": "f'Станции над водой ({len(wet_names)}): {shown}{suffix}. Проверьте выбранное положение станции: поверхность воды или дно.'",
+    "line": 787,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.ocean_wet_stations"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "ocean_diagnostic_messages",
+    "text": "f'Максимальная положительная отметка в ячейке с расчётной водой: {rock_cap:.1f} м. Проверьте береговые ячейки.'",
+    "line": 795,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.ocean_rock_cap"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "ocean_diagnostic_messages",
+    "text": "f'Рекомендуемая толщина первой подводной ячейки: не более {recommended:.1f} м.'",
+    "line": 803,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.ocean_first_cell"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_relief_extremes_text",
+    "text": "Высота рельефа: ",
+    "line": 833,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.relief_extremes"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_stats_children",
+    "text": "высоты суши",
+    "line": 1218,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.topo_land"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_stats_children",
+    "text": "глубины моря",
+    "line": 1220,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.topo_bathymetry"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_stats_children",
+    "text": "значения около нуля",
+    "line": 1222,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.topo_zero"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_stats_children",
+    "text": "Покрытие станций: файл рельефа не покрывает часть станций.",
+    "line": 1229,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.coverage_stations_no"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_stats_children",
+    "text": "Покрытие станций: пока не удалось проверить.",
+    "line": 1232,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.coverage_stations_pending"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_stats_children",
+    "text": "f'Покрытие сетки модели: файл рельефа не покрывает всю текущую сетку.{missing_sides_text}{clipped_suffix}'",
+    "line": 1253,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.coverage_mesh_no"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_stats_children",
+    "text": "Покрытие сетки модели: будет проверено после расчета текущей сетки.",
+    "line": 1258,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.coverage_mesh_pending"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_stats_children",
+    "text": "Файл можно использовать, но вне покрытия будут взяты крайние значения файла рельефа.",
+    "line": 1268,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.coverage_ready_edges"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_stats_children",
+    "text": "Файл рельефа готов для генерации модели с учетом рельефа и глубин.",
+    "line": 1273,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.coverage_ready"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_stats_children",
+    "text": "f'Координаты файла: географические → EPSG:{relief_epsg}'",
+    "line": 1280,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.topo_geographic_epsg"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_stats_children",
+    "text": "Координаты файла: географические",
+    "line": 1282,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.topo_geographic"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_stats_children",
+    "text": "f\"Сетка: {int(meta.get('nx', 0))} x {int(meta.get('ny', 0))} узлов, строк {int(meta.get('rows_count', 0))}\"",
+    "line": 1289,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.topo_grid"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_stats_children",
+    "text": "Значения из файла рельефа (не из сетки модели):",
+    "line": 1294,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.topo_source_values"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_stats_children",
+    "text": "f\"X: {_fmt(meta.get('x_min'))} .. {_fmt(meta.get('x_max'))} м, шаг {_fmt(meta.get('spacing_x'))} м\"",
+    "line": 1302,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.topo_axis"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_stats_children",
+    "text": "f\"Y: {_fmt(meta.get('y_min'))} .. {_fmt(meta.get('y_max'))} м, шаг {_fmt(meta.get('spacing_y'))} м\"",
+    "line": 1306,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.topo_axis"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_stats_children",
+    "text": "f\"Z (высоты файла): {_fmt(meta.get('z_min'))} .. {_fmt(meta.get('z_max'))} м\"",
+    "line": 1310,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.topo_elevation"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_stats_children",
+    "text": "f\"Содержимое: {', '.join(contents)}\"",
+    "line": 1314,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.topo_contents"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_ws_model_callback",
+    "text": ".dat недоступен для текущего источника",
+    "line": 5055,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.dat_unavailable"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_ws_model_callback",
+    "text": "f\"Файлы: {', '.join(generated_files)}\"",
+    "line": 5079,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.export_files"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_ws_model_callback",
+    "text": "f\"Сетка (nx, ny, nz): {model['dx'].size}, {model['dy'].size}, {model['dz'].size}\"",
+    "line": 5081,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.export_mesh"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_ws_model_callback",
+    "text": "f\"Ядро (nx, ny): {model['core_nx']}, {model['core_ny']}\"",
+    "line": 5083,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.export_core"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_ws_model_callback",
+    "text": "f'Широта станций: {float(np.nanmin(latitudes)):.6f} .. {float(np.nanmax(latitudes)):.6f}'",
+    "line": 5085,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.export_latitude"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_ws_model_callback",
+    "text": "f'Долгота станций: {float(np.nanmin(longitudes)):.6f} .. {float(np.nanmax(longitudes)):.6f}'",
+    "line": 5088,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.export_longitude"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_ws_model_callback",
+    "text": "f\"Охват станций (восток/север): {model['raw_extent_x_m']:.1f} x {model['raw_extent_y_m']:.1f} м\"",
+    "line": 5091,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.export_station_extent"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_ws_model_callback",
+    "text": "f\"Ядро (восток/север): {model['extent_x_m']:.1f} x {model['extent_y_m']:.1f} м\"",
+    "line": 5095,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.export_core_extent"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_ws_model_callback",
+    "text": "f\"Ячейка ядра (восток/север): {model.get('core_cell_size_x_m', np.nan):.1f} / {model.get('core_cell_size_y_m', np.nan):.1f} Рј, отступы N/S/E/W: {margin_n}/{margin_s}/{margin_e}/{margin_w} яч\"",
+    "line": 5099,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.export_cell_margins"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_ws_model_callback",
+    "text": "f\"Сдвиг origin (восток/север): {model.get('origin_shift_x_m', 0.0):.2f} / {model.get('origin_shift_y_m', 0.0):.2f} Рј\"",
+    "line": 5105,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.export_origin_shift"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_prepare_femtic_package_inputs",
+    "text": "Рельеф включён, но XYZ-сетка не загружена",
+    "line": 5341,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.femtic_needs_relief"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_run_make_dhexa_mesh_package_once",
+    "text": "вывод программы отсутствует",
+    "line": 451,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.generator_no_output"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_run_make_dhexa_mesh_package_once",
+    "text": "f'makeDHexaMesh завершился с кодом {completed.returncode}: {log_tail}'",
+    "line": 453,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.generator_exit"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_run_make_dhexa_mesh_package_once",
+    "text": "makeDHexaMesh не создал ожидаемые файлы: ",
+    "line": 469,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.generator_missing"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_stats_children",
+    "text": "f\" Не хватает покрытия со сторон: {', '.join(uncovered_model_sides)}.\"",
+    "line": 1243,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.coverage_sides"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_stats_children",
+    "text": "f' По краям будут использованы крайние значения файла примерно для {clipped_model_cells} ячеек.'",
+    "line": 1248,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.coverage_clipped_estimate"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_stats_children",
+    "text": "f'Пропущено строк при чтении: {skipped_lines}'",
+    "line": 1326,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.topo_skipped_lines"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_stats_children",
+    "text": "На карте рельеф прорежён для визуализации (в расчёте модели используется полный файл).",
+    "line": 1340,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.topo_display_decimated"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_ws_grid_info",
+    "text": "f'Добавлено для рельефа: {topography_layers} верхних слоев = {_fmt_int(topography_cells)} ячеек'",
+    "line": 2784,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.relief_cells"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_ws_grid_info",
+    "text": "f'Итого: {nx} x {ny} x {nz} = {_fmt_int(total_cells)}'",
+    "line": 2788,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.mesh_cells_total"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_ws_model_callback",
+    "text": "Сначала импортируйте хотя бы один .edi файл.",
+    "line": 4789,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.modem_needs_stations"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_ws_model_callback",
+    "text": "Учет рельефа и глубин включен, но XYZ-файл не загружен или не прошел проверку.",
+    "line": 4799,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.modem_needs_relief"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_ws_model_callback",
+    "text": "Файл рельефа не покрывает часть станций. Генерация с учетом рельефа и глубин остановлена.",
+    "line": 4810,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.modem_uncovered_stations"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_ws_model_callback",
+    "text": "f'.dat не сформирован: {error}'",
+    "line": 5035,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.dat_failed"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_ws_model_callback",
+    "text": "f\"Рельеф и глубины (.ws): {model.get('topography_source_name', 'XYZ')}, Z {float(model.get('topography_surface_min_m', np.nan)):.3g} .. {float(model.get('topography_surface_max_m', np.nan)):.3g} м, добавлено верхних слоев {int(model.get('topography_air_layers', 0))}, уровень моря на глубине {float(model.get('sea_level_depth_m', 0.0)):.3g} м от верха модели\"",
+    "line": 5139,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.export_surface"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_ws_model_callback",
+    "text": "f\"Координаты станций в .dat приведены к сетке модели: в центр ячеек перенесено {(int(dat_result.get('centered_station_count', 0)) if dat_result else 0)}, высота уточнена для {(int(dat_result.get('projected_station_count', 0)) if dat_result else 0)}. В .cov маска 0 обозначает воздух, маска 9 - море.\"",
+    "line": 5150,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.export_relocated_stations"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_ws_model_callback",
+    "text": "f\"Часть ячеек модели вышла за пределы покрытия файла рельефа ({int(model.get('topography_clipped_model_cells', 0) or 0)} ячеек). Вне покрытия использованы крайние значения файла, а не экстраполяция.\"",
+    "line": 5174,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.export_clipped"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_ws_model_callback",
+    "text": "f\"Проекция XY: EPSG:{projection_epsg} ({model.get('projection_method', 'utm')})\"",
+    "line": 5216,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.export_projection"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_run_make_dhexa_mesh_package_once",
+    "text": "f'makeDHexaMesh не завершился за {timeout_seconds} с'",
+    "line": 441,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.generator_timeout"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_ws_grid_info",
+    "text": "f'Основная сетка: {nx} x {ny} x {base_nz} = {_fmt_int(base_cells)}'",
+    "line": 2801,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.base_mesh_cells"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_ws_grid_info",
+    "text": "f\"Добавлено воздуха: {femtic_counts['air_nz']} верхних слоев = {_fmt_int(femtic_counts['air_cells'])} ячеек\"",
+    "line": 2804,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.air_cells"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_ws_grid_info",
+    "text": "f\"Итого: {nx} x {ny} x {femtic_counts['earth_nz'] + femtic_counts['air_nz']} = {_fmt_int(femtic_counts['total_cells'])}\"",
+    "line": 2809,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.mesh_cells_total"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_ws_model_callback",
+    "text": "f'нет станций в {source_label}'",
+    "line": 4971,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.dat_no_stations"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_ws_model_callback",
+    "text": "f'Не удалось собрать .dat: {details}'",
+    "line": 4972,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.dat_source_error"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_femtic_mesh_callback",
+    "text": "Сначала импортируйте станции и соберите сетку.",
+    "line": 5718,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.femtic_needs_stations"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_femtic_mesh_callback",
+    "text": "Архив: femtic_model.zip",
+    "line": 5885,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.femtic_archive"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_femtic_mesh_callback",
+    "text": "f\"Файлы: {', '.join(generated_files)}\"",
+    "line": 5886,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.export_files"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_femtic_mesh_callback",
+    "text": "f\"Сетка (nx, ny, nz): {meshgen_result['nx']}, {meshgen_result['ny']}, {meshgen_result['nz']}\"",
+    "line": 5907,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.export_mesh"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_femtic_mesh_callback",
+    "text": "f\"X (км): {meshgen_result['x_min_km']:.3f} .. {meshgen_result['x_max_km']:.3f}\"",
+    "line": 5910,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.femtic_axis_extent"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_femtic_mesh_callback",
+    "text": "f\"Y (км): {meshgen_result['y_min_km']:.3f} .. {meshgen_result['y_max_km']:.3f}\"",
+    "line": 5913,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.femtic_axis_extent"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_femtic_mesh_callback",
+    "text": "f\"Глубина (км): 0 .. {meshgen_result['depth_max_km']:.3f}\"",
+    "line": 5916,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.femtic_depth_extent"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_femtic_mesh_callback",
+    "text": "f\"Отключено через SE < 0: Z — {observe_result.get('masked_impedance_components', 0)}, T — {observe_result.get('masked_tipper_components', 0)}.\"",
+    "line": 5932,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.femtic_masked"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_femtic_mesh_callback",
+    "text": "Рельеф отключён; TOPO опущен.",
+    "line": 5964,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.femtic_topo_off"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_femtic_mesh_callback",
+    "text": "f\"Рельеф: {meshgen_result['topography_point_count']} точек; IDW N={meshgen_result['topography_max_points']}, радиус={meshgen_result['topography_search_radius_km']:g} км, ε={meshgen_result['topography_epsilon_km']:g} км; Z={meshgen_result['topography_z_min_km']:.3f} .. {meshgen_result['topography_z_max_km']:.3f} км.\"",
+    "line": 5967,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.femtic_topo_info"
+    ]
+  },
+  {
+    "file": "mtvis/model_building_helpers.py",
+    "function": "_make_air_block_editor_rows",
+    "text": "f'ячейка {cell_min:.0f}–{cell_max:.0f} м · высота {lower:.0f}–{upper:.0f} м'",
+    "line": 763,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.air_block_range"
+    ]
+  },
+  {
+    "file": "mtvis/model_building_helpers.py",
+    "function": "_make_air_block_editor_rows",
+    "text": "f'Блок {index + 1}'",
+    "line": 771,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.block"
+    ]
+  },
+  {
+    "file": "mtvis/model_building_helpers.py",
+    "function": "_make_air_block_editor_rows",
+    "text": "Ячеек",
+    "line": 787,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.block_cells"
+    ]
+  },
+  {
+    "file": "mtvis/model_building_helpers.py",
+    "function": "_make_air_block_editor_rows",
+    "text": "Коэф.",
+    "line": 803,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.block_factor"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Параметры файла ковариации ModEM (.cov)",
+    "line": 2932,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.cov_settings"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Экспорт файлов модели",
+    "line": 2993,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.model_export"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Экспорт FEMTIC mesh",
+    "line": 3042,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.femtic_export"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Среднее количество ячеек между точками",
+    "line": 2038,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.cells_between"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Ось Y (восток): ядро и паддинг",
+    "line": 2064,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.east_grid"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Ось X (север): ядро и паддинг",
+    "line": 2316,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.north_grid"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Общее количество ячеек модели",
+    "line": 2569,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.total_cells"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Экспорт конформной FEMTIC Hexa-сетки из текущей Regular mesh. Локальное сгущение отключено.",
+    "line": 3049,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.femtic_export_help"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Сформировать FEMTIC mesh",
+    "line": 3100,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.generate_femtic"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Рельеф и глубины",
+    "line": 2675,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "builder.relief_trace"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Формат файла: регулярная сетка XYZ (x y z) или ESRI ASCII (.asc). Координаты — проекционные (м) или географические (широта/долгота). Z — высоты в метрах: положительные — суша, отрицательные — глубины моря.",
+    "line": 2677,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.relief_help"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Отступы ядра по оси Y",
+    "line": 2127,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.east_core_margins"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Паддинг по оси Y",
+    "line": 2194,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.east_padding"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Отступы ядра по оси X",
+    "line": 2379,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.north_core_margins"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Паддинг по оси X",
+    "line": 2446,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.north_padding"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Создать .cov файл",
+    "line": 2939,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.cov_enable"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Сглаживание по X/Y",
+    "line": 2948,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.cov_horizontal"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Сглаживание по Z",
+    "line": 2961,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.cov_vertical"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Количество сглаживаний",
+    "line": 2974,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.cov_iterations"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Сгенерировать файлы",
+    "line": 3022,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.generate_modem"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Ячейка ядра (Y), м",
+    "line": 2071,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.east_cell"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Количество ячеек ядра (без отступов)",
+    "line": 2083,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.core_cell_count"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Отступ W, яч",
+    "line": 2138,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.west_margin"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Отступ E, яч",
+    "line": 2150,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.east_margin"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Паддинг по Y: 1-я ячейка, м",
+    "line": 2230,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.east_padding_first"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Паддинг по Y: коэф. нового блока",
+    "line": 2242,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.east_padding_factor"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Ячейка ядра (X), м",
+    "line": 2323,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.north_cell"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Отступ N, яч",
+    "line": 2390,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.north_margin"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Отступ S, яч",
+    "line": 2402,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.south_margin"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Паддинг по X: 1-я ячейка, м",
+    "line": 2482,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.north_padding_first"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Паддинг по X: коэф. нового блока",
+    "line": 2494,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.north_padding_factor"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Итоговая ширина ядра по Y, м",
+    "line": 2096,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.east_core_width"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Всего ячеек ядра по оси Y",
+    "line": 2163,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.east_core_total"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Всего паддинг-ячеек по оси Y",
+    "line": 2206,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.east_padding_total"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Добавить блок",
+    "line": 2256,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.add_block"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Удалить последний",
+    "line": 2262,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.remove_block"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Итоговая ширина паддинга по Y, м",
+    "line": 2287,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.east_padding_width"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Итоговая ширина ядра по X, м",
+    "line": 2348,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.north_core_width"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Всего ячеек ядра по оси X",
+    "line": 2415,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.north_core_total"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Всего паддинг-ячеек по оси X",
+    "line": 2458,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.north_padding_total"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Итоговая ширина паддинга по X, м",
+    "line": 2539,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.north_padding_width"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Настройка слоёв воздуха",
+    "line": 2846,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.air_editor"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Воздух рассчитывается автоматически с равномерным шагом. Выберите «Настраиваемые блоки», чтобы настроить слои.",
+    "line": 2873,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.air_auto_note"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Базовое имя файлов",
+    "line": 3001,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.export_basename"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Точек рельефа для расчёта",
+    "line": 3057,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.femtic_idw_points"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Сколько ближайших точек участвует в расчёте.",
+    "line": 3058,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.femtic_idw_points_help"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Радиус поиска точек, км",
+    "line": 3070,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.femtic_idw_radius"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Максимальное расстояние до используемых точек.",
+    "line": 3071,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.femtic_idw_radius_help"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Защитная поправка расстояния, км",
+    "line": 3084,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.femtic_idw_epsilon"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Предотвращает деление на ноль; обычно менять не требуется.",
+    "line": 3085,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.femtic_idw_epsilon_help"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Расчёт высоты рельефа",
+    "line": 2721,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.relief_sampling"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Учёт моря",
+    "line": 2735,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.ocean_mode"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "УЭС моря, Ом·м",
+    "line": 2749,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.ocean_resistivity"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Морские станции",
+    "line": 2780,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.ocean_station_position"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "УЭС воздуха",
+    "line": 2794,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.air_resistivity"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Первая ячейка воздуха, м",
+    "line": 2854,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.air_first"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Расширенные настройки моря",
+    "line": 2761,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.ocean_advanced"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Автоматически",
+    "line": 2725,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.sampling_adaptive"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "По центру ячейки",
+    "line": 2726,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.sampling_bilinear"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Без воды",
+    "line": 2739,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.ocean_none"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Море",
+    "line": 2740,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.ocean_sea"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Порог закрепления воды",
+    "line": 2764,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.ocean_fixed_threshold"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "На поверхности воды",
+    "line": 2784,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.ocean_station_surface"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "На морском дне",
+    "line": 2785,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.ocean_station_bottom"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "10^8 Ом·м",
+    "line": 2798,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.air_rho_8"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "10^10 Ом·м",
+    "line": 2799,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.air_rho_10"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "10^12 Ом·м",
+    "line": 2800,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.air_rho_12"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "f'Сглаживание суши: {label}, яч.'",
+    "line": 2810,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.taper_north",
+      "regular.taper_south",
+      "regular.taper_east",
+      "regular.taper_west"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Фиксированный шаг",
+    "line": 2866,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.air_fixed"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Настраиваемые блоки",
+    "line": 2867,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.air_blocks"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [Regular]",
+    "text": "Удалить последний блок",
+    "line": 2898,
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.remove_block"
+    ]
+  },
+  {
+    "line": 114,
+    "function": "make_log_period_grid",
+    "text": "period_min must be > 0",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.positive"
+    ]
+  },
+  {
+    "line": 116,
+    "function": "make_log_period_grid",
+    "text": "period_max must be > 0",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.positive"
+    ]
+  },
+  {
+    "line": 118,
+    "function": "make_log_period_grid",
+    "text": "period_max must be >= period_min",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.period_order"
+    ]
+  },
+  {
+    "line": 120,
+    "function": "make_log_period_grid",
+    "text": "periods_per_decade must be > 0",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.positive"
+    ]
+  },
+  {
+    "line": 1879,
+    "function": "_interpolate_regular_surface_to_grid",
+    "text": "Topography axes must be one-dimensional",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.topo_axes_1d"
+    ]
+  },
+  {
+    "line": 1881,
+    "function": "_interpolate_regular_surface_to_grid",
+    "text": "Topography grid must have at least two nodes along each axis",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.topo_axes_nodes"
+    ]
+  },
+  {
+    "line": 1883,
+    "function": "_interpolate_regular_surface_to_grid",
+    "text": "Topography z_grid shape does not match x/y axes",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.topo_grid_shape"
+    ]
+  },
+  {
+    "line": 1885,
+    "function": "_interpolate_regular_surface_to_grid",
+    "text": "Topography axes must be strictly increasing",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.topo_axes_increasing"
+    ]
+  },
+  {
+    "line": 2481,
+    "function": "build_modem_ws_model_from_stations",
+    "text": "No stations available for model generation",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.mesh_no_stations"
+    ]
+  },
+  {
+    "line": 2483,
+    "function": "build_modem_ws_model_from_stations",
+    "text": "core_cell_size_x must be > 0",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.positive"
+    ]
+  },
+  {
+    "line": 2485,
+    "function": "build_modem_ws_model_from_stations",
+    "text": "core_cell_size_y must be > 0",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.positive"
+    ]
+  },
+  {
+    "line": 2487,
+    "function": "build_modem_ws_model_from_stations",
+    "text": "initial_resistivity must be > 0",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.positive"
+    ]
+  },
+  {
+    "line": 2489,
+    "function": "build_modem_ws_model_from_stations",
+    "text": "core_margin_cells must be >= 0",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.nonnegative"
+    ]
+  },
+  {
+    "line": 2491,
+    "function": "build_modem_ws_model_from_stations",
+    "text": "air_resistivity must be > 0",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.positive"
+    ]
+  },
+  {
+    "line": 2494,
+    "function": "build_modem_ws_model_from_stations",
+    "text": "ocean_resistivity must be > 0",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.positive"
+    ]
+  },
+  {
+    "line": 2497,
+    "function": "build_modem_ws_model_from_stations",
+    "text": "ocean_mode must be 'none' or 'sea'",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.invalid_ocean_mode"
+    ]
+  },
+  {
+    "line": 2500,
+    "function": "build_modem_ws_model_from_stations",
+    "text": "ocean_fix_threshold must be between 0 and 1",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.ocean_threshold_range"
+    ]
+  },
+  {
+    "line": 2617,
+    "function": "build_modem_ws_model_from_stations",
+    "text": "No valid projected station coordinates",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.invalid_projected_stations"
+    ]
+  },
+  {
+    "line": 2691,
+    "function": "build_modem_ws_model_from_stations",
+    "text": "vertical_count must be > 0",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.positive"
+    ]
+  },
+  {
+    "line": 3326,
+    "function": "modem_ws_model_to_string",
+    "text": "res_model must have shape (nz, ny, nx)",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.model_res_shape"
+    ]
+  },
+  {
+    "line": 3330,
+    "function": "modem_ws_model_to_string",
+    "text": "dx/dy/dz sizes must match res_model dimensions",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.model_res_dimensions"
+    ]
+  },
+  {
+    "line": 3374,
+    "function": "modem_covariance_to_string",
+    "text": "Covariance dimensions must be positive",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.cov_positive_dimensions"
+    ]
+  },
+  {
+    "line": 3380,
+    "function": "modem_covariance_to_string",
+    "text": "smoothing_horizontal must be >= 0",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.nonnegative"
+    ]
+  },
+  {
+    "line": 3382,
+    "function": "modem_covariance_to_string",
+    "text": "smoothing_vertical must be >= 0",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.nonnegative"
+    ]
+  },
+  {
+    "line": 3384,
+    "function": "modem_covariance_to_string",
+    "text": "smoothing_iterations must be >= 0",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.nonnegative"
+    ]
+  },
+  {
+    "line": 3617,
+    "function": "_normalize_impedance_export_mode",
+    "text": "f'Unsupported impedance export mode: {mode}'",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.invalid_impedance_mode"
+    ]
+  },
+  {
+    "line": 3784,
+    "function": "build_modem_data_from_stations",
+    "text": "No stations available for .dat generation",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.dat_stations_empty"
+    ]
+  },
+  {
+    "line": 3795,
+    "function": "build_modem_data_from_stations",
+    "text": "tipper_default_error must be > 0",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.positive"
+    ]
+  },
+  {
+    "line": 3797,
+    "function": "build_modem_data_from_stations",
+    "text": "magnetic_default_error must be > 0",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.positive"
+    ]
+  },
+  {
+    "line": 3840,
+    "function": "build_modem_data_from_stations",
+    "text": "No ModEM data blocks selected for export",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.dat_blocks_empty"
+    ]
+  },
+  {
+    "line": 3865,
+    "function": "build_modem_data_from_stations",
+    "text": "No selected-component periods found in stations",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.dat_periods_empty"
+    ]
+  },
+  {
+    "line": 4352,
+    "function": "build_modem_data_from_stations",
+    "text": "No valid rows to write into ModEM .dat",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.dat_rows_empty"
+    ]
+  },
+  {
+    "line": 2758,
+    "function": "build_modem_ws_model_from_stations",
+    "text": "Topography grid must contain at least 2 x-values and 2 y-values",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.topo_too_small"
+    ]
+  },
+  {
+    "line": 2760,
+    "function": "build_modem_ws_model_from_stations",
+    "text": "Topography z_grid shape does not match x/y axes",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.topo_grid_shape"
+    ]
+  },
+  {
+    "line": 3427,
+    "function": "modem_covariance_to_string",
+    "text": "mask_model shape must match (nz, ny, nx)",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.cov_mask_shape"
+    ]
+  },
+  {
+    "line": 3810,
+    "function": "build_modem_data_from_stations",
+    "text": "Mesh geometry is required for topo-aware .dat generation",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.dat_mesh_required"
+    ]
+  },
+  {
+    "line": 3812,
+    "function": "build_modem_data_from_stations",
+    "text": "mesh_res_model is required for topo-aware .dat generation",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.dat_model_required"
+    ]
+  },
+  {
+    "line": 3819,
+    "function": "build_modem_data_from_stations",
+    "text": "mesh_res_model shape must match mesh dimensions",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.dat_mesh_shape"
+    ]
+  },
+  {
+    "line": 3823,
+    "function": "build_modem_data_from_stations",
+    "text": "mesh_covariance_mask shape must match mesh dimensions",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.dat_cov_shape"
+    ]
+  },
+  {
+    "line": 3827,
+    "function": "build_modem_data_from_stations",
+    "text": "mesh_water_depth_grid shape must match horizontal mesh dimensions",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.dat_water_shape"
+    ]
+  },
+  {
+    "line": 3878,
+    "function": "build_modem_data_from_stations",
+    "text": "target_periods is empty after validation",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.dat_target_empty"
+    ]
+  },
+  {
+    "line": 2831,
+    "function": "build_modem_ws_model_from_stations",
+    "text": "topography_sampling_mode must be 'bilinear' or 'adaptive'",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.invalid_sampling_mode"
+    ]
+  },
+  {
+    "line": 3891,
+    "function": "build_modem_data_from_stations",
+    "text": "period_count must be > 0",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.positive"
+    ]
+  },
+  {
+    "line": 3893,
+    "function": "build_modem_data_from_stations",
+    "text": "period_min must be > 0",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.positive"
+    ]
+  },
+  {
+    "line": 3895,
+    "function": "build_modem_data_from_stations",
+    "text": "period_max must be > 0",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.positive"
+    ]
+  },
+  {
+    "line": 3897,
+    "function": "build_modem_data_from_stations",
+    "text": "period_max must be >= period_min",
+    "file": "mtvis/io_parsers.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.period_order"
+    ]
+  },
+  {
+    "line": 124,
+    "function": "_femtic_impedance_scale_from_internal_units",
+    "text": "f'Unsupported impedance units for FEMTIC export: {units_text}'",
+    "file": "mtvis/femtic_export.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.femtic_z_units"
+    ]
+  },
+  {
+    "line": 58,
+    "function": "_positive_float",
+    "text": "f'{name} must be > 0'",
+    "file": "mtvis/femtic_export.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.positive"
+    ]
+  },
+  {
+    "line": 202,
+    "function": "_model_edges_km",
+    "text": "Model must contain non-empty dx, dy, dz arrays",
+    "file": "mtvis/femtic_export.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.femtic_mesh_dimensions"
+    ]
+  },
+  {
+    "line": 281,
+    "function": "build_femtic_rectangular_meshgen",
+    "text": "Model must contain at least one earth layer in dz",
+    "file": "mtvis/femtic_export.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.femtic_earth_layers"
+    ]
+  },
+  {
+    "line": 488,
+    "function": "build_femtic_observe_data_from_stations",
+    "text": "No stations available for observe.dat generation",
+    "file": "mtvis/femtic_export.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.femtic_observe_stations"
+    ]
+  },
+  {
+    "line": 678,
+    "function": "build_femtic_observe_data_from_stations",
+    "text": "No valid impedance or tipper data for observe.dat generation",
+    "file": "mtvis/femtic_export.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.femtic_observe_no_valid_tf"
+    ]
+  },
+  {
+    "line": 315,
+    "function": "build_femtic_rectangular_meshgen",
+    "text": "Topography must contain matching x_values, y_values, and z_grid",
+    "file": "mtvis/femtic_export.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.femtic_topo_shape"
+    ]
+  },
+  {
+    "line": 331,
+    "function": "build_femtic_rectangular_meshgen",
+    "text": "Topography contains non-finite coordinates",
+    "file": "mtvis/femtic_export.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.femtic_invalid_topo_coords"
+    ]
+  },
+  {
+    "line": 333,
+    "function": "build_femtic_rectangular_meshgen",
+    "text": "Stage 1 FEMTIC topography export does not support bathymetry",
+    "file": "mtvis/femtic_export.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.femtic_bathymetry"
+    ]
+  },
+  {
+    "line": 338,
+    "function": "build_femtic_rectangular_meshgen",
+    "text": "Topography alignment with the model is unavailable",
+    "file": "mtvis/femtic_export.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.femtic_topo_align"
+    ]
+  },
+  {
+    "line": 343,
+    "function": "build_femtic_rectangular_meshgen",
+    "text": "topography_max_points must be a positive integer",
+    "file": "mtvis/femtic_export.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.femtic_topo_max_points"
+    ]
+  },
+  {
+    "line": 353,
+    "function": "build_femtic_rectangular_meshgen",
+    "text": "Topography exceeds the top of the FEMTIC air layers",
+    "file": "mtvis/femtic_export.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.femtic_topo_air_limit"
+    ]
+  },
+  {
+    "line": 323,
+    "function": "build_femtic_rectangular_meshgen",
+    "text": "Topography point coordinates must match z_grid",
+    "file": "mtvis/femtic_export.py",
+    "classification": "localized_regular",
+    "reason": "Regular presentation reads structured text in both locales.",
+    "translation_keys": [
+      "regular.femtic_topo_points_shape"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_augment_topography_meta_with_model_coverage",
+    "text": "запад",
+    "line": 1172,
+    "classification": "technical_literal",
+    "reason": "Existing stored direction value. The presentation localizes the displayed edge."
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_augment_topography_meta_with_model_coverage",
+    "text": "восток",
+    "line": 1174,
+    "classification": "technical_literal",
+    "reason": "Existing stored direction value. The presentation localizes the displayed edge."
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_augment_topography_meta_with_model_coverage",
+    "text": "юг",
+    "line": 1176,
+    "classification": "technical_literal",
+    "reason": "Existing stored direction value. The presentation localizes the displayed edge."
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_augment_topography_meta_with_model_coverage",
+    "text": "север",
+    "line": 1178,
+    "classification": "technical_literal",
+    "reason": "Existing stored direction value. The presentation localizes the displayed edge."
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_stats_children",
+    "text": "запад",
+    "line": 1234,
+    "classification": "technical_literal",
+    "reason": "Compatibility lookup for stored direction values. The user sees the catalog label."
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_stats_children",
+    "text": "восток",
+    "line": 1234,
+    "classification": "technical_literal",
+    "reason": "Compatibility lookup for stored direction values. The user sees the catalog label."
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_stats_children",
+    "text": "юг",
+    "line": 1235,
+    "classification": "technical_literal",
+    "reason": "Compatibility lookup for stored direction values. The user sees the catalog label."
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_stats_children",
+    "text": "север",
+    "line": 1235,
+    "classification": "technical_literal",
+    "reason": "Compatibility lookup for stored direction values. The user sees the catalog label."
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_femtic_mesh_callback",
+    "text": "Координаты: local km из текущей модельной системы",
+    "line": 5847,
+    "classification": "deferred_dhexa",
+    "reason": "D-Hexa-only presentation branch. The Regular export response uses bound text."
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_femtic_mesh_callback",
+    "text": "f'; исходная проекция EPSG:{epsg}'",
+    "line": 5849,
+    "classification": "deferred_dhexa",
+    "reason": "D-Hexa-only presentation branch. The Regular export response uses bound text."
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_femtic_mesh_callback",
+    "text": "f'Не удалось сформировать FEMTIC mesh-файлы: {error}'",
+    "line": 5784,
+    "classification": "deferred_dhexa",
+    "reason": "D-Hexa-only presentation branch. The Regular export response uses bound text."
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_femtic_mesh_callback",
+    "text": "f\"Timing: preparation {python_preparation_seconds:.3f} s; makeDHexaMesh {package_result['executable_seconds']:.3f} с; postprocessing {package_result['postprocessing_seconds']:.3f} с; archive {package_result['archive_seconds']:.3f} s; response {package_result['response_preparation_seconds']:.3f} s.\"",
+    "line": 5899,
+    "classification": "deferred_dhexa",
+    "reason": "D-Hexa-only presentation branch. The Regular export response uses bound text."
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "_vertical_grid_panel",
+    "text": "Вертикальная ось Z",
+    "line": 631,
+    "classification": "deferred_dhexa",
+    "reason": "Literal used by the D-Hexa-only branch of the shared vertical panel."
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "_vertical_grid_panel",
+    "text": "Верхний слой, м",
+    "line": 668,
+    "classification": "deferred_dhexa",
+    "reason": "Literal used by the D-Hexa-only branch of the shared vertical panel."
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "_vertical_grid_panel",
+    "text": "Рост Z (коэф. нового блока)",
+    "line": 680,
+    "classification": "deferred_dhexa",
+    "reason": "Literal used by the D-Hexa-only branch of the shared vertical panel."
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "_vertical_grid_panel",
+    "text": "Всего слоев по Z",
+    "line": 643,
+    "classification": "deferred_dhexa",
+    "reason": "Literal used by the D-Hexa-only branch of the shared vertical panel."
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "_vertical_grid_panel",
+    "text": "Добавить блок",
+    "line": 694,
+    "classification": "deferred_dhexa",
+    "reason": "Literal used by the D-Hexa-only branch of the shared vertical panel."
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "_vertical_grid_panel",
+    "text": "Удалить последний",
+    "line": 700,
+    "classification": "deferred_dhexa",
+    "reason": "Literal used by the D-Hexa-only branch of the shared vertical panel."
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "_vertical_grid_panel",
+    "text": "Итоговая глубина Z, м",
+    "line": 725,
+    "classification": "deferred_dhexa",
+    "reason": "Literal used by the D-Hexa-only branch of the shared vertical panel."
+  },
+  {
+    "file": "mtvis/model_building_helpers.py",
+    "function": "_make_padding_block_editor_rows",
+    "text": "f'Блок {idx + 1}'",
+    "line": 857,
+    "classification": "deferred_dhexa",
+    "reason": "Literal used for D-Hexa editor rows. Regular rows use bound text."
+  },
+  {
+    "file": "mtvis/model_building_helpers.py",
+    "function": "_make_padding_block_editor_rows",
+    "text": "Ячеек",
+    "line": 858,
+    "classification": "deferred_dhexa",
+    "reason": "Literal used for D-Hexa editor rows. Regular rows use bound text."
+  },
+  {
+    "file": "mtvis/model_building_helpers.py",
+    "function": "_make_padding_block_editor_rows",
+    "text": "Коэф.",
+    "line": 859,
+    "classification": "deferred_dhexa",
+    "reason": "Literal used for D-Hexa editor rows. Regular rows use bound text."
   }
 ]
