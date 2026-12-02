@@ -433,6 +433,7 @@ def _project_local_polygon_to_latlon(
 
 def _add_dhexa_map_layers(
     fig: go.Figure,
+    bindings: list[dict],
     *,
     core_model: Dict[str, Any],
     stations: list,
@@ -451,22 +452,23 @@ def _add_dhexa_map_layers(
             lat, lon = _project_local_polygon_to_latlon(east_km, north_km, core_model)
             if not lat.size:
                 continue
-            purpose = "core" if index == 0 else "transition"
+            trace_index = len(fig.data)
+            bindings.extend((
+                {"path": ["data", trace_index, "name"], **message("dhexa.map_global", level=index)},
+                {"path": ["data", trace_index, "hovertemplate"], **message(
+                    "dhexa.map_cuboid_hover", level=index,
+                    purpose=message("dhexa.core" if index == 0 else "dhexa.transition"),
+                    lh=item["lh_km"], a=item["a_km"], b=item["b_km"], c=item["c_km"],
+                    x=cuboids["center_x_km"], y=cuboids["center_y_km"], z=cuboids["center_z_km"],
+                    rotation=cuboids["rotation_deg"],
+                )},
+            ))
             fig.add_trace(
                 go.Scattermap(
                     lat=lat,
                     lon=lon,
                     mode="lines",
                     line={"color": palette[index % len(palette)], "width": 3 if index == 0 else 2},
-                    name=f"Global D-Hexa L{index}",
-                    hovertemplate=(
-                        f"<b>L{index} — {purpose}</b><br>"
-                        f"lh={item['lh_km']:.4g} km<br>a={item['a_km']:.4g} km<br>"
-                        f"b={item['b_km']:.4g} km<br>c={item['c_km']:.4g} km<br>"
-                        f"center=({cuboids['center_x_km']:.4g}, {cuboids['center_y_km']:.4g}, "
-                        f"{cuboids['center_z_km']:.4g}) km<br>rotation={cuboids['rotation_deg']:.4g}°"
-                        "<extra></extra>"
-                    ),
                 )
             )
     if not (show_obs_site and isinstance(obs_site_template, dict)):
@@ -492,18 +494,20 @@ def _add_dhexa_map_layers(
                 all_lat.extend([*lat, None])
                 all_lon.extend([*lon, None])
         if all_lat:
+            trace_index = len(fig.data)
+            bindings.extend((
+                {"path": ["data", trace_index, "name"], **message("dhexa.map_obs", level=level)},
+                {"path": ["data", trace_index, "hovertemplate"], **message(
+                    "dhexa.map_obs_hover", level=level, length=item["length_km"],
+                    lh=item["lh_km"], oblateness=item["oblateness"],
+                )},
+            ))
             fig.add_trace(
                 go.Scattermap(
                     lat=all_lat,
                     lon=all_lon,
                     mode="lines",
                     line={"color": "rgba(13,148,136,0.8)", "width": 1 + (level == 0)},
-                    name=f"Obs-site refinement L{level}",
-                    hovertemplate=(
-                        f"Obs-site L{level}<br>length={item['length_km']:.4g} km<br>"
-                        f"lh={item['lh_km']:.4g} km<br>oblateness={item['oblateness']:.4g}"
-                        "<extra></extra>"
-                    ),
                 )
             )
 
@@ -1251,6 +1255,7 @@ def create_edi_map_figure(
     if isinstance(core_model, dict):
         _add_dhexa_map_layers(
             fig,
+            bindings,
             core_model=core_model,
             stations=stations,
             dhexa_plan=dhexa_plan,

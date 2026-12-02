@@ -852,15 +852,12 @@ def _make_padding_block_editor_rows(axis: str, raw_blocks: Any, id_prefix: str =
         min_total_count=min_total,
     )
     rows = []
+    branch = "regular" if id_prefix == "ws" else id_prefix
     for idx, block in enumerate(blocks):
-        target = f"regular-block-{axis}-{idx}"
-        block_title = f"Блок {idx + 1}"
-        cells_label = "Ячеек"
-        factor_label = "Коэф."
-        if id_prefix == "ws":
-            block_title = bound_text(message("regular.block", number=idx + 1), f"{target}-title")
-            cells_label = bound_text(message("regular.block_cells"), f"{target}-count")
-            factor_label = bound_text(message("regular.block_factor"), f"{target}-factor")
+        target = f"{branch}-block-{axis}-{idx}"
+        block_title = bound_text(message("regular.block", number=idx + 1), f"{target}-title")
+        cells_label = bound_text(message("regular.block_cells"), f"{target}-count")
+        factor_label = bound_text(message("regular.block_factor"), f"{target}-factor")
         rows.append(
             dmc.Grid(
                 [

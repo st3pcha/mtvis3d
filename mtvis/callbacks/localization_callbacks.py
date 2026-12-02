@@ -7,7 +7,9 @@ from dash import ALL, Input, Output, State, ctx, no_update, set_props
 from mtvis.i18n import render_message, resolve_locale, translate
 from mtvis.callbacks.colorbar_callbacks import auto_placeholders
 from mtvis.error_policy import ERROR_COMPONENTS
-from mtvis.layout.main_layout import BUILDER_GRAPH_IDS, VIS_PALETTE_LABELS
+from mtvis.layout.main_layout import (
+    BUILDER_GRAPH_IDS, DHEXA_TABLE_COLUMNS, VIS_PALETTE_LABELS, dhexa_table_columns,
+)
 from mtvis.layout.nrms_tab_layout import (
     CONVERGENCE_CHOICE_LABELS, CONVERGENCE_GRAPH_IDS, CONVERGENCE_TEXT_LABELS,
     NRMS_CHOICE_LABELS, NRMS_GRAPH_IDS, NRMS_TEXT_LABELS,
@@ -373,9 +375,47 @@ REGULAR_CHOICES = (
 )
 
 
+DHEXA_LABELS = (
+    *((f"dhexa-{stem}", prop, f"regular.{key}") for stem, prop, key in (
+        ("vertical-title", "children", "vertical"),
+        ("vertical-total-caption", "children", "vertical_total"),
+        ("vertical-first", "label", "vertical_first"),
+        ("vertical-factor", "label", "vertical_factor"),
+        ("vertical-blocks-add", "children", "add_block"),
+        ("vertical-blocks-remove", "children", "remove_block"),
+        ("vertical-depth-caption", "children", "mesh_depth"),
+        ("topography-max-points", "label", "femtic_idw_points"),
+        ("topography-search-radius", "label", "femtic_idw_radius"),
+        ("topography-epsilon", "label", "femtic_idw_epsilon"),
+    )),
+    *((f"dhexa-{stem}", prop, f"dhexa.{key}") for stem, prop, key in (
+        ("show-cuboids", "label", "show_cuboids"),
+        ("show-obs-site", "label", "show_obs"),
+        ("cuboids-title", "children", "cuboids_title"),
+        ("center-x", "label", "center_x"),
+        ("center-y", "label", "center_y"),
+        ("center-z", "label", "center_z"),
+        ("rotation", "label", "rotation"),
+        ("add-level", "children", "add_level"),
+        ("copy-auto", "children", "copy_plan"),
+        ("topography-title", "children", "topography"),
+        ("generate-button", "children", "generate"),
+    )),
+    ("obs-site-heading", "label", "dhexa.show_obs"),
+    ("obs-site-enabled", "label", "dhexa.show_obs"),
+    ("obs-site-count-caption", "children", "dhexa.stations"),
+    ("obs-site-add-level", "children", "dhexa.add_level"),
+    ("obs-site-copy-auto", "children", "dhexa.copy_template"),
+)
+
+DHEXA_CHOICES = (
+    ("dhexa-mode", "data", (("automatic", "dhexa.plan_automatic"), ("manual", "dhexa.plan_manual"))),
+    ("obs-site-mode", "data", (("automatic", "dhexa.automatic"), ("custom", "dhexa.custom"))),
+)
+
 TEXT_LABELS = (
     PILOT_LABELS + SECTION_LABELS + VISUALIZATION_LABELS + CURVE_TEXT_LABELS
-    + NRMS_TEXT_LABELS + CONVERGENCE_TEXT_LABELS + BUILDER_LABELS + REGULAR_LABELS
+    + NRMS_TEXT_LABELS + CONVERGENCE_TEXT_LABELS + BUILDER_LABELS + REGULAR_LABELS + DHEXA_LABELS
 )
 CHOICE_LABELS = (
     ("slice-legend-layout", "data", (("vertical", "slice.legend_right"), ("horizontal", "slice.legend_top"))),
@@ -389,7 +429,12 @@ CHOICE_LABELS = (
     ("vis-load-reset-settings", "data", tuple((scope, f"vis.reset.{scope}") for scope in ("nothing", "limits", "all"))),
     ("vis-file-axis-order", "data", (("north_east", "vis.file_x_north"), ("east_north", "vis.file_x_east"))),
     ("colormap-dropdown", "data", VIS_PALETTE_LABELS),
-) + CURVE_CHOICE_LABELS + NRMS_CHOICE_LABELS + CONVERGENCE_CHOICE_LABELS + BUILDER_CHOICES + REGULAR_CHOICES
+) + CURVE_CHOICE_LABELS + NRMS_CHOICE_LABELS + CONVERGENCE_CHOICE_LABELS + BUILDER_CHOICES + REGULAR_CHOICES + DHEXA_CHOICES
+
+LABEL_PROPS = (
+    tuple((component_id, prop) for component_id, prop, _ in TEXT_LABELS + CHOICE_LABELS)
+    + tuple((table_id, "columns") for table_id in DHEXA_TABLE_COLUMNS)
+)
 
 
 def _label_values(locale):
@@ -405,7 +450,7 @@ def _label_values(locale):
     return [translate(key, locale, **params) for _cid, _prop, key in TEXT_LABELS] + [
         [{"label": translate(key, locale), "value": value} for value, key in choices]
         for _cid, _prop, choices in CHOICE_LABELS
-    ]
+    ] + [dhexa_table_columns(table_id, locale) for table_id in DHEXA_TABLE_COLUMNS]
 
 
 DYNAMIC_TEXT_CONTAINERS = (
@@ -422,13 +467,16 @@ DYNAMIC_TEXT_CONTAINERS = (
     "ws-air-blocks-container", "ws-total-cells-info", "femtic-total-cells-info",
     "ws-topography-alignment-info", "ws-air-info", "topography-import-stats",
     "ws-generation-status", "femtic-generation-status",
+    "dhexa-vertical-blocks-container", "dhexa-plan-validation", "dhexa-plan-summary",
+    "obs-site-template-validation", "obs-site-summary", "dhexa-topography-status",
+    "dhexa-actual-metrics", "dhexa-generation-status",
 )
 
 
 def localization_hooks() -> dict[str, str]:
     # Lazy descendants must get the translated props in the initial layout.
     startup_labels = {}
-    for (component_id, prop, _), value in zip(TEXT_LABELS + CHOICE_LABELS, _label_values("en")):
+    for (component_id, prop), value in zip(LABEL_PROPS, _label_values("en"), strict=True):
         startup_labels.setdefault(component_id, {})[prop] = value
     for prefix in ("", "slice-"):
         for bound, text in zip(("min", "max"), auto_placeholders(None, "en")):
@@ -535,8 +583,7 @@ def register_localization_callbacks(app) -> None:
             set_props("profile-heatmap-graph", {"figure": patch})
 
     @app.callback(
-        [Output(component_id, prop) for component_id, prop, _key in TEXT_LABELS]
-        + [Output(component_id, prop) for component_id, prop, _choices in CHOICE_LABELS],
+        [Output(component_id, prop) for component_id, prop in LABEL_PROPS],
         Input("ui-language", "value"),
     )
     def update_labels(locale):

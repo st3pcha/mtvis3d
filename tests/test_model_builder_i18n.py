@@ -158,7 +158,9 @@ def test_shared_import_relief_and_plots_replay_both_branches(monkeypatch):
         assert "uirevision" in response["ws-slice-xz-graph"]["figure"]["layout"]
     assert "Planned D-Hexa" in str(responses[1]["ws-slice-xy-title"])
 
-    nodes = _bound_nodes([imported["edi-import-status"]["children"], topo["topography-import-status"]["children"]])
+    nodes = _bound_nodes([imported["edi-import-status"]["children"],
+                          topo["topography-import-status"]["children"],
+                          topo["dhexa-topography-status"]["children"]])
     assert len(nodes) == len({node["id"]["target"] for node in nodes})
     before = copy.deepcopy(payload)
 
@@ -201,6 +203,7 @@ for (const response of input.responses) {
     assert.match(propsById.get("builder-projection-warning").children, /multiple UTM zones/);
     assert.match(propsById.get("builder-import-skipped").children, /Skipped: Пропуск\.edi: literal parser diagnostic/);
     assert.match(propsById.get("builder-relief-loaded").children, /рельеф\.xyz.*Missing elevations filled: 1/);
+    assert.match(propsById.get("dhexa-relief-loaded").children, /рельеф\.xyz.*Missing elevations filled: 1/);
     assert.match(propsById.get("ws-slice-xy-title").children, /East–North/);
     for (const id of input.graphs) {
         const figure = arriving[id].figure;
@@ -262,6 +265,7 @@ prepareResponse({}, input.errors);
 for (const props of Object.values(input.errors)) index(props.children);
 assert.match(propsById.get("builder-import-error").children, /ошибка\.edi: invalid upload payload/);
 assert.match(propsById.get("builder-relief-error").children, /No topography file path was specified/);
+assert.match(propsById.get("dhexa-relief-error").children, /No topography file path was specified/);
 assert.equal(propsById.get("regular-period-total-error").children, "error");
 assert.equal(propsById.get("dhexa-period-total-error").children, "error");
 assert.equal(input.errors["model-building-graph"].figure.layout.annotations[0].text, "Import failed");

@@ -11,7 +11,7 @@ from pyproj import Transformer
 from mtvis import io_parsers
 from mtvis.callbacks import model_building_callbacks as callbacks
 from test_branch_data_ownership import (
-    _export, _install_source, _invoke, _named, _prepare_values,
+    _export, _install_source, _dhexa_status, _invoke, _named, _prepare_values,
     _recommend_and_plan, _replace_cell, app,
 )
 from test_branch_physics_ownership import _preview
@@ -102,16 +102,16 @@ def test_enable_independence_restore_and_disabled_factor_edit(monkeypatch, geogr
     regular = _regular_outputs(values, monkeypatch)
     dhexa = _dhexa_outputs(values, monkeypatch)
     values['dhexa-generated-metrics-store'] = dhexa[2]
-    assert 'stale' not in _invoke('update_dhexa_actual_metrics', values)
+    assert 'stale' not in _dhexa_status(values)
     values[f'{branch}-use-topography-checkbox'] = False
     if branch == 'regular':
         off = _regular_outputs(values, monkeypatch)
         assert off[1] != regular[1] and off[3] != regular[3]
         assert _dhexa_outputs(values, monkeypatch)[:2] == dhexa[:2]
         assert values['dhexa-use-topography-checkbox'] is True
-        assert 'stale' not in _invoke('update_dhexa_actual_metrics', values)
+        assert 'stale' not in _dhexa_status(values)
     else:
-        assert 'stale' in _invoke('update_dhexa_actual_metrics', values)
+        assert 'stale' in _dhexa_status(values)
         off = _dhexa_outputs(values, monkeypatch)
         assert off[1] == {'enabled': False} and 'topo.xyz' not in off[0]
         assert _regular_outputs(values, monkeypatch) == regular
@@ -119,7 +119,7 @@ def test_enable_independence_restore_and_disabled_factor_edit(monkeypatch, geogr
         values['dhexa-generated-metrics-store'] = off[2]
         values['dhexa-topography-decimation'] = 2
         assert _dhexa_outputs(values, monkeypatch)[:2] == off[:2]
-        assert 'stale' not in _invoke('update_dhexa_actual_metrics', values)
+        assert 'stale' not in _dhexa_status(values)
     values[f'{branch}-use-topography-checkbox'] = True
     if branch == 'regular':
         assert _regular_outputs(values, monkeypatch) == regular
@@ -157,15 +157,15 @@ def test_decimation_bidirectional_outputs_provenance_and_fingerprint(monkeypatch
         assert after_regular[1] != regular[1] and after_regular[3] != regular[3]
         assert after_dhexa[:2] == dhexa[:2]
         assert callbacks._dhexa_geometry_fingerprint(after_dhexa[0], executable) == fingerprint
-        assert 'stale' not in _invoke('update_dhexa_actual_metrics', values)
+        assert 'stale' not in _dhexa_status(values)
     else:
         assert after_regular == regular
         assert after_dhexa[0]['topo.xyz'] != dhexa[0]['topo.xyz']
         assert after_dhexa[1]['content_sha256'] != dhexa[1]['content_sha256']
         assert callbacks._dhexa_geometry_fingerprint(after_dhexa[0], executable) != fingerprint
-        assert 'stale' in _invoke('update_dhexa_actual_metrics', values)
+        assert 'stale' in _dhexa_status(values)
         values['dhexa-generated-metrics-store'] = after_dhexa[2]
-        assert 'stale' not in _invoke('update_dhexa_actual_metrics', values)
+        assert 'stale' not in _dhexa_status(values)
     assert source == values['source-topography-store']
 
 
@@ -191,7 +191,7 @@ def test_source_replacement_preserves_private_preferences(monkeypatch, enabled):
     assert after_regular[0]['meta']['content_sha256'] != regular[0]['meta']['content_sha256']
     assert (after_regular[1] != regular[1]) == enabled[0]
     after_dhexa = _dhexa_outputs(values, monkeypatch)
-    assert ('stale' in _invoke('update_dhexa_actual_metrics', values)) == enabled[1]
+    assert ('stale' in _dhexa_status(values)) == enabled[1]
     if enabled[1]:
         assert after_dhexa[0]['topo.xyz'] != dhexa[0]['topo.xyz']
         assert after_dhexa[1]['source_sha256'] == meta['source_sha256']
@@ -212,12 +212,12 @@ def test_advanced_relief_configuration_independence(monkeypatch):
                    'ws-air-first-cell': 50.})
     regular = _regular_outputs(values, monkeypatch)
     assert _dhexa_outputs(values, monkeypatch)[:2] == dhexa[:2]
-    assert 'stale' not in _invoke('update_dhexa_actual_metrics', values)
+    assert 'stale' not in _dhexa_status(values)
     for field, value, provenance_field in [('max-points', 5, 'max_points'),
                                             ('search-radius', 4., 'search_radius_km'),
                                             ('epsilon', .002, 'epsilon_km')]:
         values[f'dhexa-topography-{field}'] = value
-        assert 'stale' in _invoke('update_dhexa_actual_metrics', values)
+        assert 'stale' in _dhexa_status(values)
         changed = _dhexa_outputs(values, monkeypatch)
         assert changed[1][provenance_field] == value
         assert changed[1]['decimation_factor'] == 4
@@ -225,7 +225,7 @@ def test_advanced_relief_configuration_independence(monkeypatch):
         assert changed[0]['meshgen.inp'] != dhexa[0]['meshgen.inp']
         assert _regular_outputs(values, monkeypatch) == regular
         values['dhexa-generated-metrics-store'] = changed[2]
-        assert 'stale' not in _invoke('update_dhexa_actual_metrics', values)
+        assert 'stale' not in _dhexa_status(values)
 
 
 def test_regular_marine_materials_do_not_enable_dhexa_bathymetry(monkeypatch):

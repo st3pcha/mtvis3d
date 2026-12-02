@@ -25,6 +25,8 @@ from mtvis.io_parsers import (
     process_topography_source,
 )
 from mtvis.dhexa_planner import (
+    DHEXA_WARNING_TEXT,
+    attainable_horizontal_edge_km,
     cuboid_plan_view_polygon,
     evaluate_dhexa_plan,
     plan_dhexa_mesh,
@@ -70,7 +72,7 @@ def _topography_fill_message(meta):
     return message_text("builder.relief_fill", count=count, percent=percent, distance=distance_km)
 
 
-def _bind_regular_status_lines(rows, target):
+def _bind_status_lines(rows, target):
     for index, row in enumerate(rows):
         if isinstance(row.children, MessageText):
             row.children = bound_text(row.children, f"{target}-{index}")
@@ -193,107 +195,93 @@ def _dhexa_freshness(generated: dict, current: dict | None) -> tuple[bool, bool]
     return geometry_current, archive_current
 
 
+# Planner diagnostics travel through Dash stores as their original English strings.
+_DHEXA_WARNING_MESSAGES = {
+    text.format(**params): message(f"dhexa.{key}", **params)
+    for key, text in DHEXA_WARNING_TEXT.items()
+    for params in ([{"axis": axis} for axis in ("a", "b", "c")] if key == "small_cuboid" else [{}])
+}
+
+
 def _dhexa_plan_summary(
     plan: dict,
     actual_final_elements: int | None = None,
     internal_reference_total_elements: int | None = None,
+    *,
+    target: str = "dhexa-plan",
 ):
     metrics = plan["metrics"]
-    cuboids = plan["cuboids"]["items"]
-    if plan.get("mode", "automatic") == "automatic":
-        threshold_note = (
-            "Automatic lh is serialized strictly inside each dyadic threshold interval. "
-            "Expected direct edge is the selected dyadic side before balancing. "
-        )
-    else:
-        threshold_note = (
-            "Manual lh is serialized literally; an exact floating-point threshold can make some cells one level finer. "
-            "Expected direct edge is the selected dyadic side before balancing. "
-        )
+    cuboids = plan["cuboids"]
+    items = cuboids["items"]
+    manual = plan.get("mode") == "manual"
+    nan = float("nan")
     rows = [
-        html.Tr(
-            [
-                html.Td(index),
-                html.Td(f"{item['lh_km']:.4g}"),
-                html.Td(f"{item['a_km']:.4g}"),
-                html.Td(f"{item['b_km']:.4g}"),
-                html.Td(f"{item['c_km']:.4g}"),
-                html.Td(
-                    f"{item.get('expected_edge_km', item['lh_km']):.4g}"
-                ),
-                html.Td("ядро" if index == 0 else "переход"),
-            ]
-        )
-        for index, item in enumerate(cuboids)
+        html.Tr([
+            html.Td(index),
+            html.Td(f"{item['lh_km']:.4g}"),
+            html.Td(f"{item['a_km']:.4g}"),
+            html.Td(f"{item['b_km']:.4g}"),
+            html.Td(f"{item['c_km']:.4g}"),
+            html.Td(f"{item.get('expected_edge_km', item['lh_km']):.4g}"),
+            html.Td(bound_text(
+                message("dhexa.core" if index == 0 else "dhexa.transition"),
+                f"{target}-purpose-{index}",
+            )),
+        ])
+        for index, item in enumerate(items)
     ]
     metric_lines = [
-        f"Mode: {plan.get('mode', 'automatic')}; stations: "
-        f"{metrics.get('station_count', 'unknown')}; characteristic station spacing: "
-        f"{metrics.get('station_spacing_km', float('nan')):.4g} км.",
-        f"Automatic D-Hexa core/background target: {metrics['core_resolution_km']:.4g} км; "
-        f"expected finest actual edge: {metrics['achieved_min_edge_km']:.4g} км; "
-        f"upper-limit lh: {cuboids[0]['lh_km']:.4g} км.",
-        f"Shared physical inputs: T={metrics.get('period_min_s', float('nan')):.4g}.."
-        f"{metrics.get('period_max_s', float('nan')):.4g} s; rho="
-        f"{metrics.get('rho_ref_ohm_m', float('nan')):.4g} Ohm·m; target depth="
-        f"{metrics.get('target_depth_km', float('nan')):.4g} km; padding/side="
-        f"{metrics.get('target_padding_each_side_km', float('nan')):.4g} km.",
-        f"Initial grid: {metrics['initial_nx']} × {metrics['initial_ny']} × "
-        f"{metrics['initial_nz']} ({metrics['initial_cells']:,} earth cells).",
-        f"Initial domain: {metrics.get('domain_east_km', float('nan')):.4g} × "
-        f"{metrics.get('domain_north_km', float('nan')):.4g} км; "
-        f"depth {metrics['depth_km']:.4g} км; first dz "
-        f"{metrics.get('first_vertical_cell_km', float('nan')):.4g} км.",
-        f"CUBOIDS center X/N={plan['cuboids']['center_x_km']:.4g}, "
-        f"Y/E={plan['cuboids']['center_y_km']:.4g}, Z={plan['cuboids']['center_z_km']:.4g} км; "
-        f"rotation={plan['cuboids']['rotation_deg']:.4g}°.",
-        f"Internal D-Hexa reference envelope: {metrics['reference_regular_cells']:,} earth cells "
-        "(no obs-site or balancing).",
-        f"Rough D-Hexa global total estimate: {metrics['estimated_global_total_cells']:,} "
-        "(air included; obs-site and residual balancing excluded).",
+        message("dhexa.summary_mode", mode=message("dhexa.plan_manual" if manual else "dhexa.automatic"),
+                stations=metrics.get("station_count", message("dhexa.unknown")),
+                spacing=metrics.get("station_spacing_km", nan)),
+        message("dhexa.summary_target", target=metrics["core_resolution_km"],
+                edge=metrics["achieved_min_edge_km"], lh=items[0]["lh_km"]),
+        message("dhexa.physical", period_min=metrics.get("period_min_s", nan),
+                period_max=metrics.get("period_max_s", nan), rho=metrics.get("rho_ref_ohm_m", nan),
+                depth=metrics.get("target_depth_km", nan),
+                padding=metrics.get("target_padding_each_side_km", nan)),
+        message("dhexa.summary_grid", nx=metrics["initial_nx"], ny=metrics["initial_ny"],
+                nz=metrics["initial_nz"], cells=metrics["initial_cells"]),
+        message("dhexa.summary_domain", east=metrics.get("domain_east_km", nan),
+                north=metrics.get("domain_north_km", nan), depth=metrics["depth_km"],
+                first=metrics.get("first_vertical_cell_km", nan)),
+        message("dhexa.summary_center", x=cuboids["center_x_km"], y=cuboids["center_y_km"],
+                z=cuboids["center_z_km"], rotation=cuboids["rotation_deg"]),
+        message("dhexa.reference_earth", cells=metrics["reference_regular_cells"]),
+        message("dhexa.estimate", cells=metrics["estimated_global_total_cells"]),
     ]
     if actual_final_elements is not None:
-        metric_lines.append(
-            f"Actual generated D-Hexa total: {actual_final_elements:,} elements "
-            "(air and makeDHexaMesh balancing included)."
-        )
+        metric_lines.append(message("dhexa.actual_balanced", cells=actual_final_elements))
         if internal_reference_total_elements:
-            metric_lines.append(
-                "Internal D-Hexa reference envelope total: "
-                f"{internal_reference_total_elements:,} elements "
-                "(air included; no obs-site or balancing)."
-            )
+            metric_lines.append(message("dhexa.reference_total", cells=internal_reference_total_elements))
+    threshold_note = join_messages((
+        message("dhexa.threshold_manual" if manual else "dhexa.threshold_auto"),
+        message("dhexa.threshold_note"),
+    ), separator=" ")
     return dmc.Stack(
         gap="xs",
         children=[
-            *[html.Div(line) for line in metric_lines],
+            *[html.Div(bound_text(line, f"{target}-metric-{i}")) for i, line in enumerate(metric_lines)],
             html.Div(
-                threshold_note
-                + "Node membership expands the refined footprint, and balancing can add transition cells; each c stops where Regular dz becomes coarser than the expected actual edge.",
+                bound_text(threshold_note, f"{target}-threshold"),
                 style={"color": "#6b7280", "fontSize": "0.85rem"},
             ),
             html.Table(
                 [
-                    html.Thead(
-                        html.Tr(
-                            [
-                                html.Th("Level"),
-                                html.Th("Upper-limit lh, km"),
-                                html.Th("X/N, km"),
-                                html.Th("Y/E, km"),
-                                html.Th("Z, km"),
-                                html.Th("Expected direct edge, km"),
-                                html.Th("Purpose"),
-                            ]
-                        )
-                    ),
+                    html.Thead(html.Tr([
+                        html.Th(bound_text(message(f"dhexa.{key}"), f"{target}-column-{key}"))
+                        for key in ("level", "lh", "x", "y", "z", "expected", "purpose")
+                    ])),
                     html.Tbody(rows),
                 ],
                 style={"width": "100%", "fontSize": "0.85rem"},
             ),
             *[
-                dmc.Alert(warning, color="yellow", variant="light")
-                for warning in plan.get("warnings", [])
+                dmc.Alert(
+                    bound_text(_DHEXA_WARNING_MESSAGES.get(warning, warning), f"{target}-warning-{i}"),
+                    color="yellow", variant="light",
+                )
+                for i, warning in enumerate(plan.get("warnings", []))
             ],
         ],
     )
@@ -588,7 +576,7 @@ def _prepare_dhexa_topography(
 ):
     """Express shared geographic relief in the D-Hexa model projection once."""
     if not isinstance(topography, dict):
-        raise ValueError("Рельеф включён, но XYZ-сетка не загружена")
+        raise ValueError(message_text("regular.femtic_needs_relief"))
     prepared_model = dict(model)
     try:
         projection = project_stations_to_model_xy_m(
@@ -844,7 +832,7 @@ def _topography_air_info_children(model):
 
     children = [
         dmc.Alert(
-            html.Div(_bind_regular_status_lines([html.Div(line) for line in info_lines], "regular-air-preview")),
+            html.Div(_bind_status_lines([html.Div(line) for line in info_lines], "regular-air-preview")),
             color="gray",
             variant="light",
             style={"marginTop": "6px"},
@@ -1324,13 +1312,13 @@ def register_model_building_callbacks(
             )
 
         return dmc.Alert(
-            html.Div(_bind_regular_status_lines(children, "regular-topography"),
+            html.Div(_bind_status_lines(children, "regular-topography"),
                      style={"display": "grid", "gap": "4px"}),
             color="gray",
             variant="light",
         )
 
-    def _topography_loaded_text(meta, stations_payload, factor=1):
+    def _topography_loaded_text(meta, stations_payload, factor=1, *, target="builder-relief-loaded"):
         source = meta["source_name"]
         loaded = (
             message("builder.relief_loaded_decimated", factor=factor, source=source)
@@ -1341,8 +1329,7 @@ def register_model_building_callbacks(
             "builder.relief_map_enabled" if stations_from_store_payload(stations_payload)
             else "builder.relief_map_waiting"
         )
-        return bound_text(join_messages(filter(None, (loaded, fill, map_status)), " "),
-                          "builder-relief-loaded")
+        return bound_text(join_messages(filter(None, (loaded, fill, map_status)), " "), target)
 
     @app.callback(
         Output("regular-use-error-floor", "disabled"),
@@ -1842,6 +1829,7 @@ def register_model_building_callbacks(
             Output("source-topography-meta-store", "data"),
             Output("topography-import-status", "children"),
             Output("show-topography-raster-checkbox", "checked"),
+            Output("dhexa-topography-status", "children"),
         ],
         [
             Input("topography-upload", "contents"),
@@ -1866,6 +1854,17 @@ def register_model_building_callbacks(
         big_file_mode,
     ):
         _ = path_btn_clicks, path_submit
+
+        def error_result(key, error):
+            notes = [
+                html.Div(
+                    bound_text(message(key, error=error), target),
+                    style={"color": "#b91c1c", "fontWeight": 500},
+                )
+                for target in ("builder-relief-error", "dhexa-relief-error")
+            ]
+            return None, None, notes[0], no_update, notes[1]
+
         try:
             if big_file_mode:
                 text_content, source_name = _read_topography_disk_path(
@@ -1883,15 +1882,7 @@ def register_model_building_callbacks(
         except dash.exceptions.PreventUpdate:
             raise
         except (TypeError, ValueError, RuntimeError) as error:
-            return (
-                None,
-                None,
-                html.Div(
-                    bound_text(message("builder.relief_import_error", error=error), "builder-relief-error"),
-                    style={"color": "#b91c1c", "fontWeight": 500},
-                ),
-                dash.no_update,
-            )
+            return error_result("builder.relief_import_error", error)
 
         try:
             topography_payload = read_topography_xyz_content(
@@ -1910,18 +1901,14 @@ def register_model_building_callbacks(
                     style={"color": "#065f46", "fontWeight": 500},
                 ),
                 True,
+                html.Div(
+                    _topography_loaded_text(topography_meta, stations_payload, target="dhexa-relief-loaded"),
+                    style={"color": "#065f46", "fontWeight": 500},
+                ),
             )
         except (TypeError, ValueError, RuntimeError) as error:
             logger.exception("Failed to import topography XYZ: %s", error)
-            return (
-                None,
-                None,
-                html.Div(
-                    bound_text(message("builder.relief_parse_error", error=error), "builder-relief-error"),
-                    style={"color": "#b91c1c", "fontWeight": 500},
-                ),
-                dash.no_update,
-            )
+            return error_result("builder.relief_parse_error", error)
 
     @app.callback(
         [Output("topography-grid-store", "data"),
@@ -2757,7 +2744,7 @@ def register_model_building_callbacks(
         depth_info = _fmt(depth)
 
         total_cells_info = html.Div(
-            _bind_regular_status_lines([
+            _bind_status_lines([
                 html.Strong("ModEM"),
                 html.Div(
                     message_text("regular.base_mesh_cells", nx=nx, ny=ny, nz=base_nz, cells=_fmt_int(base_cells))
@@ -2776,7 +2763,7 @@ def register_model_building_callbacks(
         femtic_counts = _regular_femtic_cell_counts(model)
         if femtic_counts is not None:
             femtic_cells_info = html.Div(
-                _bind_regular_status_lines([
+                _bind_status_lines([
                     html.Strong(bound_text(message("regular.current_femtic_mesh"), "regular-femtic-mesh-title")),
                     html.Div(
                         message_text("regular.base_mesh_cells", nx=nx, ny=ny, nz=base_nz, cells=_fmt_int(base_cells))
@@ -3047,6 +3034,7 @@ def register_model_building_callbacks(
 
     @app.callback(
         Output("dhexa-plan-store", "data"),
+        Output("dhexa-plan-validation", "children"),
         [
             Input("dhexa-recommendations-store", "data"),
             Input("edi-stations-store", "data"),
@@ -3057,11 +3045,13 @@ def register_model_building_callbacks(
     def update_dhexa_plan(parameters, stations_payload, vertical_first, vertical_blocks):
         stations = stations_from_store_payload(stations_payload)
         if not parameters or not stations:
-            return None
+            return None, bound_text(message("dhexa.import"), "dhexa-plan-input")
         try:
+            if vertical_first is None:
+                raise ValueError(message_text("dhexa.invalid_first"))
             first = float(vertical_first)
             if not np.isfinite(first) or first <= 0.0:
-                return None
+                raise ValueError(message_text("dhexa.invalid_first"))
             blocks = coerce_padding_blocks(vertical_blocks, 45, 1.2, min_total_count=1)
             parameters = dict(parameters)
             parameters.update(
@@ -3079,7 +3069,10 @@ def register_model_building_callbacks(
             plan = plan_dhexa_mesh(_dhexa_reference_model(model))
         except (TypeError, ValueError, KeyError) as error:
             logger.warning("Не удалось рассчитать D-Hexa: %s", error)
-            return None
+            return None, dmc.Alert(
+                bound_text(message("dhexa.plan_failed", error=error), "dhexa-plan-input"),
+                color="red", variant="light",
+            )
         spacing_km = _median_station_spacing_km(stations)
         plan["metrics"].update(
             {
@@ -3098,7 +3091,7 @@ def register_model_building_callbacks(
                 "domain_north_km": float(sum(plan["initial_model"]["dy"])) / 1000.0,
             }
         )
-        return plan
+        return plan, None
 
     @app.callback(
         [
@@ -3180,7 +3173,7 @@ def register_model_building_callbacks(
     ):
         editor_style = {} if mode == "manual" else {"display": "none"}
         if not automatic_plan:
-            return None, html.Div("Импортируйте данные для расчёта D-Hexa."), editor_style
+            return None, None, editor_style
         if mode != "manual":
             plan = {**automatic_plan, "mode": "automatic"}
             return plan, _dhexa_plan_summary(plan), editor_style
@@ -3192,13 +3185,17 @@ def register_model_building_callbacks(
                 ),
             )
         except (TypeError, ValueError, KeyError) as error:
-            return None, dmc.Alert(str(error), color="red", variant="light"), editor_style
+            return None, dmc.Alert(
+                bound_text(message("dhexa.invalid_cuboids", error=error), "dhexa-cuboids-error"),
+                color="red", variant="light",
+            ), editor_style
         return plan, _dhexa_plan_summary(plan), editor_style
 
     @app.callback(
         [
             Output("obs-site-auto-template-store", "data"),
             Output("obs-site-count", "children"),
+            Output("obs-site-template-validation", "children"),
         ],
         [
             Input("dhexa-active-plan-store", "data"),
@@ -3208,9 +3205,16 @@ def register_model_building_callbacks(
     def update_obs_site_automatic_template(plan, stations_payload):
         stations = stations_from_store_payload(stations_payload)
         if not plan or not stations:
-            return None, "0"
+            return None, "0", None
         spacing_km = _median_station_spacing_km(stations)
-        return plan_obs_site_template(plan, spacing_km), str(len(stations))
+        try:
+            template = plan_obs_site_template(plan, spacing_km)
+        except (TypeError, ValueError, KeyError) as error:
+            return no_update, no_update, dmc.Alert(
+                bound_text(message("dhexa.obs_automatic_error", error=error), "dhexa-obs-automatic-error"),
+                color="red", variant="light",
+            )
+        return template, str(len(stations)), None
 
     @app.callback(
         Output("obs-site-custom-table", "data"),
@@ -3271,7 +3275,9 @@ def register_model_building_callbacks(
     ):
         custom_style = {} if mode == "custom" and enabled else {"display": "none"}
         if not enabled:
-            return None, "Уплотнение около пунктов наблюдения отключено (obs_site.dat = 0/0).", custom_style
+            return None, bound_text(message("dhexa.obs_disabled"), "dhexa-obs-disabled"), custom_style
+        if mode == "custom" and not dhexa_plan:
+            return None, bound_text(message("dhexa.missing_obs_plan"), "dhexa-obs-needs-plan"), custom_style
         stations = stations_from_store_payload(stations_payload)
         try:
             template = automatic_template
@@ -3293,7 +3299,10 @@ def register_model_building_callbacks(
                 }
             result = build_femtic_obs_site(stations=stations, template=template)
         except (TypeError, ValueError, KeyError) as error:
-            return None, dmc.Alert(str(error), color="red", variant="light"), custom_style
+            return None, dmc.Alert(
+                bound_text(message("dhexa.invalid_obs", error=error), "dhexa-obs-error"),
+                color="red", variant="light",
+            ), custom_style
         rows = [
             html.Tr(
                 [
@@ -3310,18 +3319,16 @@ def register_model_building_callbacks(
             gap="xs",
             children=[
                 html.Div(
-                    f"{result['site_count']} stations; shared {'automatic' if mode != 'custom' else 'custom'} template."
+                    bound_text(message("dhexa.obs_custom" if mode == "custom" else "dhexa.obs_automatic",
+                                       count=result["site_count"]), "dhexa-obs-count")
                 ),
                 html.Table(
                     [
                         html.Thead(
                             html.Tr(
                                 [
-                                    html.Th("Level"),
-                                    html.Th("Length, km"),
-                                    html.Th("Upper-limit lh, km"),
-                                    html.Th("Oblateness"),
-                                    html.Th("Expected direct edge, km"),
+                                    html.Th(bound_text(message(f"dhexa.{key}"), f"dhexa-obs-column-{key}"))
+                                    for key in ("level", "length", "lh", "oblateness", "expected")
                                 ]
                             )
                         ),
@@ -3435,10 +3442,7 @@ def register_model_building_callbacks(
         *component_error_values,
     ):
         if not generated:
-            return (
-                "Geometry: no generated result; FEMTIC package: no generated result. "
-                "Actual generated D-Hexa total: — (makeDHexaMesh ещё не запускался)."
-            )
+            return bound_text(message("dhexa.no_result"), "dhexa-actual-result")
         current_signatures = None
         try:
             source_kind = _normalize_model_building_source_kind(source_kind_data)
@@ -3482,40 +3486,36 @@ def register_model_building_callbacks(
         except (TypeError, ValueError, KeyError, IndexError, RuntimeError, OSError):
             pass  # Invalid or incomplete current inputs cannot prove freshness.
         geometry_current, archive_current = _dhexa_freshness(generated, current_signatures)
-        freshness_text = (
-            f"Geometry: {'current' if geometry_current else 'stale / unknown'}; "
-            f"FEMTIC package: {'current' if archive_current else 'stale / unknown'}. "
-        )
+        lines = [message(
+            "dhexa.freshness",
+            geometry=message("dhexa.current" if geometry_current else "dhexa.stale"),
+            package=message("dhexa.package_current" if archive_current else "dhexa.package_stale"),
+        )]
         actual = generated.get("actual_final_elements")
-        value = f"{int(actual):,}" if actual is not None else "unknown"
-        scope = (
-            "global + obs-site"
+        value = f"{int(actual):,}" if actual is not None else message("dhexa.unknown")
+        scope = message(
+            "dhexa.global_obs"
             if int(generated.get("obs_site_count", 0) or 0) > 0
-            else "global-only"
+            else "dhexa.global_only"
         )
+        lines.append(message("dhexa.actual" if geometry_current else "dhexa.previous", value=value, scope=scope))
         if not geometry_current:
-            return (
-                freshness_text
-                + f"Previous generated D-Hexa total: {value} elements ({scope}; stale geometry)."
-            )
+            return bound_text(join_messages(lines, separator=" "), "dhexa-actual-result")
+        if not archive_current:
+            lines.append(message("dhexa.reexport"))
         regular_model = deserialize_preview_model(regular_preview_model_data)
         if actual is None or regular_model is None:
-            return freshness_text + f"Actual generated D-Hexa total: {value} elements ({scope})."
+            return bound_text(join_messages(lines, separator=" "), "dhexa-actual-result")
         regular_counts = _regular_femtic_cell_counts(regular_model)
-        if regular_counts is None:
-            return freshness_text + f"Actual generated D-Hexa total: {value} elements ({scope})."
-        earth_cells = regular_counts["earth_cells"]
-        air_cells = regular_counts["air_cells"]
-        regular_total = regular_counts["total_cells"]
-        reduction = 100.0 * (1.0 - int(actual) / int(regular_total))
-        comparison = "smaller" if reduction >= 0.0 else "larger"
-        return (
-            freshness_text
-            + f"Actual generated D-Hexa total: {value} elements ({scope}); "
-            f"Current Regular FEMTIC mesh total: {regular_total:,} elements "
-            f"(earth {earth_cells:,} + air {air_cells:,}); "
-            f"D-Hexa is {abs(reduction):.1f}% {comparison} than current Regular FEMTIC mesh."
-        )
+        if regular_counts is not None:
+            regular_total = regular_counts["total_cells"]
+            reduction = 100.0 * (1.0 - int(actual) / int(regular_total))
+            lines.append(message(
+                "dhexa.compare_smaller" if reduction >= 0.0 else "dhexa.compare_larger",
+                total=regular_total, earth=regular_counts["earth_cells"], air=regular_counts["air_cells"],
+                delta=abs(reduction),
+            ))
+        return bound_text(join_messages(lines, separator=" "), "dhexa-actual-result")
     
     
     @app.callback(
@@ -4091,17 +4091,19 @@ def register_model_building_callbacks(
             for index, item in enumerate(cuboids["items"]):
                 east_outline, north_outline = cuboid_plan_view_polygon(cuboids, item)
                 color = colors[index % len(colors)]
+                trace_index = len(xy_fig.data)
+                xy_trace_bindings.extend((
+                    {"path": ["data", trace_index, "name"], **message("dhexa.slice_level", level=index)},
+                    {"path": ["data", trace_index, "hovertemplate"], **message(
+                        "dhexa.slice_hover", level=index, lh=item["lh_km"], c=item["c_km"],
+                    )},
+                ))
                 xy_fig.add_trace(
                     go.Scatter(
                         x=east_outline,
                         y=north_outline,
                         mode="lines",
                         line={"color": color, "width": 3 if index == 0 else 2},
-                        name=f"Planned D-Hexa L{index}",
-                        hovertemplate=(
-                            f"L{index}: lh={item['lh_km']:.4g} km, "
-                            f"c={item['c_km']:.4g} km<extra></extra>"
-                        ),
                     )
                 )
                 depth_min = float(cuboids["center_z_km"]) - 0.5 * float(item["c_km"])
@@ -5205,7 +5207,7 @@ def register_model_building_callbacks(
             )
     
         status = dmc.Paper(withBorder=True, radius="sm", p="sm",
-                           children=_bind_regular_status_lines(status_children, "regular-modem-export"))
+                           children=_bind_status_lines(status_children, "regular-modem-export"))
     
         return (
             {"content": ws_text, "filename": ws_file_name, "type": "text/plain"},
@@ -5313,7 +5315,7 @@ def register_model_building_callbacks(
             raise ValueError(message_text("regular.femtic_needs_relief"))
         if is_dhexa:
             if not active_dhexa_plan:
-                raise ValueError("Current D-Hexa plan is invalid or unavailable")
+                raise ValueError(message_text("dhexa.plan_unavailable", source_locale="en"))
             dhexa_plan = active_dhexa_plan
             model = dhexa_plan["initial_model"]
             for requested, center in (
@@ -5322,7 +5324,7 @@ def register_model_building_callbacks(
             ):
                 requested = _optional_finite_float(requested)
                 if requested is not None and requested != center:
-                    raise ValueError("D-Hexa plan origin is outdated; wait for the current plan")
+                    raise ValueError(message_text("dhexa.plan_origin", source_locale="en"))
             mesh_model = model
             cuboids = dhexa_plan["cuboids"]
             topography_max_points = dhexa_topography_max_points
@@ -5671,13 +5673,14 @@ def register_model_building_callbacks(
         generation_started_at = time.perf_counter()
 
         def _route_result(download=no_update, status=no_update, metrics=no_update):
+            if status is not no_update:
+                target = "dhexa-femtic" if is_dhexa else "regular-femtic"
+                if isinstance(status.children, list):
+                    _bind_status_lines(status.children, f"{target}-export")
+                else:
+                    _bind_status_lines([status], f"{target}-error")
             if is_dhexa:
                 return no_update, no_update, download, status, metrics
-            if status is not no_update:
-                if isinstance(status.children, list):
-                    _bind_regular_status_lines(status.children, "regular-femtic-export")
-                else:
-                    _bind_regular_status_lines([status], "regular-femtic-error")
             return download, status, no_update, no_update, no_update
 
         active_source_kind = _normalize_model_building_source_kind(source_kind_data)
@@ -5781,8 +5784,7 @@ def register_model_building_callbacks(
             logger.exception("Failed to generate FEMTIC mesh files: %s", error)
             return _route_result(
                 status=html.Div(
-                    (f"Не удалось сформировать FEMTIC mesh-файлы: {error}" if is_dhexa
-                     else message_text("regular.femtic_failed", error=error)),
+                    message_text("regular.femtic_failed", error=error),
                     style={"color": "#b91c1c", "fontWeight": 500},
                 )
             )
@@ -5840,23 +5842,15 @@ def register_model_building_callbacks(
             if name
         ) or "none"
         epsg = meshgen_result.get("projection_epsg")
-        if is_dhexa:
-            selection_text = (
-                f"Selection: impedance={normalized_impedance_mode}, tipper={'on' if include_tipper else 'off'}."
-            )
-            coordinate_text = "Координаты: local km из текущей модельной системы"
-            if epsg:
-                coordinate_text += f"; исходная проекция EPSG:{epsg}"
-        else:
-            selection_text = message_text(
-                "regular.femtic_selection", mode=normalized_impedance_mode,
-                tipper=message("regular.enabled" if include_tipper else "regular.disabled"),
-            )
-            coordinate_text = (message_text("regular.femtic_coords_epsg", epsg=epsg)
-                               if epsg else message_text("regular.femtic_coords"))
-        show_impedance_sign = is_dhexa or observe_result.get("has_impedance")
-        show_tipper_sign = include_tipper if is_dhexa else observe_result.get("has_tipper")
-        femtic_sign = "+" if is_dhexa else DEFAULT_FEMTIC_TARGET_WAVE_SIGN
+        selection_text = message_text(
+            "regular.femtic_selection", mode=normalized_impedance_mode,
+            tipper=message("regular.enabled" if include_tipper else "regular.disabled"),
+        )
+        coordinate_text = (message_text("regular.femtic_coords_epsg", epsg=epsg)
+                           if epsg else message_text("regular.femtic_coords"))
+        show_impedance_sign = observe_result.get("has_impedance")
+        show_tipper_sign = observe_result.get("has_tipper")
+        femtic_sign = DEFAULT_FEMTIC_TARGET_WAVE_SIGN
         source_signs = _format_wave_sign_summary(
             impedance_sign=(prepared_meta.get("wave_sign_impedance", source_wave_sign_default)
                             if show_impedance_sign else None),
@@ -5868,16 +5862,11 @@ def register_model_building_callbacks(
             impedance_sign=femtic_sign if show_impedance_sign else None,
             tipper_sign=femtic_sign if show_tipper_sign else None, prefix="",
         )
-        sign_text = (
-            f"observe.dat source: {source_signs}; target: {target_signs}"
-            if is_dhexa else message_text("regular.femtic_signs", source=source_signs, target=target_signs)
-        )
+        sign_text = message_text("regular.femtic_signs", source=source_signs, target=target_signs)
         completion_text = (
-            f"D-Hexa package ready in {server_total_seconds:.1f} s; "
-            + (
-                "geometry reused (makeDHexaMesh skipped)."
-                if package_result["geometry_reused"]
-                else "geometry generated by makeDHexaMesh."
+            message_text(
+                "dhexa.done_reused" if package_result["geometry_reused"] else "dhexa.done_new",
+                seconds=server_total_seconds,
             )
             if is_dhexa
             else message_text("regular.femtic_done", seconds=package_result["elapsed_seconds"])
@@ -5896,12 +5885,13 @@ def register_model_building_callbacks(
                 *(
                     [
                         html.Div(
-                            "Timing: "
-                            f"preparation {python_preparation_seconds:.3f} s; "
-                            f"makeDHexaMesh {package_result['executable_seconds']:.3f} с; "
-                            f"postprocessing {package_result['postprocessing_seconds']:.3f} с; "
-                            f"archive {package_result['archive_seconds']:.3f} s; "
-                            f"response {package_result['response_preparation_seconds']:.3f} s.",
+                            message_text(
+                                "dhexa.timing", preparation=python_preparation_seconds,
+                                generator=package_result["executable_seconds"],
+                                processing=package_result["postprocessing_seconds"],
+                                archive=package_result["archive_seconds"],
+                                response=package_result["response_preparation_seconds"],
+                            ),
                             style={"color": "#6b7280", "fontSize": "0.9rem"},
                         )
                     ]
@@ -5909,8 +5899,8 @@ def register_model_building_callbacks(
                     else []
                 ),
                 html.Div(
-                    message_text("regular.export_mesh", nx=meshgen_result["nx"], ny=meshgen_result["ny"],
-                                 nz=meshgen_result["nz"])
+                    message_text("dhexa.export_base" if is_dhexa else "regular.export_mesh",
+                                 nx=meshgen_result["nx"], ny=meshgen_result["ny"], nz=meshgen_result["nz"])
                 ),
                 html.Div(
                     message_text("regular.femtic_axis_extent", axis="X",
@@ -5928,12 +5918,7 @@ def register_model_building_callbacks(
                     style={"color": "#6b7280", "fontSize": "0.9rem"},
                 ),
                 html.Div(
-                    (
-                        f"observe.dat: sections {observe_sections}; "
-                        "frequency in Hz; periods/errors match current .dat export settings; "
-                        "Z scaled by pi/2500; imag sign aligned to FEMTIC (-)."
-                        if is_dhexa else message_text("regular.femtic_observations", sections=observe_sections)
-                    ),
+                    message_text("regular.femtic_observations", sections=observe_sections),
                     style={"color": "#6b7280", "fontSize": "0.9rem"},
                 ),
                 html.Div(
@@ -5964,14 +5949,24 @@ def register_model_building_callbacks(
                     style={"color": "#6b7280", "fontSize": "0.9rem"},
                 ),
                 *(
+                    [html.Div(
+                        message_text("dhexa.topography_bounds_covered" if meshgen_result["topography_covers_base_bounds"]
+                                     else "dhexa.topography_bounds_partial"),
+                        style={"color": "#6b7280", "fontSize": "0.9rem"},
+                    )]
+                    if is_dhexa and "topography_covers_base_bounds" in meshgen_result
+                    else []
+                ),
+                *(
                     [
                         _dhexa_plan_summary(
                             dhexa_plan,
                             package_result.get("actual_final_elements"),
                             internal_reference_total_elements,
+                            target="dhexa-export-plan",
                         ),
                         html.Div(
-                            f"Global refinement: CUBOIDS; obs_site points: {obs_site_result['site_count']}.",
+                            message_text("dhexa.export_refinement", count=obs_site_result["site_count"]),
                             style={"color": "#6b7280", "fontSize": "0.9rem"},
                         ),
                     ]

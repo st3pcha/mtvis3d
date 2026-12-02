@@ -27,6 +27,7 @@ GUARDED_FILES = (
     "mtvis/app_runtime.py",
     "mtvis/callbacks/model_building_callbacks.py",
     "mtvis/error_policy.py",
+    "mtvis/dhexa_planner.py",
     "mtvis/femtic_export.py",
     "mtvis/io_parsers.py",
     "mtvis/layout/main_layout.py",
@@ -47,9 +48,13 @@ SCOPED_FUNCTIONS = {
         "_augment_topography_meta_with_model_coverage", "_topography_stats_children",
         "update_ws_grid_info", "generate_ws_model_callback", "_prepare_femtic_package_inputs",
         "generate_femtic_mesh_callback", "build_preview_model_store",
+        "_dhexa_plan_summary", "_prepare_dhexa_topography", "update_dhexa_plan",
+        "update_active_dhexa_plan", "update_obs_site_automatic_template", "update_active_obs_site_template",
+        "update_dhexa_actual_metrics",
     },
     "mtvis/femtic_export.py": {
         "_positive_float", "build_femtic_rectangular_meshgen", "build_femtic_observe_data_from_stations",
+        "build_femtic_obs_site",
     },
     "mtvis/io_parsers.py": {
         "project_stations_to_model_xy_m", "make_log_period_grid", "build_modem_ws_model_from_stations",
@@ -58,7 +63,7 @@ SCOPED_FUNCTIONS = {
     },
     "mtvis/layout/main_layout.py": {
         "_origin_controls", "_dhexa_physical_controls", "_data_configuration_panel", "_builder_graph_config",
-        "_vertical_grid_panel", "build_app_layout [Regular]",
+        "_vertical_grid_panel", "build_app_layout [Regular]", "build_app_layout [D-Hexa]",
     },
     "mtvis/model_building_helpers.py": {
         "_make_air_block_editor_rows", "_make_padding_block_editor_rows",
@@ -66,7 +71,7 @@ SCOPED_FUNCTIONS = {
     },
     "mtvis/plotly_views.py": {
         "_topography_raster_trace", "create_empty_edi_map_figure", "create_empty_mesh_slice_figure",
-        "_draw_grid_slice", "create_edi_map_figure",
+        "_draw_grid_slice", "create_edi_map_figure", "_add_dhexa_map_layers",
     },
     "mtvis/layout/nrms_tab_layout.py": {
         "_rms_settings", "_rms_label", "_rms_caption", "_rms_choices", "build_nrms_tab_layout",
@@ -77,7 +82,7 @@ SCOPED_FUNCTIONS = {
 }
 LOCALIZED = {
     "localized_p1", "localized_curves", "localized_nrms", "localized_convergence",
-    "localized_builder", "localized_regular",
+    "localized_builder", "localized_regular", "localized_dhexa",
 }
 CYRILLIC = re.compile("[А-Яа-яЁё]")
 
@@ -115,16 +120,20 @@ def source_messages(path: Path) -> list[dict]:
                 continue
             scope = next((parent.name for parent in chain
                           if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef))), "module")
-            if scope == "build_app_layout" and path.name == "main_layout.py" and any(
-                (ast.unparse(parent.func), keyword.arg, keyword.value.value) in (
-                    ("dmc.TabsPanel", "value", "regular"),
-                    ("html.Div", "id", "regular-export-controls"),
-                )
-                for parent in chain if isinstance(parent, ast.Call)
-                for keyword in parent.keywords
-                if isinstance(keyword.value, ast.Constant)
-            ):
-                scope = "build_app_layout [Regular]"
+            if scope == "build_app_layout" and path.name == "main_layout.py":
+                branch_scopes = {
+                    ("dmc.TabsPanel", "value", "regular"): "Regular",
+                    ("html.Div", "id", "regular-export-controls"): "Regular",
+                    ("dmc.TabsPanel", "value", "dhexa"): "D-Hexa",
+                }
+                for parent in chain:
+                    if not isinstance(parent, ast.Call):
+                        continue
+                    for keyword in parent.keywords:
+                        if isinstance(keyword.value, ast.Constant):
+                            marker = (ast.unparse(parent.func), keyword.arg, keyword.value.value)
+                            if marker in branch_scopes:
+                                scope = f"build_app_layout [{branch_scopes[marker]}]"
             text = ast.unparse(node) if isinstance(node, ast.JoinedStr) else node.value
             if "\n" in text and "function" in text:
                 values.extend((node.lineno + i, scope + " [JavaScript]", line.strip())

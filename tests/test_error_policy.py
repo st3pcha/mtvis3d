@@ -12,7 +12,7 @@ from mtvis.i18n import translate
 from mtvis.io_parsers import build_modem_data_from_stations, read_edi_content, read_modem_content
 from mtvis.mt_data_structures import Component, ComponentData, FrequencyData, StationData
 from test_branch_data_ownership import (
-    _export, _install_source, _invoke, _named, _prepare_values, _recommend_and_plan,
+    _export, _install_source, _dhexa_status, _invoke, _named, _prepare_values, _recommend_and_plan,
 )
 from test_main_layout import _collect_component_ids, _find_component_by_id
 
@@ -268,7 +268,7 @@ def test_bidirectional_export_and_f1_signature_isolation(monkeypatch, branch, fi
     dhexa, result = _export("dhexa", values, monkeypatch)
     before_metrics = result[-1]
     values["dhexa-generated-metrics-store"] = before_metrics
-    status = _invoke("update_dhexa_actual_metrics", values)
+    status = _dhexa_status(values)
     values[f"{branch}-{field}"] = value
     after_modem, _ = _export("modem", values, monkeypatch)
     after_regular, _ = _export("regular", values, monkeypatch)
@@ -277,7 +277,7 @@ def test_bidirectional_export_and_f1_signature_isolation(monkeypatch, branch, fi
         assert after_dhexa == dhexa
         for key in ("geometry_fingerprint", "observe_sha256", "archive_signature"):
             assert result[-1][key] == before_metrics[key]
-        assert _invoke("update_dhexa_actual_metrics", values) == status
+        assert _dhexa_status(values) == status
         assert after_modem != modem and after_regular != regular
     else:
         assert after_modem == modem and after_regular == regular
