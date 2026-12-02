@@ -3,6 +3,7 @@ import pyvista as pv
 import pytest
 
 from mtvis import sections_plotting
+from mtvis.i18n import render_message
 from mtvis.mt_data_structures import Component, ComponentData, FrequencyData, MTDataset, StationData
 from mtvis.sections_plotting import (
     _aligned_profile_station_lists,
@@ -1686,7 +1687,7 @@ def test_observed_curves_full_tensor_legend_one_entry_per_component():
     ]
     legend = [tuple(trace.meta["legend_label"]) for trace in fig.data if trace.showlegend]
     assert legend == [("", "Z", key, "", "obs") for key in ("xy", "yx", "xx", "yy")]
-    zyy_phase = next(trace for trace in fig.data if trace.name == "φ<sup>obs</sup><sub>yy</sub>")
+    zyy_phase = next(trace for trace in fig.data if trace.name == "φ<sup>набл.</sup><sub>yy</sub>")
     assert np.allclose(zyy_phase.y, np.degrees(np.arctan2(-0.5, 1.0)))
 
 
@@ -2198,4 +2199,6 @@ def test_angle_tick_step(span, axis_px, step):
 
 def test_curve_label_text_puts_the_source_above_the_index():
     label = ("Re ", "W", "zx", "")
-    assert sections_plotting._curve_label_text(label, "calc") == "Re W<sup>calc</sup><sub>zx</sub>"
+    text = sections_plotting._curve_label_text(label, "calc")
+    assert text == "Re W<sup>мод.</sup><sub>zx</sub>"
+    assert render_message(text.source, "en") == "Re W<sup>calc</sup><sub>zx</sub>"

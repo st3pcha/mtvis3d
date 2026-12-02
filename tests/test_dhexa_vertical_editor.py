@@ -68,7 +68,7 @@ def _plan(parameters, payload, first=None, blocks=None):
         parameters, payload,
         parameters["vertical_first"] if first is None else first,
         parameters["vertical_blocks"] if blocks is None else blocks,
-    )
+    )[0]
 
 
 def _trigger(monkeypatch, *ids):
@@ -193,9 +193,9 @@ def test_vertical_edits_reach_reference_and_all_downstream_outputs(
         "obs_site_template": None, "topography_provenance": {"enabled": False},
     }
     actual = _function("update_dhexa_actual_metrics")
-    assert "stale" in actual(
+    assert "stale" in _component_text(actual(
         generated, None, active, False, None, False, None, 3, 3, 0.001
-    )
+    ), locale="en")
     regular = _recommend_ws_parameters(
         stations_from_store_payload(payload), physical_recommendations=shared
     )
@@ -297,7 +297,9 @@ def test_vertical_layout_matches_regular_controls_and_has_no_air_controls():
         "z", [{"count": 10, "factor": 1.1}], id_prefix="dhexa"
     )
     encode = lambda item: json.dumps(item.to_plotly_json(), default=lambda x: x.to_plotly_json())
-    assert encode(regular_rows[0]).replace("ws-pad-block", "dhexa-pad-block") == encode(dhexa_rows[0])
+    assert encode(regular_rows[0]).replace("ws-pad-block", "dhexa-pad-block").replace(
+        "regular-block-z-", "dhexa-block-z-"
+    ) == encode(dhexa_rows[0])
     for name in ("update_dhexa_plan", "update_dhexa_vertical_blocks_store"):
         callback = _named_callback(name)
         assert not any("air" in item["id"] for item in callback["inputs"] + callback["state"])
@@ -316,7 +318,10 @@ def test_dash_plan_update_uses_editor_inputs_and_invalid_first_clears_plan():
     def post():
         return app.server.test_client().post("/_dash-update-component", json={
             "output": output,
-            "outputs": {"id": "dhexa-plan-store", "property": "data"},
+            "outputs": [
+                {"id": "dhexa-plan-store", "property": "data"},
+                {"id": "dhexa-plan-validation", "property": "children"},
+            ],
             "inputs": inputs, "state": [],
             "changedPropIds": ["dhexa-vertical-first.value", "dhexa-vertical-blocks-store.data"],
         })

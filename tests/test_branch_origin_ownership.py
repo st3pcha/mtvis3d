@@ -14,7 +14,7 @@ from mtvis.io_parsers import (
 )
 from mtvis.model_building_helpers import stations_from_store_payload
 from test_branch_data_ownership import (
-    _capture_observe_selection, _export, _hash, _install_source, _invoke,
+    _capture_observe_selection, _export, _hash, _install_source, _dhexa_status, _invoke,
     _named, _prepare_values, _recommend_and_plan, _source, app,
 )
 from test_branch_physics_ownership import _preview
@@ -95,7 +95,7 @@ def test_bidirectional_origin_isolation_translation_and_source_immutability(monk
     old_files = {b: _export(b, values, monkeypatch)[0] for b in ('modem', 'regular', 'dhexa')}
     _, generated = _export('dhexa', values, monkeypatch)
     values['dhexa-generated-metrics-store'] = generated[2]
-    freshness = _invoke('update_dhexa_actual_metrics', values)
+    freshness = _dhexa_status(values)
     assert 'stale' not in freshness
     old_selection = copy.deepcopy(selection[-1])
     delta_east, delta_north = 1200., -2300.
@@ -103,7 +103,7 @@ def test_bidirectional_origin_isolation_translation_and_source_immutability(monk
     values[f'{branch}-origin-northing'] += delta_north
     if branch == 'dhexa':
         # Immediate invalidation even before the plan callback has recomputed.
-        assert 'stale' in _invoke('update_dhexa_actual_metrics', values)
+        assert 'stale' in _dhexa_status(values)
     after = _recommend_and_plan(values)
     new_preview = _preview(values)
     new_files = {b: _export(b, values, monkeypatch)[0] for b in ('modem', 'regular', 'dhexa')}
@@ -124,7 +124,7 @@ def test_bidirectional_origin_isolation_translation_and_source_immutability(monk
         assert before[1:] == after[1:]
         assert old_files['dhexa'] == new_files['dhexa']
         assert fingerprint(old_files['dhexa']) == fingerprint(new_files['dhexa'])
-        assert freshness == _invoke('update_dhexa_actual_metrics', values)
+        assert freshness == _dhexa_status(values)
         assert old_preview != new_preview
         assert old_files['modem'] != new_files['modem']
     else:
@@ -133,9 +133,9 @@ def test_bidirectional_origin_isolation_translation_and_source_immutability(monk
         assert old_files['regular'] == new_files['regular']
         assert before[2] != after[2]
         assert fingerprint(old_files['dhexa']) != fingerprint(new_files['dhexa'])
-        assert 'stale' in _invoke('update_dhexa_actual_metrics', values)
+        assert 'stale' in _dhexa_status(values)
         values['dhexa-generated-metrics-store'] = _export('dhexa', values, monkeypatch)[1][2]
-        assert 'stale' not in _invoke('update_dhexa_actual_metrics', values)
+        assert 'stale' not in _dhexa_status(values)
     old_rows = _station_rows(old_files[branch]['observe.dat'])
     new_rows = _station_rows(new_files[branch]['observe.dat'])
     np.testing.assert_array_equal(old_rows[:, :3], new_rows[:, :3])
@@ -170,7 +170,7 @@ def test_bidirectional_origin_isolation_translation_and_source_immutability(monk
             # Regular coverage metadata is shared for now, but ignored by D provenance.
             coverage_values = dict(values, **{'ws-preview-model-store': new_preview})
             values['topography-meta-store'] = _invoke('update_topography_coverage_for_current_model', coverage_values)[0]
-            assert freshness == _invoke('update_dhexa_actual_metrics', values)
+            assert freshness == _dhexa_status(values)
 
 
 def _source_load(values, monkeypatch, kind):

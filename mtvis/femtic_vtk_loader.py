@@ -28,6 +28,7 @@ import pyvista as pv
 import vtk
 
 from mtvis.io_parsers import _build_rectilinear_grid
+from mtvis.i18n import message_text
 
 logger = logging.getLogger(__name__)
 
@@ -92,14 +93,13 @@ def load_femtic_vtk_content(
     # --- dataset type -----------------------------------------------------
     dataset_idx = _find_header(lines, "DATASET")
     if dataset_idx < 0:
-        raise ValueError(f"{source_name}: no DATASET header found (not a VTK file?)")
+        raise ValueError(message_text("vis.vtk_dataset_missing", source_locale="en", name=source_name))
     dataset_parts = lines[dataset_idx].split()
     if len(dataset_parts) < 2 or dataset_parts[1] != "UNSTRUCTURED_GRID":
-        raise ValueError(
-            f"{source_name}: unsupported VTK dataset "
-            f"'{dataset_parts[1] if len(dataset_parts) > 1 else '?'}'. "
-            "Only UNSTRUCTURED_GRID FEMTIC files are supported."
-        )
+        raise ValueError(message_text(
+            "vis.vtk_dataset_type", source_locale="en", name=source_name,
+            kind=dataset_parts[1] if len(dataset_parts) > 1 else "?",
+        ))
 
     # --- POINTS -----------------------------------------------------------
     points_idx = _find_header(lines, "POINTS", dataset_idx)
@@ -107,17 +107,15 @@ def load_femtic_vtk_content(
     cell_types_idx = _find_header(lines, "CELL_TYPES", cells_idx)
     cell_data_idx = _find_header(lines, "CELL_DATA", cell_types_idx)
     if min(points_idx, cells_idx, cell_types_idx, cell_data_idx) < 0:
-        raise ValueError(
-            f"{source_name}: missing one of POINTS/CELLS/CELL_TYPES/CELL_DATA sections."
-        )
+        raise ValueError(message_text("vis.vtk_sections", source_locale="en", name=source_name))
 
     n_points = int(lines[points_idx].split()[1])
     points = _floats_from_lines(lines[points_idx + 1 : cells_idx])
     if points.size != 3 * n_points:
-        raise ValueError(
-            f"{source_name}: expected {3 * n_points} POINTS coordinates, "
-            f"got {points.size}."
-        )
+        raise ValueError(message_text(
+            "vis.vtk_point_coordinates", source_locale="en", name=source_name,
+            expected=3 * n_points, actual=int(points.size),
+        ))
     points = points.reshape((n_points, 3))
 
     # --- CELLS (connectivity) --------------------------------------------
@@ -128,49 +126,46 @@ def load_femtic_vtk_content(
         lines[cell_types_idx + 1 : cell_data_idx]
     ).astype(np.int64)
     if cell_types.size != n_cells:
-        raise ValueError(
-            f"{source_name}: expected {n_cells} CELL_TYPES values, "
-            f"got {cell_types.size}."
-        )
+        raise ValueError(message_text(
+            "vis.vtk_type_count", source_locale="en", name=source_name,
+            expected=n_cells, actual=int(cell_types.size),
+        ))
     is_tetrahedral = bool(np.all(cell_types == _VTK_TETRA))
     is_hexahedral = bool(np.all(cell_types == _VTK_HEXAHEDRON))
     if not is_tetrahedral and not is_hexahedral:
         unique_types = np.unique(cell_types).tolist()
-        raise ValueError(
-            f"{source_name}: unsupported or mixed CELL_TYPES {unique_types}. "
-            f"Expected only {_VTK_TETRA} (tetrahedron) or only "
-            f"{_VTK_HEXAHEDRON} (hexahedron)."
-        )
+        raise ValueError(message_text(
+            "vis.vtk_cell_types", source_locale="en", name=source_name,
+            kinds=repr(unique_types), tetra=_VTK_TETRA, hexa=_VTK_HEXAHEDRON,
+        ))
 
     vertices_per_cell = 4 if is_tetrahedral else 8
     row_width = vertices_per_cell + 1
     if cells_flat.size != row_width * n_cells:
-        raise ValueError(
-            f"{source_name}: expected {vertices_per_cell} vertices per cell."
-        )
+        raise ValueError(message_text(
+            "vis.vtk_vertices", source_locale="en", name=source_name, count=vertices_per_cell,
+        ))
     cells = cells_flat.reshape((n_cells, row_width))
     if not np.all(cells[:, 0] == vertices_per_cell):
-        raise ValueError(
-            f"{source_name}: CELLS connectivity does not match CELL_TYPES."
-        )
+        raise ValueError(message_text("vis.vtk_connectivity", source_locale="en", name=source_name))
     connectivity = cells[:, 1:]
 
     # --- Resistivity scalar ----------------------------------------------
     res_idx = _find_scalars(lines, _RESISTIVITY_SCALAR_NAME, cell_data_idx)
     if res_idx < 0:
-        raise ValueError(
-            f"{source_name}: no 'SCALARS {_RESISTIVITY_SCALAR_NAME}...' cell array found."
-        )
+        raise ValueError(message_text(
+            "vis.vtk_resistivity_array", source_locale="en", name=source_name, scalar=_RESISTIVITY_SCALAR_NAME,
+        ))
     # Values start after the LOOKUP_TABLE line, run until the next SCALARS/section.
     values_start = res_idx + 2
     next_scalars = _find_scalars(lines, "", values_start)
     values_end = next_scalars if next_scalars > 0 else len(lines)
     resistivity = _floats_from_lines(lines[values_start:values_end])
     if resistivity.size < n_cells:
-        raise ValueError(
-            f"{source_name}: expected {n_cells} resistivity values, "
-            f"got {resistivity.size}."
-        )
+        raise ValueError(message_text(
+            "vis.vtk_resistivity_count", source_locale="en", name=source_name,
+            expected=n_cells, actual=int(resistivity.size),
+        ))
     resistivity = resistivity[:n_cells]
 
     if is_tetrahedral:
@@ -204,7 +199,7 @@ def load_femtic_vtk_content(
         z_edges.size - 1,
     )
     if n_file_x < 1 or n_file_y < 1 or n_cz < 1:
-        raise ValueError(f"{source_name}: degenerate grid dimensions.")
+        raise ValueError(message_text("vis.vtk_dimensions", source_locale="en", name=source_name))
     if n_file_x * n_file_y * n_cz != n_cells:
         reader = vtk.vtkUnstructuredGridReader()
         reader.ReadFromInputStringOn()
@@ -260,10 +255,7 @@ def load_femtic_vtk_content(
         or file_j.min() < 0 or file_j.max() >= n_file_y
         or k.min() < 0 or k.max() >= n_cz
     ):
-        raise ValueError(
-            f"{source_name}: cell centers fall outside the reconstructed grid; "
-            "mesh is not a clean rectilinear tensor grid."
-        )
+        raise ValueError(message_text("vis.vtk_centres_outside", source_locale="en", name=source_name))
 
     if swap_xy_to_internal:
         n_internal_x = n_file_y

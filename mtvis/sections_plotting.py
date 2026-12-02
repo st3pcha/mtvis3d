@@ -12,7 +12,8 @@ import vtk
 from plotly.subplots import make_subplots
 from vtk.util.numpy_support import vtk_to_numpy
 
-from mtvis.misfit_history import IMPEDANCE_UNIT, component_label
+from mtvis.misfit_history import DIMENSIONLESS_UNIT, IMPEDANCE_UNIT, component_label
+from mtvis.i18n import MessageText, join_messages, message, message_text, render_message, translate
 from mtvis.mt_data_structures import (
     COMPONENT_DISPLAY_ORDER,
     Component,
@@ -30,6 +31,7 @@ from mtvis.profile_slice_geometry import (
     get_unstructured_canonical_profile_slice as _get_unstructured_canonical_profile_slice,
     rasterize_canonical_profile_slice as _rasterize_canonical_profile_slice,
 )
+from mtvis.slice_i18n import bind_figure_text, localize_slice_figure
 from mtvis.station_matching import (
     DEFAULT_XY_TOLERANCE_KM,
     StationMatchResult,
@@ -1578,7 +1580,7 @@ def _component_value_for_pseudo_section(
             return np.nan
         return phase_value if 0 <= phase_value <= 90 else phase_value + 180
 
-    raise ValueError(f"Unsupported pseudo-section value kind: {value_kind}")
+    raise ValueError(message_text("pseudo.unknown_quantity", source_locale="en", value_kind=value_kind))
 
 
 def _aligned_component_matrix(
@@ -1609,11 +1611,11 @@ def _finite_min_max(*arrays: np.ndarray) -> tuple[float, float]:
         if np.asarray(array, dtype=float).size > 0
     ]
     if not values:
-        raise ValueError("No pseudo-section values available")
+        raise ValueError(message_text("pseudo.values_missing", source_locale="en"))
     combined = np.concatenate(values)
     finite_values = combined[np.isfinite(combined)]
     if finite_values.size == 0:
-        raise ValueError("No finite pseudo-section values available")
+        raise ValueError(message_text("pseudo.values_nonfinite", source_locale="en"))
     return float(np.min(finite_values)), float(np.max(finite_values))
 
 
@@ -1731,8 +1733,7 @@ def _station_match_status_messages(match_result: StationMatchResult | None) -> l
     if len(name_mismatches) > 5:
         samples.append(f"... (+{len(name_mismatches) - 5})")
     return [
-        "⚠ Часть станций сопоставлена по координатам при разных именах "
-        f"({len(name_mismatches)}): {', '.join(samples)}"
+        message_text("p1.match.names", count=len(name_mismatches), names=", ".join(samples))
     ]
 
 
@@ -1744,14 +1745,12 @@ def _station_match_error_messages(match_result: StationMatchResult | None) -> li
     if match_result.unmatched_model:
         names = {str(station.name) for station in match_result.unmatched_model}
         errors.append(
-            "❌ Не удалось сопоставить по координатам станции model.dat "
-            f"({len(names)}): {_format_sample_names(names)}"
+            message_text("p1.match.missing", count=len(names), names=_format_sample_names(names))
         )
     if match_result.ambiguous_model:
         names = {str(item[0].name) for item in match_result.ambiguous_model}
         errors.append(
-            "❌ Неоднозначное сопоставление станций model.dat по координатам "
-            f"({len(names)}): {_format_sample_names(names)}"
+            message_text("p1.match.ambiguous", count=len(names), names=_format_sample_names(names))
         )
     return errors
 
@@ -1993,10 +1992,10 @@ def _tetrahedral_sample_distance(dataset) -> float:
     cell_count = int(dataset.GetNumberOfCells())
     cells = vtk_to_numpy(dataset.GetCells().GetData())
     if cells.size != cell_count * 5:
-        raise ValueError("Tetra heatmap requires four-node cells")
+        raise ValueError(message_text("sections.tetra_cells", source_locale="en"))
     cells = cells.reshape((cell_count, 5))
     if not np.all(cells[:, 0] == 4):
-        raise ValueError("Tetra heatmap requires four-node cells")
+        raise ValueError(message_text("sections.tetra_cells", source_locale="en"))
 
     sample_count = min(cell_count, 50_000)
     sample_indices = np.linspace(0, cell_count - 1, sample_count, dtype=np.int64)
@@ -2007,7 +2006,7 @@ def _tetrahedral_sample_distance(dataset) -> float:
         np.isfinite(horizontal_spans) & (horizontal_spans > 0.0)
     ]
     if positive_spans.size == 0:
-        raise ValueError("Tetra horizontal cell size could not be determined")
+        raise ValueError(message_text("sections.tetra_cell_size", source_locale="en"))
     return max(float(np.quantile(positive_spans, 0.1)) * 0.5, 1e-6)
 
 
@@ -2015,10 +2014,10 @@ def _hexahedral_sample_distance(dataset) -> float:
     cell_count = int(dataset.GetNumberOfCells())
     cells = vtk_to_numpy(dataset.GetCells().GetData())
     if cells.size != cell_count * 9:
-        raise ValueError("DHEXA heatmap requires hexahedral cells")
+        raise ValueError(message_text("sections.hexa_cells", source_locale="en"))
     cells = cells.reshape((cell_count, 9))
     if not np.all(cells[:, 0] == 8):
-        raise ValueError("DHEXA heatmap requires hexahedral cells")
+        raise ValueError(message_text("sections.hexa_cells", source_locale="en"))
 
     points = vtk_to_numpy(dataset.GetPoints().GetData())
     cell_points = points[cells[:, 1:]]
@@ -2028,7 +2027,7 @@ def _hexahedral_sample_distance(dataset) -> float:
         (x_widths[x_widths > 0.0], y_widths[y_widths > 0.0])
     )
     if positive_widths.size == 0:
-        raise ValueError("DHEXA horizontal cell size could not be determined")
+        raise ValueError(message_text("sections.hexa_cell_size", source_locale="en"))
     return max(float(np.min(positive_widths)) * 0.5, 1e-6)
 
 
@@ -2076,7 +2075,7 @@ def _get_unstructured_sampling_cache(dataset) -> dict[str, Any]:
         centers = np.asarray(pv.wrap(dataset).cell_centers().points, dtype=float)
         resistivity_array = dataset.GetCellData().GetArray("resistivity")
         if resistivity_array is None:
-            raise ValueError("Unstructured cell-data resistivity was not found")
+            raise ValueError(message_text("sections.cell_resistivity", source_locale="en"))
         resistivity = vtk_to_numpy(resistivity_array).astype(float, copy=False)
         air = np.isfinite(resistivity) & (resistivity >= AIR_RESISTIVITY_MIN)
         valid = np.isfinite(resistivity) & (resistivity > 0.0) & ~air
@@ -2607,7 +2606,7 @@ def _get_unstructured_profile_raster(
         or not np.isfinite(float(plot_depth))
         or float(plot_depth) <= 0.0
     ):
-        raise ValueError(f"{mesh_name} heatmap depth could not be determined")
+        raise ValueError(message_text("sections.depth_unknown", source_locale="en", mesh_name=mesh_name))
     plot_depth = float(plot_depth)
 
     raster_key = _unstructured_raster_cache_key(
@@ -2689,7 +2688,7 @@ def _get_unstructured_profile_raster(
         top_z = float(raster_cache["top_z"])
         vertical_span = plot_depth - top_z
         if vertical_span <= 0.0:
-            raise ValueError(f"{mesh_name} heatmap depth range is empty")
+            raise ValueError(message_text("sections.depth_empty", source_locale="en", mesh_name=mesh_name))
         required_rows = max(int(np.ceil(vertical_span / sample_distance)), 1)
         heatmap_data = raster_cache["heatmap_data"]
         calculated_rows = int(heatmap_data.shape[0])
@@ -2743,17 +2742,17 @@ def _create_legacy_unstructured_profile_heatmap_plotly(
     if not is_tetrahedral:
         cells = vtk_to_numpy(cache_dataset.GetCells().GetData())
         if cells.size != cell_count * 9:
-            raise ValueError("DHEXA heatmap requires hexahedral cells")
+            raise ValueError(message_text("sections.hexa_cells", source_locale="en"))
         cells = cells.reshape((cell_count, 9))
         if not np.all(cells[:, 0] == 8):
-            raise ValueError("DHEXA heatmap requires hexahedral cells")
+            raise ValueError(message_text("sections.hexa_cells", source_locale="en"))
 
     resistivity_array = cache_dataset.GetCellData().GetArray("resistivity")
     if (
         resistivity_array is None
         or resistivity_array.GetNumberOfTuples() != cell_count
     ):
-        raise ValueError(f"{mesh_name} cell-data resistivity was not found")
+        raise ValueError(message_text("sections.typed_resistivity", source_locale="en", mesh_name=mesh_name))
 
     (
         ordered_profile_stations,
@@ -2763,7 +2762,7 @@ def _create_legacy_unstructured_profile_heatmap_plotly(
         is_manual_profile,
     ) = _resolve_heatmap_profile_context(station_dataset, active_profile)
     if profile_points_2d.size == 0:
-        raise ValueError("Profile points could not be ordered")
+        raise ValueError(message_text("sections.profile_order", source_locale="en"))
 
     (
         heatmap_data,
@@ -2853,7 +2852,7 @@ def _canonical_profile_display_viewport(
     z_start = float(canonical.diagnostics["z_range"][0])
     z_end = float(plot_depth)
     if s_end <= s_start or z_end <= z_start:
-        raise ValueError("Canonical heatmap viewport is empty")
+        raise ValueError(message_text("sections.raster_window", source_locale="en"))
 
     raster_s_start, raster_s_end = s_start, s_end
     raster_z_start, raster_z_end = z_start, z_end
@@ -2982,7 +2981,7 @@ def _create_unstructured_profile_heatmap_plotly(
         is_manual_profile,
     ) = _resolve_heatmap_profile_context(station_dataset, active_profile)
     if profile_points_2d.size == 0:
-        raise ValueError("Profile points could not be ordered")
+        raise ValueError(message_text("sections.profile_order", source_locale="en"))
     # Co-located stations of the automatic profile give zero-length segments.
     distinct_vertices = np.concatenate(
         ([True], np.any(np.diff(profile_points_2d, axis=0) != 0.0, axis=1))
@@ -2996,7 +2995,7 @@ def _create_unstructured_profile_heatmap_plotly(
         or not np.isfinite(float(plot_depth))
         or float(plot_depth) <= 0.0
     ):
-        raise ValueError(f"{mesh_name} heatmap depth could not be determined")
+        raise ValueError(message_text("sections.depth_unknown", source_locale="en", mesh_name=mesh_name))
 
     canonical = _get_unstructured_canonical_profile_slice(
         cache_dataset, profile_points_2d
@@ -3126,13 +3125,18 @@ def create_profile_heatmap_plotly(
         style = normalize_slice_style(
             font_size, font_family, legend_layout, station_size, colorbar_length
         )
+        end_labels = _heatmap_profile_end_labels(
+            active_profile, show_direction, direction_left, direction_right
+        )
+        annotation_start = len(fig.layout.annotations)
         _style_profile_heatmap_figure(
             fig,
             **style,
-            end_labels=_heatmap_profile_end_labels(
-                active_profile, show_direction, direction_left, direction_right
-            ),
+            end_labels=end_labels,
         )
+        from mtvis.slice_i18n import bind_slice_text
+
+        bind_slice_text(fig, end_labels, (direction_left, direction_right), annotation_start)
         exaggeration = None
         if equal_axis_scale:
             exaggeration = (
@@ -3198,7 +3202,7 @@ def _create_profile_heatmap_figure(
     """
 
     if cache_dataset is None:
-        return None, "❌ Ошибка: Модель не загружена"
+        return None, message_text("p1.slice.no_model")
 
     station_dataset = (
         obs_data if obs_data is not None and len(obs_data.stations) > 0 else model_data
@@ -3207,9 +3211,9 @@ def _create_profile_heatmap_figure(
         station_dataset is not None
         and station_dataset.metadata.get("source_format") == "FEMTIC_result_csv"
     ):
-        return None, "❌ Ошибка: Для FEMTIC загрузите observe.dat"
+        return None, message_text("p1.slice.observe")
     if station_dataset is None or len(station_dataset.stations) == 0:
-        return None, "❌ Ошибка: Профиль не загружен"
+        return None, message_text("p1.slice.profile")
 
     if colorscale is None:
         colorscale = JET_COLORMAP
@@ -3257,7 +3261,7 @@ def _create_profile_heatmap_figure(
                 resistivity_array = cache_dataset.GetPointData().GetScalars()
 
         if resistivity_array is None:
-            return None, "❌ Ошибка: Не найдены данные сопротивления"
+            return None, message_text("p1.slice.resistivity")
 
         resistivity_data = np.array(
             [
@@ -3300,7 +3304,7 @@ def _create_profile_heatmap_figure(
             is_manual_profile,
         ) = _resolve_heatmap_profile_context(station_dataset, active_profile)
         if profile_points_2d.size == 0:
-            return None, "❌ Ошибка: не удалось упорядочить точки профиля"
+            return None, message_text("p1.slice.order")
 
         logger.info(
             f"Профиль: от ({profile_points_2d[0,0]:.1f}, {profile_points_2d[0,1]:.1f}) до ({profile_points_2d[-1,0]:.1f}, {profile_points_2d[-1,1]:.1f})"
@@ -3321,7 +3325,7 @@ def _create_profile_heatmap_figure(
             station_distances_plot = station_distances_plot - distance_offset
 
         if not profile_cells:
-            return None, "❌ Ошибка: не удалось построить профильные ячейки"
+            return None, message_text("p1.slice.cells")
 
         for cell in profile_cells:
             cell["sampling_geometry"] = _rectilinear_ray_geometry(
@@ -3537,7 +3541,7 @@ def _create_profile_heatmap_figure(
     except Exception as e:
         import traceback
 
-        error_msg = f"❌ Ошибка создания heatmap: {str(e)}"
+        error_msg = message_text("p1.slice.build_error", error=e)
         logger.error(error_msg)
         traceback.print_exc()
         return None, error_msg
@@ -3771,7 +3775,7 @@ def create_multiple_pseudo_sections_plotly(
     """
 
     if not params_list:
-        return None, "❌ Не указаны параметры для отображения"
+        return None, message_text("p1.pseudo.parameters")
 
     try:
 
@@ -3786,7 +3790,7 @@ def create_multiple_pseudo_sections_plotly(
         ) = _resolve_aligned_profile_context(model_data, obs_data, active_profile)
         match_errors = _station_match_error_messages(match_result)
         if match_errors:
-            return None, "\n".join(match_errors)
+            return None, join_messages(match_errors)
         diagnostic_messages = _station_match_status_messages(match_result)
         if (
             not ordered_model_stations
@@ -3794,14 +3798,14 @@ def create_multiple_pseudo_sections_plotly(
             or coords.size == 0
             or final_distances.size == 0
         ):
-            return None, "❌ Не удалось согласовать станции model.dat и obs.dat"
+            return None, message_text("p1.pseudo.align")
 
         periods = _selected_periods_for_pseudo_sections(
             ordered_model_stations,
             ordered_obs_stations,
         )
         if periods.size == 0:
-            return None, "❌ Нет валидных периодов для построения псевдоразрезов"
+            return None, message_text("p1.pseudo.periods")
         rms_data = _build_rms_data_for_station_pairs(
             ordered_model_stations,
             ordered_obs_stations,
@@ -4056,6 +4060,8 @@ def create_multiple_pseudo_sections_plotly(
 
         fig = make_subplots(rows=rows, cols=cols)
 
+        text_bindings = []
+        compass = _compass_points()
         for row_idx, title in enumerate(row_labels, start=1):
             fig.add_annotation(
                 text=f"<b>{title}</b>",
@@ -4077,6 +4083,8 @@ def create_multiple_pseudo_sections_plotly(
             # Too low a panel for the title: one title for all period rows.
             period_title_rows = [(0, (_row_domain(4)[0] + _row_domain(1)[1]) / 2)]
         for _, y_position in period_title_rows:
+            text_bindings.append({"path": ["layout", "annotations", len(fig.layout.annotations), "text"],
+                                  "key": "period"})
             fig.add_annotation(
                 text=LABELS["period"],
                 xref="paper",
@@ -4093,6 +4101,10 @@ def create_multiple_pseudo_sections_plotly(
 
         for col_idx, title in enumerate(col_titles, start=1):
             left, right = _column_domain(col_idx)
+            text_bindings.append({"path": ["layout", "annotations", len(fig.layout.annotations), "text"],
+                                  "key": ("pseudo.figure.observed", "pseudo.figure.model",
+                                          "pseudo.figure.residual")[col_idx - 1],
+                                  "wrap": "<br>" in title})
             fig.add_annotation(
                 text=title,
                 xref="paper",
@@ -4105,8 +4117,14 @@ def create_multiple_pseudo_sections_plotly(
                 font={"size": h},
                 showarrow=False,
             )
-            for text, x, anchor in ((start_label, left, "left"), (end_label, right, "right")):
+            for text, x, anchor, override in ((start_label, left, "left", direction_left),
+                                              (end_label, right, "right", direction_right)):
                 if end_labels and text:
+                    if not (override or "").strip() and text in compass:
+                        text_bindings.append({
+                            "path": ["layout", "annotations", len(fig.layout.annotations), "text"],
+                            "key": "compass_points", "compass": compass.index(text),
+                        })
                     fig.add_annotation(
                         text=f"<b>{text}</b>",
                         xref="paper",
@@ -4144,6 +4162,9 @@ def create_multiple_pseudo_sections_plotly(
                         + "<b>Фаза:</b> %{z:.1f}°<extra></extra>"
                     )
                 colorbar = {}
+                text_bindings.append({"path": ["data", len(fig.data), "hovertemplate"],
+                                      "key": "pseudo.figure.rho_hover" if kind.startswith("rho")
+                                      else "pseudo.figure.phase_hover"})
                 owner = colorbar_owners.get(param)
                 if owner is not None:
                     owner_row, owner_col = owner
@@ -4173,6 +4194,11 @@ def create_multiple_pseudo_sections_plotly(
                         "outlinewidth": 0.75,
                         "outlinecolor": "rgba(50,50,50,1)",
                     }
+                    if kind in ("rho", "rho_diff"):
+                        text_bindings.append({
+                            "path": ["layout", "annotations", len(fig.layout.annotations), "text"],
+                            "key": "rho_app" if kind == "rho" else "pseudo.figure.rho_diff",
+                        })
                     fig.add_annotation(
                         text=axis["title"],
                         xref="paper",
@@ -4217,6 +4243,10 @@ def create_multiple_pseudo_sections_plotly(
                     )
 
             markers_y = rms_marker if row == 5 else _station_marker_period(periods)
+            text_bindings.append({"path": ["data", len(fig.data), "hovertemplate"],
+                                  "key": "slice.figure.station_hover"})
+            if idx == 0:
+                text_bindings.append({"path": ["data", len(fig.data), "name"], "key": "points"})
             fig.add_trace(
                 go.Scatter(
                     x=final_distances,
@@ -4273,6 +4303,11 @@ def create_multiple_pseudo_sections_plotly(
         for row in range(1, rows + 1):
             for col in range(1, cols + 1):
                 is_bottom = row == rows
+                if is_bottom:
+                    axis_index = (row - 1) * cols + col
+                    axis_name = "xaxis" if axis_index == 1 else f"xaxis{axis_index}"
+                    text_bindings.append({"path": ["layout", axis_name, "title", "text"],
+                                          "key": "distance"})
                 fig.update_xaxes(
                     domain=_column_domain(col),
                     title=LABELS["distance"] if is_bottom else "",
@@ -4359,8 +4394,9 @@ def create_multiple_pseudo_sections_plotly(
                 top = float(np.clip((marker - low) / (high - low), 0.0, 1.0))
                 _add_section_frame(fig, x_domain_ref, y_domain_ref, 0.0, top, top)
 
+        bind_figure_text(fig, text_bindings)
         # Success needs no message; only station-matching warnings are returned.
-        status_msg = "\n".join(diagnostic_messages)
+        status_msg = join_messages(diagnostic_messages)
         if status_msg:
             logger.info(status_msg)
 
@@ -4369,7 +4405,7 @@ def create_multiple_pseudo_sections_plotly(
     except Exception as e:
         import traceback
 
-        error_msg = f"❌ Ошибка построения псевдоразрезов: {str(e)}"
+        error_msg = message_text("p1.pseudo.build_error", error=e)
         logger.error(error_msg)
         traceback.print_exc()
         return None, error_msg
@@ -4377,7 +4413,6 @@ def create_multiple_pseudo_sections_plotly(
 
 # Curve labels are (before, symbol, lower index, after): the legend stacks the
 # source (obs/calc) as an upper index over the lower one.
-_Z_UNITS = "мВ/(км·нТл)"
 
 
 class _CurveSpec(NamedTuple):
@@ -4452,7 +4487,7 @@ def _z_panel_groups(keys: list[str], quantity: str, reim_one_panel: bool, own_sc
         return [
             {
                 "title": _indices_title("Z", keys, "|", "|"),
-                "y_title": f"|Z|, {_Z_UNITS}",
+                "y_title": message_text("curves.figure.z_magnitude"),
                 "y_type": "log",
                 "scale_key": "magnitude" + suffix,
                 "traces": specs("magnitude", lambda k: ("|", "Z", k, "|")),
@@ -4575,7 +4610,7 @@ def observed_panel_groups(selection: dict[str, Any] | None = None) -> list[dict]
             name = "Re" if part == "real" else "Im"
             groups.append(
                 {
-                    "title": f"Индукционные стрелки, {name} W",
+                    "title": message_text("curves.figure.arrows", arrows=message("curves.arrows"), part=name),
                     "y_title": f"{name} W",
                     "y_type": "linear",
                     "scale_key": "arrow",
@@ -4676,9 +4711,9 @@ def _observed_station_gaps(font_size: float, tick_font_size: float) -> tuple[int
     return within, max(between, 3 * within)
 
 
-def _station_caption(station: Any, index: int) -> str:
-    station_name = STATION_NAMES.label(station).strip()
-    return station_name if station_name else f"{LABELS.get('site', 'Site')} {index + 1}"
+def _observed_station_caption(station: Any, index: int) -> str:
+    name = STATION_NAMES.label(station)
+    return name if name.strip() else message_text("curves.station_fallback", site=message("site"), number=index + 1)
 
 
 def _station_color(index: int) -> str:
@@ -5042,16 +5077,17 @@ _MODEL_CURVE_COLORS = {
 }
 
 
-def _curve_label_text(label: tuple[str, str, str, str], source_label: str) -> str:
+def _curve_label_text(label: tuple[str, str, str, str], source_label: str) -> MessageText:
     """Plotly text (hover) of a curve label: Plotly cannot stack indices."""
     before, symbol, lower, after = label
-    upper = f"<sup>{source_label}</sup>" if source_label else ""
     lower = f"<sub>{lower}</sub>" if lower else ""
-    return f"{before}{symbol}{upper}{lower}{after}"
+    return message_text("curves.figure.trace_name", before=before, symbol=symbol,
+                        source=message(f"curves.source.{source_label}"), lower=lower, after=after)
 
 
 def _add_observed_curve_trace(
     fig,
+    text_bindings,
     *,
     station: Any,
     row: int,
@@ -5080,11 +5116,13 @@ def _add_observed_curve_trace(
     if periods.size == 0 or values.size == 0:
         return False
 
+    name = _curve_label_text(label, source_label)
+    trace_index = len(fig.data)
     trace_kwargs = dict(
         x=periods,
         y=values,
         mode="lines" if is_model else "lines+markers",
-        name=_curve_label_text(label, source_label),
+        name=name,
         meta={"legend_label": [*(legend_label or label), source_label], "open_marker": marker_symbol.endswith("-open")},
         showlegend=showlegend,
         marker=dict(size=marker_size, symbol="x" if is_model else marker_symbol),
@@ -5106,7 +5144,11 @@ def _add_observed_curve_trace(
                 thickness=max(0.5, 0.7 * float(line_width)),
                 width=2,
             )
+            hover = message_text("curves.figure.ci_hover", ci=message("curves.ci"), name=name)
+            trace_kwargs["hovertemplate"] = hover
+            text_bindings.append({"path": ["data", trace_index, "hovertemplate"], **hover.source})
     fig.add_trace(go.Scatter(**trace_kwargs), row=row, col=col)
+    text_bindings.append({"path": ["data", trace_index, "name"], **name.source})
     return True
 
 
@@ -5220,6 +5262,7 @@ def _arrow_axis_range(max_length: float, manual_max: Any) -> list[float]:
 def _add_tipper_arrow_panel(
     fig: go.Figure,
     annotations: list[dict],
+    text_bindings: list[dict],
     *,
     row: int,
     col: int,
@@ -5245,7 +5288,7 @@ def _add_tipper_arrow_panel(
     xref = subplot.xaxis.plotly_name.replace("axis", "")
     yref = subplot.yaxis.plotly_name.replace("axis", "")
 
-    hover_rows: dict[float, list[str]] = {}
+    hover_rows: dict[float, list[MessageText]] = {}
     added = False
     for station, source_label, is_model in sources:
         periods, north, east = _tipper_arrows(station, part, **arrow_kwargs)
@@ -5258,7 +5301,8 @@ def _add_tipper_arrow_panel(
         azimuths = np.mod(np.degrees(np.arctan2(east, north)), 360.0)
         for period, dn, de, length, azimuth in zip(periods, north, east, lengths, azimuths):
             hover_rows.setdefault(float(period), []).append(
-                f"{source_label}: |W| = {length:.3g}, Азимут = {azimuth:.0f}°"
+                message_text("curves.figure.arrow_value", source=message(f"curves.source.{source_label}"),
+                             length=float(length), azimuth=float(azimuth))
             )
             if length * px_per_unit < 0.5:
                 continue
@@ -5289,16 +5333,19 @@ def _add_tipper_arrow_panel(
 
     # Base dots carry the hover: one point per period for all sources.
     hover_periods = sorted(hover_rows)
+    hover = [
+        join_messages([message_text("curves.figure.arrow_period", period=_format_plain_number(period)),
+                       *hover_rows[period]], "<br>")
+        for period in hover_periods
+    ]
+    text_bindings.append({"path": ["data", len(fig.data), "text"], "messages": [text.source for text in hover]})
     fig.add_trace(
         go.Scatter(
             x=hover_periods,
             y=[0.0] * len(hover_periods),
             mode="markers",
             marker=dict(size=max(3.0, marker_size * 0.6), color=_ARROW_OBS_COLOR),
-            text=[
-                f"T = {_format_plain_number(period)} с<br>" + "<br>".join(hover_rows[period])
-                for period in hover_periods
-            ],
+            text=hover,
             hovertemplate="%{text}<extra></extra>",
             showlegend=False,
         ),
@@ -5456,6 +5503,12 @@ def create_obs_curves_sections_plotly(
             row_heights=row_heights,
             subplot_titles=[group["title"] for group in groups] if view_mode == "single" else None,
         )
+        text_bindings = []
+        if view_mode == "single":
+            for index, group in enumerate(groups):
+                if "arrow_part" in group:
+                    text_bindings.append({"path": ["layout", "annotations", index, "text"],
+                                          **group["title"].source})
 
         x_axis_range = (
             _period_axis_range(primary_data.stations, range_indices, period_min, period_max)
@@ -5534,7 +5587,6 @@ def create_obs_curves_sections_plotly(
         for station_position, primary_station in enumerate(selected_stations_for_view):
             obs_station = primary_station if has_obs else None
             model_station = model_by_obs_id.get(id(obs_station)) if obs_station is not None else primary_station
-            station_caption = _station_caption(primary_station, selected_indices[station_position])
             if view_mode in {"compare", "grid"}:
                 station_block = station_position // cols
                 col = station_position % cols + 1
@@ -5544,6 +5596,7 @@ def create_obs_curves_sections_plotly(
                 row_base = 1
 
             if view_mode in {"compare", "grid"}:
+                station_caption = _observed_station_caption(primary_station, selected_indices[station_position])
                 fig.add_annotation(
                     text=station_caption,
                     x=0.5,
@@ -5559,10 +5612,11 @@ def create_obs_curves_sections_plotly(
                     col=col,
                 )
 
-                STATION_NAMES.bind_figure(
-                    fig, ["layout", "annotations", len(fig.layout.annotations) - 1, "text"],
-                    [primary_station], scalar=True,
-                )
+                path = ["layout", "annotations", len(fig.layout.annotations) - 1, "text"]
+                if isinstance(station_caption, MessageText):
+                    text_bindings.append({"path": path, **station_caption.source})
+                else:
+                    STATION_NAMES.bind_figure(fig, path, [primary_station], scalar=True)
 
             arrow_sources = []
             if obs_station is not None and show_observed:
@@ -5587,6 +5641,7 @@ def create_obs_curves_sections_plotly(
                     if _add_tipper_arrow_panel(
                         fig,
                         arrow_annotations,
+                        text_bindings,
                         row=row,
                         col=col,
                         part=group["arrow_part"],
@@ -5623,6 +5678,7 @@ def create_obs_curves_sections_plotly(
                         show_obs_legend = obs_key not in shown_legend_keys
                         if _add_observed_curve_trace(
                             fig,
+                            text_bindings,
                             station=obs_station,
                             row=row,
                             col=col,
@@ -5649,6 +5705,7 @@ def create_obs_curves_sections_plotly(
                     show_model_legend = model_key not in shown_legend_keys
                     if _add_observed_curve_trace(
                         fig,
+                        text_bindings,
                         station=model_station,
                         row=row,
                         col=col,
@@ -5681,7 +5738,7 @@ def create_obs_curves_sections_plotly(
                 if x_axis_range is not None:
                     x_axis_kwargs["range"] = x_axis_range
                 fig.update_xaxes(
-                    title=LABELS.get("period", "Period, s") if is_bottom_figure_row else "",
+                    title=LABELS.get("period", translate("period", "ru")) if is_bottom_figure_row else "",
                     type="log",
                     showgrid=True,
                     gridcolor="rgba(120,120,120,0.35)",
@@ -5718,12 +5775,9 @@ def create_obs_curves_sections_plotly(
                                 plot_height_px * (domain[1] - domain[0]),
                             )
                         )
+                y_title = group["y_title"] or message_text("rho_app")
                 fig.update_yaxes(
-                    title=(
-                        (group["y_title"] or LABELS.get("rho_app", "Apparent resistivity"))
-                        if col == 1
-                        else ""
-                    ),
+                    title=(group["y_title"] or LABELS.get("rho_app", y_title)) if col == 1 else "",
                     type=group["y_type"],
                     showgrid=True,
                     gridcolor="rgba(120,120,120,0.35)",
@@ -5739,14 +5793,22 @@ def create_obs_curves_sections_plotly(
                     **frame_kwargs,
                     **y_axis_kwargs,
                 )
+                subplot = fig.get_subplot(row, col)
+                if is_bottom_figure_row:
+                    text_bindings.append({"path": ["layout", subplot.xaxis.plotly_name, "title", "text"],
+                                          **message("period")})
+                if col == 1 and isinstance(y_title, MessageText):
+                    text_bindings.append({"path": ["layout", subplot.yaxis.plotly_name, "title", "text"],
+                                          **y_title.source})
 
         title = ""
         if view_mode == "single":
-            title = _station_caption(selected_stations_for_view[0], selected_indices[0])
+            title = _observed_station_caption(selected_stations_for_view[0], selected_indices[0])
         elif view_mode == "compare":
-            title = f"Выбрано пикетов: {len(range_indices)} · страница {page}/{max_page}"
+            title = message_text("curves.compare_title", count=len(range_indices), page=page, pages=max_page)
         elif view_mode == "grid":
-            title = f"Станции {selected_indices[0] + 1}-{selected_indices[-1] + 1} из {len(primary_data.stations)} · страница {page}/{max_page}"
+            title = message_text("curves.grid_title", first=selected_indices[0] + 1, last=selected_indices[-1] + 1,
+                                 count=len(primary_data.stations), page=page, pages=max_page)
 
         if arrow_annotations or arrow_ranges:
             # Entries for the header legend; annotations are not traces.
@@ -5756,12 +5818,14 @@ def create_obs_curves_sections_plotly(
             ):
                 if shown:
                     label = ("", "W", "", "")
+                    name = _curve_label_text(label, source_label)
+                    text_bindings.append({"path": ["data", len(fig.data), "name"], **name.source})
                     fig.add_trace(
                         go.Scatter(
                             x=[None],
                             y=[None],
                             mode="lines",
-                            name=_curve_label_text(label, source_label),
+                            name=name,
                             meta={"legend_label": [*label, source_label]},
                             line=dict(color=color),
                             showlegend=True,
@@ -5780,13 +5844,15 @@ def create_obs_curves_sections_plotly(
             # assets/angle_ticks.js refits the phase tick step on zoom.
             meta={**dict(fig.layout.meta or {}), "observed_curves_title": title, "angle_axes": angle_axes},
         )
-        if view_mode == "single":
+        title_path = ["layout", "meta", "observed_curves_title"]
+        if isinstance(title, MessageText):
+            text_bindings.append({"path": title_path, **title.source})
+        elif view_mode == "single":
             station = selected_stations_for_view[0]
-            STATION_NAMES.bind_figure(
-                fig, ["layout", "meta", "observed_curves_title"], [station], scalar=True,
-            )
+            STATION_NAMES.bind_figure(fig, title_path, [station], scalar=True)
             fig.layout.meta["station_title_key"] = STATION_NAMES.key(station)
             fig.layout.meta["station_title_fallback"] = str(station.name)
+        bind_figure_text(fig, text_bindings)
         return fig
 
     except Exception as e:
@@ -5900,12 +5966,12 @@ def _rms_map_period_title(
     decade_periods: list[float] | None,
 ) -> str:
     if period_mode == "period" and selected_period is not None:
-        return f"Период {_format_rms_title_period(selected_period)} с"
+        return message_text("nrms.map_period_title", period=_format_rms_title_period(selected_period))
     if period_mode == "decade" and decade_periods:
         low, high = min(decade_periods), max(decade_periods)
         if _periods_match(low, high):
-            return f"Период {_format_rms_title_period(low)} с"
-        return f"Периоды {_format_rms_title_period(low)} – {_format_rms_title_period(high)} с"
+            return message_text("nrms.map_period_title", period=_format_rms_title_period(low))
+        return message_text("nrms.map_range_title", low=_format_rms_title_period(low), high=_format_rms_title_period(high))
     return ""
 
 
@@ -6042,10 +6108,11 @@ def create_inversion_rms_plotly(
     ordered_model_stations = [
         model_by_obs_id.get(id(obs_station)) for obs_station in ordered_obs_stations
     ]
-    station_labels = [
-        _station_caption(obs_station, index)
-        for index, obs_station in enumerate(ordered_obs_stations)
+    station_fallbacks = [
+        str(station.name) if str(station.name).strip() else f"#{index + 1}"
+        for index, station in enumerate(ordered_obs_stations)
     ]
+    station_keys = [STATION_NAMES.key(station) for station in ordered_obs_stations]
 
     station_component_values: dict[str, list[float]] = {label: [] for _, label, _ in _RMS_COMPONENTS}
     station_period_component_values: dict[str, list[dict[float, float]]] = {
@@ -6098,7 +6165,8 @@ def create_inversion_rms_plotly(
             panels,
             all_periods=all_periods,
             period_component_values=period_component_values,
-            station_labels=station_labels,
+            station_fallbacks=station_fallbacks,
+            station_keys=station_keys,
             stations=ordered_obs_stations,
             station_component_values=station_component_values,
             station_z_values=station_z_values,
@@ -6130,11 +6198,10 @@ def create_inversion_rms_plotly(
             ],
             dtype=float,
         )
-        x_title = "Расстояние, км"
-        y_title = "Расстояние, км"
+        x_key = y_key = "distance"
     else:
-        x_title = "Долгота, °"
-        y_title = "Широта, °"
+        x_key, y_key = "nrms.longitude", "nrms.latitude"
+    x_title, y_title = translate(x_key, "ru"), translate(y_key, "ru")
 
     ranges = np.nanmax(coords, axis=0) - np.nanmin(coords, axis=0)
     base_offset = max(float(np.nanmax(ranges)) * 0.015, 0.001)
@@ -6152,6 +6219,7 @@ def create_inversion_rms_plotly(
         selected_period = all_periods[selected_index]
 
     selected_decade_periods: list[float] | None = None
+    selected_decade_unavailable = False
     if map_period_mode == "decade" and all_periods:
         decade_groups = _rms_period_groups(all_periods, "decade")
         selected_decade_start = _period_decade_start(_coerce_period(map_period))
@@ -6169,6 +6237,7 @@ def create_inversion_rms_plotly(
                     selected_decade_periods = group_periods
                     break
             if selected_decade_periods is None:
+                selected_decade_unavailable = True
                 selected_decade_periods = decade_groups[0][1]
 
     def map_values_for(label: str) -> np.ndarray:
@@ -6222,6 +6291,7 @@ def create_inversion_rms_plotly(
     h_space = _RMS_MAP_GRID_SPACING[0] if cols > 1 else 0.0
     v_space = _RMS_MAP_GRID_SPACING[1] if rows > 1 else 0.0
     fig = make_subplots(rows=rows, cols=cols, horizontal_spacing=h_space, vertical_spacing=v_space)
+    text_bindings = []
 
     def map_cell(index: int) -> tuple[int, int]:
         return (index // cols + 1, index % cols + 1) if is_grid else (1, 1)
@@ -6239,13 +6309,13 @@ def create_inversion_rms_plotly(
         outlinecolor="#64748b",
     )
     bubble_colorscale = _rms_colorscale(colorscale, map_bubble_opacity)
-    visible_station_mask = np.zeros(len(station_labels), dtype=bool)
+    visible_station_mask = np.zeros(len(station_fallbacks), dtype=bool)
     colorbar_added = False
     for index, label in enumerate(map_labels):
         values = map_values_for(label)
         if not _has_finite_values(values):
             continue
-        finite_mask = np.isfinite(values) if values.size == len(station_labels) else np.zeros(len(station_labels), dtype=bool)
+        finite_mask = np.isfinite(values) if values.size == len(station_fallbacks) else np.zeros(len(station_fallbacks), dtype=bool)
         visible_station_mask |= finite_mask
         show_scale = not colorbar_added
         colorbar_added = True
@@ -6285,15 +6355,19 @@ def create_inversion_rms_plotly(
                     colorbar=colorbar if show_scale else None,
                     showscale=show_scale,
                 ),
-                hovertemplate=f"{label}<br>%{{text}}<br>nRMS=%{{marker.color:.3g}}<extra></extra>",
-                text=np.asarray(station_labels, dtype=object)[finite_mask],
             ),
             row=row,
             col=col,
         )
-        STATION_NAMES.bind_figure(
-            fig, ["data", len(fig.data) - 1, "text"],
-            [station for station, keep in zip(ordered_obs_stations, finite_mask) if keep],
+        trace_index = len(fig.data) - 1
+        text_bindings.append({
+            "path": ["data", trace_index, "hovertemplate"],
+            **message("nrms.map_hover", component=label, station=message("nrms.mt_station")),
+        })
+        STATION_NAMES.bind_keys(
+            fig, ["data", trace_index, "text"],
+            [key for key, keep in zip(station_keys, finite_mask) if keep],
+            [name for name, keep in zip(station_fallbacks, finite_mask) if keep],
         )
         if map_render_mode != "offset_symbols":
             xref, yref = _subplot_domain_refs(fig, row, col)
@@ -6316,15 +6390,14 @@ def create_inversion_rms_plotly(
             )
 
     if show_station_labels:
-        for coord, station_label, station in zip(
+        for coord, fallback, key in zip(
             coords[visible_station_mask],
-            np.asarray(station_labels, dtype=object)[visible_station_mask],
-            [station for station, keep in zip(ordered_obs_stations, visible_station_mask) if keep],
+            [name for name, keep in zip(station_fallbacks, visible_station_mask) if keep],
+            [key for key, keep in zip(station_keys, visible_station_mask) if keep],
         ):
             fig.add_annotation(
                 x=float(coord[0]),
                 y=float(coord[1]) + label_offset * 1.1,
-                text=station_label,
                 textangle=-35,
                 showarrow=False,
                 xanchor="center",
@@ -6333,9 +6406,9 @@ def create_inversion_rms_plotly(
                 row=1,
                 col=1,
             )
-            STATION_NAMES.bind_figure(
+            STATION_NAMES.bind_keys(
                 fig, ["layout", "annotations", len(fig.layout.annotations) - 1, "text"],
-                [station], scalar=True,
+                [key], [fallback], scalar=True,
             )
 
     # One map: equal scale shrinks the box instead of widening the ranges,
@@ -6380,6 +6453,8 @@ def create_inversion_rms_plotly(
     fig.update_yaxes(tickformat="~g", exponentformat="none")
 
     title = _rms_map_period_title(map_period_mode, selected_period, selected_decade_periods)
+    if isinstance(title, MessageText):
+        text_bindings.append({"path": ["layout", "title", "text"], **title.source})
     margin = dict(
         l=round(4.6 * font_size + 22),
         r=round(3.4 * font_size + 56),
@@ -6388,6 +6463,7 @@ def create_inversion_rms_plotly(
     )
     if is_grid:
         # One axis title per side for the whole grid.
+        axis_annotation = len(fig.layout.annotations)
         fig.add_annotation(
             text=x_title,
             x=0.5,
@@ -6413,9 +6489,17 @@ def create_inversion_rms_plotly(
             showarrow=False,
             font=dict(size=font_size + 1),
         )
+        text_bindings.extend([
+            {"path": ["layout", "annotations", axis_annotation, "text"], "key": x_key},
+            {"path": ["layout", "annotations", axis_annotation + 1, "text"], "key": y_key},
+        ])
     else:
         fig.update_xaxes(title_font_size=font_size + 1)
         fig.update_yaxes(title_font_size=font_size + 1)
+        text_bindings.extend([
+            {"path": ["layout", "xaxis", "title", "text"], "key": x_key},
+            {"path": ["layout", "yaxis", "title", "text"], "key": y_key},
+        ])
 
     width_fraction = (1.0 - (cols - 1) * h_space) / cols
     height_fraction = (1.0 - (rows - 1) * v_space) / rows
@@ -6441,6 +6525,18 @@ def create_inversion_rms_plotly(
             }
         },
     )
+    if not colorbar_added:
+        if not all_periods:
+            notice = message("nrms.no_valid_misfits")
+        elif map_render_mode == "component_bubbles" and not _has_finite_values(station_component_values[map_component]):
+            notice = message("nrms.no_component_data", component=map_component)
+        else:
+            notice = message("nrms.no_map_period_data")
+        fig.layout.meta["nrms_notice"] = notice
+    elif selected_decade_unavailable:
+        fig.layout.meta["nrms_notice"] = message("nrms.map_decade_fallback")
+    bind_figure_text(fig, text_bindings)
+    localize_slice_figure(fig, "ru")
     return fig
 
 
@@ -6449,7 +6545,8 @@ def _create_inversion_rms_charts(
     *,
     all_periods: list[float],
     period_component_values: dict[str, dict[float, list[float]]],
-    station_labels: list[str],
+    station_fallbacks: list[str],
+    station_keys: list[str | None],
     stations: list[StationData],
     station_component_values: dict[str, list[float]],
     station_z_values: list[float],
@@ -6466,11 +6563,14 @@ def _create_inversion_rms_charts(
     figure_style: dict,
 ) -> go.Figure:
     """«По периодам» and «По станциям» side by side."""
-    titles = {"period": "nRMS по периодам", "station": "nRMS по станциям"}
+    text_bindings = [
+        {"path": ["layout", "annotations", index, "text"], "key": f"nrms.{panel}_title"}
+        for index, panel in enumerate(panels)
+    ]
     fig = make_subplots(
         rows=1,
         cols=len(panels),
-        subplot_titles=[titles[panel] for panel in panels],
+        subplot_titles=[translate(binding["key"], "ru") for binding in text_bindings],
         horizontal_spacing=0.07,
         column_widths=[1, 2] if len(panels) == 2 else None,
     )
@@ -6489,6 +6589,7 @@ def _create_inversion_rms_charts(
             for _label, group_periods in period_groups
         ]
         period_legend_items: list[tuple[str, str]] = []
+        period_label = message("nrms.decade" if period_aggregation == "decade" else "nrms.period")
         for _, label, color in _RMS_COMPONENTS:
             period_values = period_component_values[label]
             if not period_values:
@@ -6514,13 +6615,19 @@ def _create_inversion_rms_charts(
                 row=period_row,
                 col=period_col,
             )
+            text_bindings.append({
+                "path": ["data", len(fig.data) - 1, "hovertemplate"],
+                **message("nrms.period_hover", period=period_label),
+            })
             period_legend_items.append((label, color))
         fig.update_xaxes(
-            title=LABELS.get("period", "Period, s"),
+            title=translate("period", "ru"),
             type="category",
             row=period_row,
             col=period_col,
         )
+        period_axis = fig.get_subplot(period_row, period_col).xaxis.plotly_name
+        text_bindings.append({"path": ["layout", period_axis, "title", "text"], "key": "period"})
         _add_subplot_legend_annotation(fig, period_row, period_col, period_legend_items, font_size=font_size)
 
     if "station" in positions:
@@ -6541,8 +6648,6 @@ def _create_inversion_rms_charts(
                 go.Bar(
                     x=categories,
                     y=values,
-                    customdata=station_labels,
-                    hovertemplate="%{customdata}<br>nRMS=%{y:.3g}<extra>%{fullData.name}</extra>",
                     name=f"nRMS {name}" if station_summary_mode == "components" else name,
                     marker_color=color,
                     showlegend=False,
@@ -6550,17 +6655,23 @@ def _create_inversion_rms_charts(
                 row=station_row,
                 col=station_col,
             )
-            STATION_NAMES.bind_figure(
-                fig, ["data", len(fig.data) - 1, "customdata"], stations,
+            trace_index = len(fig.data) - 1
+            text_bindings.append({
+                "path": ["data", trace_index, "hovertemplate"],
+                **message("nrms.station_hover", station=message("nrms.mt_station")),
+            })
+            STATION_NAMES.bind_keys(
+                fig, ["data", trace_index, "customdata"], station_keys, station_fallbacks,
             )
             station_legend_items.append((name, color))
         fig.update_xaxes(
-            title=LABELS.get("site", "Site"), tickangle=45, type="category",
-            tickmode="array", tickvals=categories, ticktext=station_labels,
+            title=translate("nrms.mt_station", "ru"), tickangle=45, type="category",
+            tickmode="array", tickvals=categories,
             row=station_row, col=station_col,
         )
-        axis_key = "xaxis" + (fig.data[-1].xaxis or "x")[1:]
-        STATION_NAMES.bind_figure(fig, ["layout", axis_key, "ticktext"], stations)
+        axis_key = fig.get_subplot(station_row, station_col).xaxis.plotly_name
+        STATION_NAMES.bind_keys(fig, ["layout", axis_key, "ticktext"], station_keys, station_fallbacks)
+        text_bindings.append({"path": ["layout", axis_key, "title", "text"], "key": "nrms.mt_station"})
         _add_subplot_legend_annotation(fig, station_row, station_col, station_legend_items, font_size=font_size)
 
     fig.update_xaxes(ticks="outside", automargin=True, title_font_size=font_size + 1, **axis_style)
@@ -6586,6 +6697,175 @@ def _create_inversion_rms_charts(
         ),
         barmode="group",
     )
+    if not all_periods:
+        fig.update_layout(meta={**dict(fig.layout.meta or {}), "nrms_notice": message("nrms.no_valid_misfits")})
+    bind_figure_text(fig, text_bindings)
+    localize_slice_figure(fig, "ru")
+    return fig
+
+
+def _create_modem_convergence_figure(files, figure_height, show_only_nrms, style):
+    iteration_title = message("convergence.iteration")
+    penalty_title = message("convergence.model_norm")
+    specs = [
+        ("rms", "nRMS", iteration_title, "#2563eb", False, "solid"),
+        ("rms", "nRMS", penalty_title, "#dc2626", False, "solid"),
+        ("f", message("convergence.penalty"), iteration_title, "#16a34a", True, "solid"),
+        ("m2", penalty_title, iteration_title, "#7c3aed", False, "solid"),
+        ("rms_squared", message("convergence.rms_squared"), iteration_title, "#ea580c", False, "solid"),
+        ("weighted_model_penalty", message("convergence.weighted_penalty"), iteration_title, "#ea580c", False, "dash"),
+        ("lambda", message("convergence.regularization"), iteration_title, "#475569", True, "solid"),
+    ]
+    positions = [(1, 1), (1, 2), (2, 1), (2, 2), (3, 1), (3, 1), (3, 2)]
+    if show_only_nrms:
+        specs, positions = specs[:1], positions[:1]
+    rows, cols = positions[-1]
+    fig = make_subplots(rows=rows, cols=cols, vertical_spacing=0.12, horizontal_spacing=0.12)
+    bindings = []
+    states = [
+        [point for point in file["iterations"] if point.get("event") != "trial"] for file in files
+    ]
+    steps = [point["iteration"] for points in states for point in points]
+    if not steps:
+        return None
+    ticks = _iteration_tickvals(min(steps), max(steps))
+    multi = len(files) > 1
+    file_colors = ["#2563eb", "#dc2626", "#16a34a", "#7c3aed", "#ea580c", "#0891b2", "#be123c", "#4b5563"]
+
+    def display(value):
+        return f"{value:.9g}" if value is not None else "—"
+
+    def hover_state(point):
+        event = point.get("event", "accepted")
+        if event == "lambda_change":
+            return message("convergence.lambda_update", old=display(point.get("previous_lambda")),
+                           f=display(point.get("f")), m2=display(point.get("m2")), rms=display(point.get("rms")))
+        return message(f"convergence.event_{event}")
+
+    state_symbols = {"lambda_change": "diamond", "start": "square-open"}
+    shown_files = set()
+    for (field, title, x_title, panel_color, prefer_log, dash), (row, col) in zip(specs, positions):
+        trajectory = (row, col) == (1, 2)
+        contribution = (row, col) == (3, 1)
+        parameters = field in {"f", "weighted_model_penalty", "lambda"}
+        values = []
+        for file_index, (file, points) in enumerate(zip(files, states)):
+            label = file.get("label_source") or file.get("label") or file.get("filename") or message(
+                "convergence.file_number", number=file_index + 1
+            )
+            color = file_colors[file_index % len(file_colors)] if multi else panel_color
+            group = str(file_index)
+            x, y, symbols, details, events = [], [], [], [], []
+            changes_x, changes_y = [], []
+            previous = None
+            for point in points:
+                event = point.get("event", "accepted")
+                iteration = point["iteration"]
+                if event in {"restart", "restart_pending"}:
+                    if field == "lambda" and x and x[-1] == iteration and y[-1] is not None:
+                        if symbols[-1] != "diamond":
+                            symbols[-1] = "x-open"
+                        events[-1] = [events[-1], "<br>", hover_state(point)]
+                    if parameters and event == "restart_pending":
+                        previous = None
+                        x.append(None)
+                        y.append(None)
+                        symbols.append("circle")
+                        details.append(None)
+                        events.append("")
+                    continue
+                changed = event == "lambda_change"
+                if changed and not parameters:
+                    continue
+                value = point.get(field)
+                if previous is not None:
+                    gap = (point.get("session") != previous.get("session")
+                           or iteration > previous["iteration"] + 1)
+                    unmarked_update = (parameters and not changed and point.get("lambda") is not None
+                                       and previous.get("lambda") is not None
+                                       and point["lambda"] != previous["lambda"])
+                    recalculated = changed and field != "lambda"
+                    if recalculated and not gap and previous.get(field) is not None and value is not None:
+                        changes_x.extend([iteration, iteration, None])
+                        changes_y.extend([previous[field], value, None])
+                    if gap or unmarked_update or recalculated:
+                        x.append(None)
+                        y.append(None)
+                        symbols.append("circle")
+                        details.append(None)
+                        events.append("")
+                f = point.get("f")
+                share = value / f if contribution and value is not None and value >= 0 and f is not None and f > 0 else None
+                x.append(point.get("m2") if trajectory else iteration)
+                y.append(value)
+                symbols.append(state_symbols.get(event, "circle"))
+                details.append([iteration, point.get("session", 1), display(point.get("lambda")),
+                                f"{share:.2%}" if share is not None and np.isfinite(share) else "—"])
+                events.append(hover_state(point))
+                previous = point
+
+            if not any(a is not None and b is not None for a, b in zip(x, y)):
+                continue
+            values.extend(value for value in y if value is not None)
+            if changes_x:
+                fig.add_trace(go.Scatter(
+                    x=changes_x, y=changes_y, mode="lines", legendgroup=group, showlegend=False,
+                    line=dict(color=color, dash="dot"), hoverinfo="skip",
+                ), row=row, col=col)
+
+            index = len(fig.data)
+            fig.add_trace(go.Scatter(
+                x=x, y=y, customdata=details, mode="lines+markers", connectgaps=False,
+                line=dict(color=color, dash=dash, shape="hv" if field == "lambda" else "linear"),
+                marker=dict(color=color, symbol=symbols),
+                name=render_message(label, "ru"), legendgroup=group,
+                showlegend=multi and file_index not in shown_files,
+            ), row=row, col=col)
+            shown_files.add(file_index)
+            if isinstance(label, dict):
+                bindings.append({"path": ["data", index, "name"], **label})
+            bindings.extend([
+                {"path": ["data", index, "text"], "messages": events},
+                {"path": ["data", index, "hovertemplate"], **message(
+                    "convergence.contribution_hover" if contribution else
+                    "convergence.trajectory_hover" if trajectory else "convergence.modem_hover",
+                    value=title, name=label,
+                )},
+            ])
+
+        if field == "rms_squared":
+            continue  # Both contributions share the same axes.
+        subplot = fig.get_subplot(row, col)
+        y_title = message("convergence.contributions") if contribution else title
+        for axis, label in ((subplot.xaxis, x_title if row == rows or trajectory else ""),
+                            (subplot.yaxis, y_title)):
+            axis.title.text = render_message(label, "ru")
+            if isinstance(label, dict):
+                bindings.append({"path": ["layout", axis.plotly_name, "title", "text"], **label})
+        subplot.xaxis.update(type="linear", tickmode=None if trajectory else "array",
+                             tickvals=None if trajectory else ticks)
+        subplot.yaxis.update(type="log" if prefer_log and values and min(values) > 0 else "linear",
+                             title_standoff=16, showexponent="all")
+
+    if not show_only_nrms:
+        for row, col, key in [(1, 2, "trajectory"), (3, 1, "contribution_styles")]:
+            axis = fig.get_subplot(row, col).xaxis.plotly_name.replace("axis", "")
+            fig.add_annotation(text="", x=0.5, y=1, xref=f"{axis} domain", yref=f"y{axis[1:]} domain",
+                               yanchor="bottom", yshift=3, showarrow=False)
+            bindings.append({"path": ["layout", "annotations", len(fig.layout.annotations) - 1, "text"],
+                             "key": f"convergence.{key}"})
+    axes = dict(tickformat="~g", showgrid=True, gridcolor="rgba(120,120,120,0.30)",
+                griddash="dot", showline=True, mirror=True, linecolor="#64748b")
+    fig.update_xaxes(**axes)
+    fig.update_yaxes(**axes)
+    fig.update_layout(
+        height=_coerce_int(figure_height, 780, 280, 3000), autosize=True,
+        margin=dict(l=110, r=70, t=40, b=70), plot_bgcolor="white", paper_bgcolor="white",
+        showlegend=multi, legend=dict(orientation="h", yanchor="bottom", y=1.06, xanchor="left", x=0.0),
+    )
+    _style_convergence_figure(fig, **style)
+    bind_figure_text(fig, bindings)
+    localize_slice_figure(fig, "ru")
     return fig
 
 
@@ -6609,33 +6889,45 @@ def create_nlcg_log_figure(
         marker_size=marker_size,
         exponent_format=exponent_format,
     )
+    bindings = []
+    iteration_title = message("convergence.iteration")
 
-    if isinstance(iterations[0], dict) and "iterations" in iterations[0]:
+    def bind_trace(index, x_title, y_title, name, *, legend_name=None):
+        if isinstance(name, dict):
+            bindings.append({"path": ["data", index, "name"], **name})
+        bindings.append({
+            "path": ["data", index, "hovertemplate"],
+            **message("convergence.hover", x_label=x_title, y_label=y_title,
+                      name=legend_name if legend_name is not None else name),
+        })
+
+    def bind_axes(index, x_title, y_title, show_x_title):
+        suffix = str(index + 1) if index else ""
+        if show_x_title:
+            bindings.append({"path": ["layout", f"xaxis{suffix}", "title", "text"], **x_title})
+        if isinstance(y_title, dict):
+            bindings.append({"path": ["layout", f"yaxis{suffix}", "title", "text"], **y_title})
+
+    def finish(fig):
+        _style_convergence_figure(fig, **style)
+        bind_figure_text(fig, bindings)
+        localize_slice_figure(fig, "ru")
+        return fig
+
+    if "iterations" in iterations[0] and iterations[0].get("source_type") != "log":
         convergence_files = iterations
+        misfit_title = message("convergence.data_misfit")
+        roughness_title = message("convergence.roughness")
+        objective_title = message("convergence.objective")
+        damping_title = message("convergence.damping")
         figure_height = _coerce_int(figure_height, 780, 280, 3000)
         plot_specs = [
-            ("rms_iteration", "RMS", "Iteration", "rms", "#2563eb", False, False),
-            (
-                "misfit_roughness",
-                "Data misfit",
-                "Model roughness",
-                "data_misfit",
-                "#dc2626",
-                True,
-                True,
-            ),
-            ("data_misfit", "Data misfit", "Iteration", "data_misfit", "#16a34a", True, False),
-            (
-                "model_roughness",
-                "Model roughness",
-                "Iteration",
-                "model_roughness",
-                "#7c3aed",
-                True,
-                False,
-            ),
-            ("obj_func", "Obj Func", "Iteration", "obj_func", "#ea580c", True, False),
-            ("damp", "Damp", "Iteration", "damp", "#475569", True, False),
+            ("rms_iteration", "RMS", iteration_title, "rms", "#2563eb", False, False),
+            ("misfit_roughness", misfit_title, roughness_title, "data_misfit", "#dc2626", True, True),
+            ("data_misfit", misfit_title, iteration_title, "data_misfit", "#16a34a", True, False),
+            ("model_roughness", roughness_title, iteration_title, "model_roughness", "#7c3aed", True, False),
+            ("obj_func", objective_title, iteration_title, "obj_func", "#ea580c", True, False),
+            ("damp", damping_title, iteration_title, "damp", "#475569", True, False),
         ]
         if show_only_nrms:
             plot_specs = [plot_specs[0]]
@@ -6658,7 +6950,6 @@ def create_nlcg_log_figure(
             for row in file_info.get("iterations", [])
             if row.get("iteration") is not None
         ] or [1]
-        # FEMTIC .cnv starts with iteration 0 (the starting model), ModEM logs with 1.
         x_tickvals = _iteration_tickvals(min(iteration_numbers), max(iteration_numbers))
         fig = make_subplots(
             rows=rows,
@@ -6672,7 +6963,10 @@ def create_nlcg_log_figure(
             col_index = spec_index % cols + 1
             for file_index, file_info in enumerate(convergence_files):
                 file_iterations = file_info.get("iterations", [])
-                label = file_info.get("label") or file_info.get("filename") or f"file {file_index + 1}"
+                label = file_info.get("label") or file_info.get("filename")
+                label_source = file_info.get("label_source") or label or message(
+                    "convergence.file_number", number=file_index + 1
+                )
                 color = file_colors[file_index % len(file_colors)] if multi_file else series_color
                 if pair_plot:
                     x_values = [item.get("model_roughness") for item in file_iterations]
@@ -6693,13 +6987,15 @@ def create_nlcg_log_figure(
                 if not valid_pairs:
                     continue
                 x_plot, y_plot = zip(*valid_pairs)
+                trace_name = label_source if multi_file else y_title
+                bind_trace(len(fig.data), x_title, y_title, trace_name, legend_name=label_source)
                 fig.add_trace(
                     go.Scatter(
                         x=list(x_plot),
                         y=list(y_plot),
                         mode="lines+markers",
-                        name=label if multi_file else y_title,
-                        legendgroup=label if multi_file else key,
+                        name=render_message(trace_name, "ru"),
+                        legendgroup=(label or f"file {file_index + 1}") if multi_file else key,
                         showlegend=bool(multi_file and spec_index == 0),
                         line=dict(color=color, width=2),
                         marker=dict(size=6),
@@ -6708,8 +7004,10 @@ def create_nlcg_log_figure(
                     col=col_index,
                 )
 
+            show_x_title = row_index == rows or pair_plot
+            bind_axes(spec_index, x_title, y_title, show_x_title)
             fig.update_xaxes(
-                title=x_title if row_index == rows or pair_plot else "",
+                title=render_message(x_title, "ru") if show_x_title else "",
                 type="log" if pair_plot else "linear",
                 tickmode=None if pair_plot else "array",
                 tickvals=None if pair_plot else x_tickvals,
@@ -6724,7 +7022,7 @@ def create_nlcg_log_figure(
                 col=col_index,
             )
             fig.update_yaxes(
-                title=y_title,
+                title=render_message(y_title, "ru"),
                 title_standoff=16,
                 type="log" if log_y else "linear",
                 tickformat="~g",
@@ -6749,95 +7047,11 @@ def create_nlcg_log_figure(
             showlegend=multi_file,
             legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0.0),
         )
-        return _style_convergence_figure(fig, **style)
+        return finish(fig)
 
-    figure_height = _coerce_int(figure_height, 780, 280, 3000)
-    x = [row["iteration"] for row in iterations]
-    series = [
-        ("rms", "nRMS", "#2563eb", False),
-        ("f", "Penalty functional,<br>f", "#dc2626", True),
-        ("m2", "Normalized model<br>norm, m²", "#16a34a", True),
-        ("alpha", "Line-search step<br>length, α", "#7c3aed", False),
-        ("lambda", "Regularization<br>parameter, λ", "#ea580c", True),
-        ("elapsed_seconds", "Elapsed Time, s", "#475569", False),
-    ]
-    if show_only_nrms:
-        series = [series[0]]
-    rows = max(1, int(np.ceil(len(series) / 2)))
-    cols = 1 if len(series) == 1 else 2
-    max_iteration = max(max(x), 1)
-    x_tickvals = _iteration_tickvals(1, max_iteration)
-    fig = make_subplots(
-        rows=rows,
-        cols=cols,
-        vertical_spacing=0.12 if rows > 1 else 0.05,
-        horizontal_spacing=0.10,
-    )
-    for index, (key, title, color, is_log_y) in enumerate(series):
-        row = index // cols + 1
-        col = index % cols + 1
-        y = [item.get(key) for item in iterations]
-        if all(value is None for value in y):
-            continue
-        fig.add_trace(
-            go.Scatter(
-                x=x,
-                y=y,
-                mode="lines+markers",
-                name=title,
-                line=dict(color=color, width=2),
-                marker=dict(size=6),
-                showlegend=False,
-            ),
-            row=row,
-            col=col,
-        )
-        finite_y = [float(value) for value in y if value is not None and np.isfinite(value)]
-        y_range = None
-        if key == "rms" and finite_y:
-            y_range = [0, max(finite_y) * 1.05 if max(finite_y) > 0 else 1]
-        fig.update_xaxes(
-            title="Iteration" if row == rows else "",
-            range=[1, max(max_iteration, 2)],
-            tickmode="array",
-            tickvals=x_tickvals,
-            tickformat="~g",
-            showgrid=True,
-            gridcolor="rgba(120,120,120,0.30)",
-            griddash="dot",
-            showline=True,
-            mirror=True,
-            linecolor="#64748b",
-            row=row,
-            col=col,
-        )
-        fig.update_yaxes(
-            title=title,
-            title_standoff=16,
-            type="log" if is_log_y else "linear",
-            range=y_range,
-            tickformat="~g",
-            exponentformat="power",
-            showexponent="all",
-            showgrid=True,
-            gridcolor="rgba(120,120,120,0.30)",
-            griddash="dot",
-            showline=True,
-            mirror=True,
-            linecolor="#64748b",
-            row=row,
-            col=col,
-        )
-
-    fig.update_layout(
-        height=figure_height,
-        autosize=True,
-        margin=dict(l=125, r=70, t=40, b=70),
-        plot_bgcolor="white",
-        paper_bgcolor="white",
-        showlegend=False,
-    )
-    return _style_convergence_figure(fig, **style)
+    if "iterations" not in iterations[0]:
+        iterations = [{"iterations": iterations}]
+    return _create_modem_convergence_figure(iterations, figure_height, show_only_nrms, style)
 
 
 def _style_convergence_figure(fig, *, font_family, font_size, line_width, marker_size, exponent_format):
@@ -6950,7 +7164,7 @@ def create_misfit_history_figure(
         panels.append(
             {
                 "name": "OVERALL",
-                "title": "OVERALL",
+                "title": message_text("history.overall"),
                 "unit": None,
                 "N": overall["N"],
                 "series": [{"name": "OVERALL", "label": "OVERALL", **overall}],
@@ -6964,6 +7178,13 @@ def create_misfit_history_figure(
     # Default 95 px between rows leaves room for an «Итерация» title above the next row's title.
     vertical_gap = _coerce_float(vertical_gap_px, 95.0, 20.0, 300.0)
     horizontal_gap = _coerce_float(horizontal_gap_percent, 8.0, 1.0, 30.0) / 100.0
+    bindings = [
+        {
+            "path": ["layout", "annotations", index, "text"],
+            **message("history.panel_title", title=panel["title"], sample=f" (N={panel['N']})" if show_n else ""),
+        }
+        for index, panel in enumerate(panels)
+    ]
     fig = make_subplots(
         rows=rows,
         cols=columns,
@@ -6991,16 +7212,32 @@ def create_misfit_history_figure(
         return quantity == "RMS" or panel["unit"] == IMPEDANCE_UNIT
 
     log_y = True
+    iteration_title = message("convergence.iteration")
+    quantities = {
+        "RMS": message("history.value_normalized"),
+        "MSF": message("history.value_misfit"),
+        "ERR": message("history.value_error"),
+    }
 
     def shown(values):
         return [float(v) if np.isfinite(v) and (not log_y or v > 0) else None for v in values]
 
-    def add(row, col, values, *, name, color, dash="solid", mode=point_mode, legend=True, **kwargs):
+    def bind_hover(metric, series):
+        bindings.append({
+            "path": ["data", len(fig.data), "hovertemplate"],
+            **message("history.hover", iteration=iteration_title, metric=metric, series=series),
+        })
+
+    def add(row, col, values, *, name, color, metric, display_name=None, hover_label=None,
+            dash="solid", mode=point_mode, legend=True, **kwargs):
         y = shown(values)
         plotted_by_axis.setdefault((row, col), []).extend(v for v in y if v is not None)
         show = legend and name not in legend_seen
         if show:
             legend_seen.add(name)
+        if display_name is not None:
+            bindings.append({"path": ["data", len(fig.data), "name"], **display_name})
+        bind_hover(metric, hover_label if hover_label is not None else (display_name or name))
         fig.add_trace(
             go.Scatter(
                 x=x,
@@ -7019,11 +7256,18 @@ def create_misfit_history_figure(
     def norm_label(stat):
         return "L2 (nRMS)" if stat == "L2" and quantity == "RMS" else stat
 
+    def stat_label(stat, prefix=""):
+        if stat == "MED" or stat.startswith("Q"):
+            label = message("history.median") if stat == "MED" else message("history.quantile", stat=stat)
+            return message("history.stat_label", prefix=prefix, stat=label)
+        return prefix + norm_label(stat)
+
     quantity_keys = [("RMS", "solid", "")] if quantity == "RMS" else [("MSF", "solid", "MSF "), ("ERR", "dash", "ERR ")]
     if quantity != "RMS" and not show_error:
         quantity_keys = quantity_keys[:1]
     for index, panel in enumerate(panels):
         row, col = index // columns + 1, index % columns + 1
+        suffix = str(index + 1) if index else ""
         log_y = panel_is_log(panel)
         log_by_cell[row, col] = log_y
         if mode == "norms":
@@ -7031,7 +7275,8 @@ def create_misfit_history_figure(
             for key, dash, prefix in quantity_keys:
                 if key == "ERR" and len(stats) == 1:
                     # A single ERR curve per panel: black, apart from the coloured MSF.
-                    add(row, col, item[key][stats[0]], name="ERR", color=_MISFIT_STAT_COLORS["L2"], dash=dash, mode="lines")
+                    add(row, col, item[key][stats[0]], name="ERR", color=_MISFIT_STAT_COLORS["L2"],
+                        metric=quantities[key], hover_label=stat_label(stats[0]), dash=dash, mode="lines")
                     continue
                 values = item[key]
                 remaining = list(stats)
@@ -7043,17 +7288,22 @@ def create_misfit_history_figure(
                         if low in remaining and high in remaining:
                             remaining = [stat for stat in remaining if stat not in (low, high)]
                             band_name = f"{prefix}{low}–{high}"
+                            band_label = message("history.quantile_band", band=band_name)
                             add(
                                 row, col, values[low], name=band_name, color=_MISFIT_BAND_EDGE, dash=edge_dash,
+                                metric=quantities[key], display_name=band_label, hover_label=stat_label(low, prefix),
                                 mode="lines", legend=False, meta="band",
                             )
                             add(
                                 row, col, values[high], name=band_name, color=_MISFIT_BAND_EDGE, dash=edge_dash,
+                                metric=quantities[key], display_name=band_label, hover_label=stat_label(high, prefix),
                                 mode="lines", fill="tonexty", fillcolor=fill, meta="band",
                             )
                 for stat in remaining:
+                    display_name = stat_label(stat, prefix)
                     add(
                         row, col, values[stat], name=f"{prefix}{norm_label(stat)}", color=_MISFIT_STAT_COLORS[stat],
+                        metric=quantities[key], display_name=display_name if isinstance(display_name, dict) else None,
                         dash=dash, mode="lines" if key == "ERR" else point_mode,
                     )
             overall_has_l2 = "L2" in stats
@@ -7083,20 +7333,30 @@ def create_misfit_history_figure(
                             name, error_color = "ERR", _MISFIT_STAT_COLORS["L2"]
                         else:
                             name, error_color = f"ERR {component_label(component)}", color
-                        add(row, col, item[key][norm], name=name, color=error_color, dash="dash", mode="lines")
+                        add(row, col, item[key][norm], name=name, color=error_color, metric=quantities[key],
+                            hover_label=message("history.series_stat", series=name, stat=stat_label(norm)),
+                            dash="dash", mode="lines")
                         continue
+                    name = f"{prefix}{label}"
+                    display_name = stat_label(norm, prefix) if component is None else name
                     add(
-                        row, col, item[key][norm], name=f"{prefix}{label}", color=color,
+                        row, col, item[key][norm], name=name, color=color, metric=quantities[key],
+                        display_name=display_name if isinstance(display_name, dict) else None,
+                        hover_label=message("history.series_stat", series=name, stat=stat_label(norm))
+                        if component is not None else None,
                         dash=line_dash, mode=point_mode,
                     )
             overall_has_l2 = norm == "L2"
         if panel["name"] == "OVERALL" and overall_has_l2 and log_comparison and statistics.get("selection_is_full"):
+            logged_rms = message("history.log_rms")
+            bindings.append({"path": ["data", len(fig.data), "name"], **logged_rms})
+            bind_hover(logged_rms, "")
             fig.add_trace(
                 go.Scatter(
                     x=log_comparison["iterations"],
                     y=log_comparison["log_rms"],
                     mode="markers",
-                    name="RMS журнала",
+                    name=render_message(logged_rms, "ru"),
                     marker=dict(color="#94a3b8", symbol="circle-open"),
                 ),
                 row=row,
@@ -7105,8 +7365,13 @@ def create_misfit_history_figure(
         if quantity == "RMS":
             y_title = f"{_RESIDUAL_HTML} / σ" if col == 1 or not shared_y else ""
         else:
-            measured = f"{_RESIDUAL_HTML} и σ" if show_error else _RESIDUAL_HTML
-            y_title = f"{measured},<br>{panel['unit'] or ''}"
+            y_source = message(
+                "history.axis_with_unit",
+                quantity=message("history.msf_axis", residual=_RESIDUAL_HTML) if show_error else _RESIDUAL_HTML,
+                unit=message("history.dimensionless") if panel["unit"] == DIMENSIONLESS_UNIT else panel["unit"] or "",
+            )
+            bindings.append({"path": ["layout", f"yaxis{suffix}", "title", "text"], **y_source})
+            y_title = render_message(y_source, "ru")
         fig.update_yaxes(
             title=y_title,
             type="log" if log_y else "linear",
@@ -7120,8 +7385,11 @@ def create_misfit_history_figure(
             row=row,
             col=col,
         )
+        show_iteration_title = index + columns >= len(panels)
+        if show_iteration_title:
+            bindings.append({"path": ["layout", f"xaxis{suffix}", "title", "text"], **iteration_title})
         fig.update_xaxes(
-            title="Итерация" if index + columns >= len(panels) else "",
+            title=render_message(iteration_title, "ru") if show_iteration_title else "",
             tickmode="array",
             tickvals=x_tickvals,
             tickformat="~g",
@@ -7175,6 +7443,8 @@ def create_misfit_history_figure(
         exponent_format=exponent_format,
     )
     fig.update_traces(line_width=0.8, selector=dict(meta="band"))
+    bind_figure_text(fig, bindings)
+    localize_slice_figure(fig, "ru")
     return fig
 
 
@@ -7416,9 +7686,9 @@ def export_vertical_profile_at_station(station, step_format=True):
     step_format=True - ступенчатый вид (кровля и подошва каждой ячейки).
     """
     if cache_dataset is None:
-        return None, "Модель не загружена"
+        return None, message_text("slice.rhoz_no_model")
     if not cache_dataset.IsA("vtkRectilinearGrid"):
-        return None, "Выгрузка Rho(Z) доступна только для прямоугольной сетки (ModEM)"
+        return None, message_text("slice.rhoz_rectilinear_only")
 
     dims = cache_dataset.GetDimensions()
     x_coords = vtk_to_numpy(cache_dataset.GetXCoordinates()).astype(float)
@@ -7430,7 +7700,7 @@ def export_vertical_profile_at_station(station, step_format=True):
         resistivity_array = cache_dataset.GetCellData().GetScalars()
     n_cells = (dims[0] - 1) * (dims[1] - 1) * (dims[2] - 1)
     if resistivity_array is None or resistivity_array.GetNumberOfTuples() != n_cells:
-        return None, "В модели не найдены значения УЭС по ячейкам"
+        return None, message_text("slice.rhoz_missing_resistivity")
 
     resistivity_3d = vtk_to_numpy(resistivity_array).astype(float).reshape(
         dims[2] - 1, dims[1] - 1, dims[0] - 1
@@ -7453,9 +7723,9 @@ def export_vertical_profile_at_station(station, step_format=True):
         for z, rho in zip(z_centers, rho_profile):
             lines.append(f"{rho:.6f}\t{z:.6f}")
 
-    message = (
-        f"Rho(Z) под пунктом МТЗ {STATION_NAMES.label(station)}: ячейка ({x_centers[x_idx]:.3f}, "
-        f"{y_centers[y_idx]:.3f}) км, слоев {len(rho_profile)}"
+    status = message_text(
+        "slice.rhoz_exported", station=STATION_NAMES.label(station),
+        x=float(x_centers[x_idx]), y=float(y_centers[y_idx]), count=len(rho_profile),
     )
-    logger.info(message)
-    return "\n".join(lines) + "\n", message
+    logger.info(status)
+    return "\n".join(lines) + "\n", status

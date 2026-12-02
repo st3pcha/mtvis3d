@@ -8,7 +8,7 @@ from dash import no_update
 from mtvis.callbacks import model_building_callbacks as callbacks
 from mtvis.model_building_helpers import _penetration_depth_m
 from test_branch_data_ownership import (
-    _export, _hash, _install_source, _invoke, _named, _prepare_values,
+    _export, _hash, _install_source, _dhexa_status, _invoke, _named, _prepare_values,
     _recommend_and_plan, _replace_cell, app,
 )
 from test_main_layout import _find_component_by_id
@@ -43,7 +43,7 @@ def test_bidirectional_physics_recommendations_geometry_exports_and_freshness(mo
     regular, _ = _export("regular", values, monkeypatch)
     dhexa, generated = _export("dhexa", values, monkeypatch)
     values["dhexa-generated-metrics-store"] = generated[2]
-    freshness = _invoke("update_dhexa_actual_metrics", values)
+    freshness = _dhexa_status(values)
     assert "stale" not in freshness
     sibling = "dhexa" if branch == "regular" else "regular"
     sibling_controls = {f: values[f"{sibling}-{f}"] for f in ("initial-resistivity", "depth-factor")}
@@ -68,7 +68,7 @@ def test_bidirectional_physics_recommendations_geometry_exports_and_freshness(mo
         assert before[1:] == after[1:]
         assert dhexa == new_dhexa
         assert fingerprint(dhexa) == fingerprint(new_dhexa)
-        assert freshness == _invoke("update_dhexa_actual_metrics", values)
+        assert freshness == _dhexa_status(values)
         assert preview != new_preview
         assert modem["model.ws"] != new_modem["model.ws"]
         assert regular["meshgen.inp"] != new_regular["meshgen.inp"]
@@ -80,7 +80,7 @@ def test_bidirectional_physics_recommendations_geometry_exports_and_freshness(mo
         assert before[2] != after[2]
         assert dhexa["meshgen.inp"] != new_dhexa["meshgen.inp"]
         assert fingerprint(dhexa) != fingerprint(new_dhexa)
-        assert "stale" in _invoke("update_dhexa_actual_metrics", values)
+        assert "stale" in _dhexa_status(values)
     expected_rho = values["dhexa-initial-resistivity"]
     assert f"INITIAL_RESISTIVITY\n{expected_rho:g}" in new_dhexa["meshgen.inp"]
 
@@ -136,18 +136,18 @@ def test_material_change_below_rho_ref_clamp_still_invalidates_dhexa(monkeypatch
     before = _recommend_and_plan(values)
     files, result = _export("dhexa", values, monkeypatch)
     values["dhexa-generated-metrics-store"] = result[2]
-    assert "stale" not in _invoke("update_dhexa_actual_metrics", values)
+    assert "stale" not in _dhexa_status(values)
     values["dhexa-initial-resistivity"] = 0.5
     after = _recommend_and_plan(values)
     assert before[2] == after[2]
     assert before[1]["rho_ref"] == after[1]["rho_ref"] == 1.
-    assert "stale" in _invoke("update_dhexa_actual_metrics", values)
+    assert "stale" in _dhexa_status(values)
     updated, result = _export("dhexa", values, monkeypatch)
     executable = tmp_path / "makeDHexaMesh.exe"
     executable.write_bytes(b"fingerprint-only")
     assert callbacks._dhexa_geometry_fingerprint(files, executable) != callbacks._dhexa_geometry_fingerprint(updated, executable)
     values["dhexa-generated-metrics-store"] = result[2]
-    assert "stale" not in _invoke("update_dhexa_actual_metrics", values)
+    assert "stale" not in _dhexa_status(values)
 
 
 @pytest.mark.parametrize("kind,trigger", [("edi", "edi-upload"), ("modem_dat", "model-building-dat-upload")])

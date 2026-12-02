@@ -251,7 +251,7 @@ def test_create_edi_map_figure_adds_planned_dhexa_and_obs_overlays(monkeypatch):
     )
 
     trace_names = {trace.name for trace in figure.data if getattr(trace, "name", None)}
-    assert {"Global D-Hexa L0", "Obs-site refinement L0"} <= trace_names
+    assert {"Глобальное сгущение D-Hexa L0", "Сгущение obs_site L0"} <= trace_names
     assert "D-Hexa initial domain" not in trace_names
     assert "D-Hexa initial grid" not in trace_names
 

@@ -2,13 +2,16 @@ import csv
 import io
 import math
 import re
+from uuid import uuid4
 
 import dash_mantine_components as dmc
 from dash import Input, Output, State, ctx, dcc, html, no_update
 
 from mtvis.callbacks.visualization_callbacks import _coerce_active_profile, _pick_profile_dataset
 from mtvis.femtic_station_metadata import StationNames, station_label_patch
-from mtvis.layout.nrms_tab_layout import CONVERGENCE_HINT
+from mtvis.i18n import ACTIVE_LOCALES, message, message_source, message_text, render_message, translate
+from mtvis.visualization_i18n import bound_text
+from mtvis.layout.nrms_tab_layout import PLOTLY_RU_DICTIONARY, convergence_hint
 from mtvis.layout.pseudo_section_tab_layout import _SETTINGS_PANEL_WIDTH
 from mtvis.misfit_history import (
     DEFAULT_PERIOD_RTOL,
@@ -26,8 +29,6 @@ from mtvis.sections_plotting import (
     observed_panel_groups,
 )
 
-PROFILE_HINT = "Нарисуйте профиль на вкладке «3D-визуализация»"
-OBSERVED_CURVES_HINT = "Загрузите наблюденные или модельные данные на вкладке «3D-визуализация»"
 _CLEARED_BUILD_STATE = {"shown": None, "stale": False}
 
 
@@ -35,8 +36,9 @@ def _triggered_only_by_data_version() -> bool:
     return set(getattr(ctx, "triggered_prop_ids", None) or {}) == {"loaded-data-version.data"}
 
 
-def _stale_note(button_label: str) -> str:
-    return f"Данные или профиль изменились — нажмите «{button_label}»"
+def _stale_note(button_key: str):
+    return bound_text(message("p1.stale", button=message(button_key)),
+                      f"stale-{button_key}", defer=True)
 
 
 def _legend_sample(color, dash, with_marker, open_marker=False):
@@ -77,14 +79,16 @@ def _legend_sample(color, dash, with_marker, open_marker=False):
     )
 
 
-def _legend_label(meta, fallback):
+def _legend_label(meta, fallback, trace_index):
     """«before symbol after» with the source (obs/calc) stacked over the lower index."""
     parts = (meta or {}).get("legend_label") if isinstance(meta, dict) else None
     if not parts or len(parts) != 5:
         return html.Span(fallback)
     before, symbol, lower, after, upper = (str(part) for part in parts)
+    source = {"obs": "vis.observed", "calc": "vis.modelled"}[upper]
     indices = html.Span(
-        [html.Span(upper or " "), html.Span(lower or " ")],
+        [bound_text(message(f"curves.source.{upper}"), f"curves-source-{trace_index}", title=message(source)),
+         html.Span(lower or " ")],
         style={
             "display": "inline-flex",
             "flexDirection": "column",
@@ -143,8 +147,9 @@ def observed_panel_selection(
     }
 
 
-def _profile_hint():
-    return dmc.Text(PROFILE_HINT, size="sm", c="dimmed")
+def _profile_hint(target):
+    return dmc.Text(bound_text(message("p1.profile_hint"), target, defer=True),
+                    size="sm", c="dimmed")
 
 
 def _has_drawn_profile(active_profile) -> bool:
@@ -329,9 +334,14 @@ def register_analysis_callbacks(
     def _observed_curve_header(fig):
         meta = getattr(getattr(fig, "layout", None), "meta", None) or {}
         title = meta.get("observed_curves_title", "")
+        title_binding = next((binding for binding in meta.get("slice_text_bindings", [])
+                              if binding["path"] == ["layout", "meta", "observed_curves_title"]), None)
+        title_children = title
+        if title_binding:
+            title_children = bound_text(message(title_binding["key"], **title_binding["params"]), "curves-header-title")
         legend_items = []
         seen_names = set()
-        for trace in getattr(fig, "data", []) or []:
+        for index, trace in enumerate(getattr(fig, "data", []) or []):
             if not getattr(trace, "showlegend", False):
                 continue
             name = str(getattr(trace, "name", "") or "").strip()
@@ -348,7 +358,7 @@ def register_analysis_callbacks(
                 html.Div(
                     [
                         _legend_sample(color, dash, with_marker, open_marker),
-                        _legend_label(getattr(trace, "meta", None), name),
+                        _legend_label(trace_meta, name, index),
                     ],
                     style={
                         "display": "inline-flex",
@@ -362,7 +372,7 @@ def register_analysis_callbacks(
         return html.Div(
             [
                 html.Div(
-                    title,
+                    title_children,
                     **{
                         "data-station-key": meta.get("station_title_key"),
                         "data-station-source": meta.get("station_label_source"),
@@ -454,8 +464,6 @@ def register_analysis_callbacks(
             Output("profile-heatmap-container", "children"),
             Output("profile-heatmap-viewport", "data"),
             Output("slice-auto-color-range", "data"),
-            Output("slice-value-min", "placeholder"),
-            Output("slice-value-max", "placeholder"),
             Output("slice-build-note", "children"),
             Output("slice-build-state", "data"),
         ],
@@ -491,6 +499,7 @@ def register_analysis_callbacks(
         State("profile-heatmap-viewport", "data"),
         State("slice-auto-color-range", "data"),
         State("profile-heatmap-container", "children"),
+        State("ui-language", "value"),
     )
     def create_heatmap_callback(
         n_clicks,
@@ -523,8 +532,9 @@ def register_analysis_callbacks(
         stored_viewport,
         stored_auto_range,
         current_children,
+        locale="ru",
     ):
-        unchanged = (no_update, no_update, no_update)
+        unchanged = (no_update,)
         keep = (no_update, no_update, *unchanged, no_update, no_update)
         if set(ctx.triggered_prop_ids) == {"station-labels-version.data"}:
             return (
@@ -559,17 +569,17 @@ def register_analysis_callbacks(
             return keep
         if action == "clear":
             # No model («Очистить данные»): the figure goes; the button says why.
-            figure = dmc.Alert("❌ Загрузите модель", color="red") if button else ""
+            figure = dmc.Alert(bound_text(message("p1.slice.load"), "slice-message", defer=True), color="red") if button else ""
             return figure, None, *unchanged, "", _CLEARED_BUILD_STATE
         if action == "hint":
-            return _profile_hint(), None, *unchanged, "", _CLEARED_BUILD_STATE
+            return _profile_hint("slice-message"), None, *unchanged, "", _CLEARED_BUILD_STATE
         if action == "stale":
             shown = (build_state or {}).get("shown")
             return (
                 no_update if shown else "",
                 no_update,
                 *unchanged,
-                _stale_note("Построить разрез"),
+                _stale_note("slice.build"),
                 {"shown": shown, "stale": True},
             )
         built_state = {"shown": "drawn" if has_drawn_profile else "auto", "stale": False}
@@ -584,7 +594,7 @@ def register_analysis_callbacks(
         ):
             if button:
                 return dmc.Alert(
-                    "❌ Сопротивление на шкале должно быть больше нуля",
+                    bound_text(message("p1.slice.positive"), "slice-message", defer=True),
                     color="red",
                 ), no_update, *unchanged, no_update, no_update
             return keep
@@ -643,13 +653,12 @@ def register_analysis_callbacks(
             )
 
             if fig is not None:
+                from mtvis.slice_i18n import localize_slice_figure
+
+                localize_slice_figure(fig, locale)
                 auto_range = (fig.layout.meta or {}).get("autoColorRange")
                 if auto_range:
-                    auto_outputs = (
-                        auto_range,
-                        f"авто: {auto_range[0]:g}",
-                        f"авто: {auto_range[1]:g}",
-                    )
+                    auto_outputs = (auto_range,)
                 else:
                     auto_outputs = unchanged
                 return html.Div(
@@ -659,6 +668,8 @@ def register_analysis_callbacks(
                             figure=fig,
                             responsive=True,
                             config={
+                                "locale": "ru",
+                                "locales": {"ru": {"dictionary": PLOTLY_RU_DICTIONARY}},
                                 "modeBarButtonsToRemove": ["select2d", "lasso2d"],
                                 "toImageButtonOptions": {
                                     "format": "png",
@@ -676,11 +687,11 @@ def register_analysis_callbacks(
                     key=f"profile-{fig.layout.uirevision}-{fig.data[0].colorbar.orientation}",
                     style={"width": "100%", "height": "100%"},
                 ), stored_viewport, *auto_outputs, "", built_state
-            return dmc.Alert(status_msg, color="red"), stored_viewport, *unchanged, "", built_state
+            return dmc.Alert(bound_text(message_source(status_msg), "slice-message", defer=True), color="red"), stored_viewport, *unchanged, "", built_state
 
         except Exception as error:
             return (
-                dmc.Alert(f"❌ Ошибка: {str(error)}", color="red"),
+                dmc.Alert(bound_text(message("p1.error", error=message_source(error)), "slice-message", defer=True), color="red"),
                 no_update,
                 *unchanged,
                 "",
@@ -802,6 +813,7 @@ def register_analysis_callbacks(
         State("pseudo-auto-build", "value"),
         State("pseudo-build-state", "data"),
         State("pseudo-section-container", "children"),
+        State("ui-language", "value"),
     )
     def create_pseudo_section_callback(
         request,
@@ -836,6 +848,7 @@ def register_analysis_callbacks(
         auto_build,
         build_state,
         current_children,
+        locale,
     ):
         if set(ctx.triggered_prop_ids) == {"station-labels-version.data"}:
             return (
@@ -868,15 +881,15 @@ def register_analysis_callbacks(
             return no_update, no_update, no_update
         if action == "clear":
             # Data removed: the figure goes; the «Построить» button says why.
-            figure = dmc.Alert("❌ Загрузите model/obs данные", color="red") if button else ""
+            figure = dmc.Alert(bound_text(message("p1.pseudo.load"), "pseudo-message", defer=True), color="red") if button else ""
             return figure, "", _CLEARED_BUILD_STATE
         if action == "hint":
-            return _profile_hint(), "", _CLEARED_BUILD_STATE
+            return _profile_hint("pseudo-message"), "", _CLEARED_BUILD_STATE
         if action == "stale":
             shown = (build_state or {}).get("shown")
             return (
                 no_update if shown else "",
-                _stale_note("Построить псевдоразрезы"),
+                _stale_note("pseudo.build"),
                 {"shown": shown, "stale": True},
             )
         built_state = {"shown": "drawn" if has_drawn_profile else "auto", "stale": False}
@@ -955,11 +968,15 @@ def register_analysis_callbacks(
 
             if fig_pseudo_section is None:
                 return (
-                    dmc.Alert(status_msg, color="red", style={"whiteSpace": "pre-line"}),
+                    dmc.Alert(bound_text(message_source(status_msg), "pseudo-message", defer=True), color="red", style={"whiteSpace": "pre-line"}),
                     "",
                     built_state,
                 )
+            from mtvis.slice_i18n import localize_slice_figure
+
+            localize_slice_figure(fig_pseudo_section, locale)
             graph = dcc.Graph(
+                id="pseudo-section-graph",
                 figure=fig_pseudo_section,
                 responsive=False,
                 style={
@@ -967,6 +984,8 @@ def register_analysis_callbacks(
                     "height": f"{fig_pseudo_section.layout.height}px",
                 },
                 config={
+                    "locale": "ru",
+                    "locales": {"ru": {"dictionary": PLOTLY_RU_DICTIONARY}},
                     "modeBarButtonsToRemove": ["select2d", "lasso2d"],
                     "toImageButtonOptions": {
                         "format": "png",
@@ -985,7 +1004,7 @@ def register_analysis_callbacks(
                 [
                     graph,
                     dmc.Alert(
-                        status_msg,
+                        bound_text(message_source(status_msg), "pseudo-message", defer=True),
                         color="yellow",
                         style={"marginTop": "12px", "whiteSpace": "pre-line"},
                     ),
@@ -993,7 +1012,7 @@ def register_analysis_callbacks(
             ), "", built_state
 
         except Exception as error:
-            return dmc.Alert(f"❌ Ошибка: {str(error)}", color="red"), "", built_state
+            return dmc.Alert(bound_text(message("p1.error", error=message_source(error)), "pseudo-message", defer=True), color="red"), "", built_state
 
     @app.callback(
         [
@@ -1108,7 +1127,6 @@ def register_analysis_callbacks(
             Input("observed-curves-station-multiselect", "value"),
             Input("observed-curves-stations-per-page", "value"),
             Input("loaded-data-version", "data"),
-            Input("profile-stations-info", "children"),
         ],
         State("observed-curves-page", "value"),
     )
@@ -1117,10 +1135,9 @@ def register_analysis_callbacks(
         selected_values,
         stations_per_page,
         data_version,
-        profile_stations_info,
         page_value,
     ):
-        del data_version, profile_stations_info
+        del data_version
         page_count = _page_count_for_observed_curves(view_mode, selected_values, stations_per_page)
         try:
             page_value = int(page_value)
@@ -1157,7 +1174,6 @@ def register_analysis_callbacks(
             Input("observed-curves-arrow-convention", "value"),
             Input("observed-curves-arrow-period-step", "value"),
             Input("loaded-data-version", "data"),
-            Input("profile-stations-info", "children"),
             Input("station-labels-version", "data"),
             *[Input(component_id, prop) for component_id, prop in _OBSERVED_PANEL_INPUTS],
             # Bounds of the «Масштаб» rows: min, max (|W| has max only).
@@ -1196,11 +1212,10 @@ def register_analysis_callbacks(
         arrow_convention,
         arrow_period_step,
         data_version,
-        profile_stations_info,
         _labels_version,
         *values,
     ):
-        del data_version, profile_stations_info
+        del data_version
         if set(ctx.triggered_prop_ids) == {"station-labels-version.data"}:
             return (
                 station_label_patch(values[-1], get_runtime_state()["station_names"]),
@@ -1228,9 +1243,11 @@ def register_analysis_callbacks(
         has_obs = obs_data is not None and bool(getattr(obs_data, "stations", None))
         has_model = model_data is not None and bool(getattr(model_data, "stations", None))
         if not has_obs and not has_model:
-            return dmc.Text(OBSERVED_CURVES_HINT, size="sm", c="dimmed"), False
+            return dmc.Text(bound_text(message("curves.hint", tab=message("tabs.visualization")),
+                                       "curves-status"), size="sm", c="dimmed"), False
         if not observed_panel_groups(panel_selection):
-            return dmc.Text("Не выбрано ни одной компоненты", size="sm", c="dimmed"), False
+            return dmc.Text(bound_text(message("curves.no_components"), "curves-status"),
+                            size="sm", c="dimmed"), False
 
         try:
             fig_pseudo_section = create_obs_curves_sections_plotly(
@@ -1264,6 +1281,9 @@ def register_analysis_callbacks(
 
             if fig_pseudo_section is not None:
                 graph_width = _percent_value(figure_width)
+                # A new build resets the view as before. Text patches keep this revision.
+                if fig_pseudo_section.layout.uirevision is None:
+                    fig_pseudo_section.update_layout(uirevision=uuid4().hex)
                 return html.Div(
                     [
                         _observed_curve_header(fig_pseudo_section),
@@ -1278,6 +1298,8 @@ def register_analysis_callbacks(
                                 "marginRight": "auto",
                             },
                             config={
+                                "locale": "ru",
+                                "locales": {"ru": {"dictionary": PLOTLY_RU_DICTIONARY}},
                                 "modeBarButtonsToRemove": ["select2d", "lasso2d"],
                                 "toImageButtonOptions": {
                                     "format": "png",
@@ -1291,11 +1313,12 @@ def register_analysis_callbacks(
                     ]
                 ), False
             return dmc.Alert(
-                "❌ Не удалось построить графики данных", color="red"
+                bound_text(message("curves.empty"), "curves-status"), color="red"
             ), False
 
         except Exception as error:
-            return dmc.Alert(f"❌ Ошибка: {str(error)}", color="red"), False
+            return dmc.Alert(bound_text(message("p1.error", error=message_source(error)),
+                                        "curves-status"), color="red"), False
 
     @app.callback(
         Output("observed-curves-png-row", "style"),
@@ -1312,10 +1335,10 @@ def register_analysis_callbacks(
             Output("observed-curves-station-multiselect", "data"),
             Output("observed-curves-station-multiselect", "value"),
             Output("observed-curves-station-identities", "data"),
+            Output("observed-curves-station-option-messages", "data"),
         ],
         [
             Input("loaded-data-version", "data"),
-            Input("profile-stations-info", "children"),
             Input("station-labels-version", "data"),
         ],
         [
@@ -1326,13 +1349,12 @@ def register_analysis_callbacks(
     )
     def refresh_observed_station_options(
         data_version,
-        profile_stations_info,
         _labels_version,
         previous_value,
         previous_values,
         previous_keys,
     ):
-        del data_version, profile_stations_info
+        del data_version
 
         state = get_runtime_state()
         obs_data = state["obs_data"]
@@ -1343,17 +1365,22 @@ def register_analysis_callbacks(
             else model_data
         )
         if primary_data is None or not getattr(primary_data, "stations", None):
-            return [], None, [], [], {}
+            return [], None, [], [], {}, {}
 
         names = state.get("station_names", StationNames())
         labels = names.option_labels(primary_data.stations)
         keys = {str(index): names.key(station) or str(station.name)
                 for index, station in enumerate(primary_data.stations)}
         options = []
+        option_messages = {}
         for index, station in enumerate(primary_data.stations):
-            station_name = str(getattr(station, "name", "")).strip()
-            label = labels[index] or station_name or f"Пикет {index + 1}"
-            options.append({"value": str(index), "label": label})
+            value = str(index)
+            label = labels[index]
+            if not label.strip():
+                source = message("curves.station_fallback", site=message("site"), number=index + 1)
+                option_messages[value] = {locale: render_message(source, locale) for locale in ACTIVE_LOCALES}
+                label = option_messages[value]["ru"]
+            options.append({"value": value, "label": label})
         default_value = options[0]["value"] if options else None
         default_values = [option["value"] for option in options[: min(3, len(options))]]
         # Values remain indices; a separate map survives label changes and reordering.
@@ -1368,24 +1395,19 @@ def register_analysis_callbacks(
             options,
             no_update if label_only else (kept_values or default_values),
             keys,
+            option_messages,
         )
 
     @app.callback(
         [
             Output("inversion-rms-map-period-col", "style"),
             Output("inversion-rms-map-period-index-col", "style"),
-            Output("inversion-rms-map-period", "label"),
-            Output("inversion-rms-map-period-index", "label"),
         ],
         Input("inversion-rms-map-period-mode", "value"),
     )
     def update_rms_map_period_controls_visibility(period_mode):
-        is_period = period_mode == "period"
-        is_decade = period_mode == "decade"
-        show_selector = is_period or is_decade
-        if is_decade:
-            return _visible_style(True), _visible_style(True), "Декада, с", "Номер"
-        return _visible_style(show_selector), _visible_style(show_selector), "Период, с", "Номер"
+        visible = _visible_style(period_mode in ("period", "decade"))
+        return visible, visible
 
     @app.callback(
         [
@@ -1476,7 +1498,7 @@ def register_analysis_callbacks(
         return options, selected, len(values)
 
     def _rms_map_graph_style(map_fig, width_percent):
-        size = ((map_fig.to_dict().get("layout") or {}).get("meta") or {}).get("rmsMapSize")
+        size = map_fig.layout.meta["rmsMapSize"]
         slope, offset = float(size["a"]), float(size["b"])
         # Height follows the width (equal x/y scale, no empty margins); a map taller
         # than the window gets narrower instead. cqw: the figures block width.
@@ -1488,6 +1510,9 @@ def register_analysis_callbacks(
             "marginLeft": "auto",
             "marginRight": "auto",
         }
+
+    def _rms_alert(source, color):
+        return dmc.Alert(bound_text(source, "nrms-status", defer=True), color=color)
 
     @app.callback(
         Output("rms-analysis-message", "children"),
@@ -1581,9 +1606,9 @@ def register_analysis_callbacks(
         obs_data = state["obs_data"]
         model_data = state["model_data"]
         if obs_data is None or not getattr(obs_data, "stations", None):
-            return (dmc.Alert("Загрузите obs.dat для построения nRMS", color="gray"), *cleared[1:])
+            return (_rms_alert(message("nrms.load_obs"), "gray"), *cleared[1:])
         if model_data is None or not getattr(model_data, "stations", None):
-            return (dmc.Alert("Загрузите model.dat для построения nRMS", color="gray"), *cleared[1:])
+            return (_rms_alert(message("nrms.load_model"), "gray"), *cleared[1:])
 
         selected_panels = panels or ["map", "period", "station"]
         chart_panels = [panel for panel in selected_panels if panel in {"period", "station"}]
@@ -1611,17 +1636,20 @@ def register_analysis_callbacks(
             font_size=font_size,
         )
         try:
+            notice = None
             map_fig, map_style = {}, hidden
             if "map" in selected_panels:
                 map_fig = create_inversion_rms_plotly(obs_data, model_data, selected_panels=["map"], **figure_kwargs)
                 if map_fig is None:
-                    return (dmc.Alert("❌ Не удалось рассчитать RMS для совпадающих станций", color="red"), *cleared[1:])
+                    return (_rms_alert(message("nrms.no_matching_stations"), "red"), *cleared[1:])
                 map_style = _rms_map_graph_style(map_fig, graph_width)
+                notice = map_fig.layout.meta.get("nrms_notice")
             side_fig, side_style = {}, hidden
             if chart_panels:
                 side_fig = create_inversion_rms_plotly(obs_data, model_data, selected_panels=chart_panels, **figure_kwargs)
                 if side_fig is None:
-                    return (dmc.Alert("❌ Не удалось рассчитать RMS для совпадающих станций", color="red"), *cleared[1:])
+                    return (_rms_alert(message("nrms.no_matching_stations"), "red"), *cleared[1:])
+                notice = notice or side_fig.layout.meta.get("nrms_notice")
                 side_style = {
                     "width": f"{graph_width}%",
                     "height": f"{_figure_height_px(figure_height, default=400, minimum=200)}px",
@@ -1630,7 +1658,7 @@ def register_analysis_callbacks(
                     "marginTop": "12px",
                 }
             return (
-                "",
+                _rms_alert(notice, "gray") if notice else "",
                 map_fig,
                 map_style,
                 side_fig,
@@ -1639,7 +1667,7 @@ def register_analysis_callbacks(
                 _visible_style(side_style is not hidden),
             )
         except Exception as error:
-            return (dmc.Alert(f"❌ Ошибка RMS: {str(error)}", color="red"), *cleared[1:])
+            return (_rms_alert(message("p1.error", error=error), "red"), *cleared[1:])
 
     # «Сохранить PNG» under the nRMS figures: the figure as shown, times the scale.
     for prefix, filename in (
@@ -1651,21 +1679,28 @@ def register_analysis_callbacks(
     ):
         app.clientside_callback(
             """
-            function(nClicks, scale) {
+            async function(nClicks, scale) {
+                if (!nClicks) return window.dash_clientside.no_update;
                 const graph = document.querySelector("#%s-graph .js-plotly-plot");
-                if (!nClicks || !graph || !graph._fullLayout) {
-                    return;
+                if (!graph?._fullLayout) return {key: "vis.png_no_plot"};
+                const width = graph._fullLayout.width;
+                const height = graph._fullLayout.height;
+                scale = Number(scale) || 3;
+                try {
+                    await window.Plotly.downloadImage(graph, {
+                        format: "png", filename: "%s", width, height, scale,
+                    });
+                    return {key: "vis.png_saved", params: {
+                        width: Math.round(width * scale), height: Math.round(height * scale),
+                    }};
+                } catch (error) {
+                    console.error("Plotly PNG export failed", error);
+                    return {key: "vis.png_failure"};
                 }
-                window.Plotly.downloadImage(graph, {
-                    format: "png",
-                    filename: "%s",
-                    width: graph._fullLayout.width,
-                    height: graph._fullLayout.height,
-                    scale: Number(scale) || 3,
-                });
             }
             """
             % (prefix, filename),
+            Output(f"{prefix}-png-source", "data"),
             Input(f"{prefix}-png-button", "n_clicks"),
             State(f"{prefix}-png-scale", "value"),
             prevent_initial_call=True,
@@ -1712,23 +1747,22 @@ def register_analysis_callbacks(
             return no_update, no_update, no_update, no_update
         hidden = {"display": "none"}
         if not contents:
-            return dmc.Text(CONVERGENCE_HINT, size="sm", c="dimmed"), {}, hidden, hidden
+            return convergence_hint("convergence.hint", "nlcg-log-hint"), {}, hidden, hidden
 
-        def failed(message):
-            return dmc.Alert(message, color="red"), {}, hidden, hidden
+        def failed(key, **params):
+            return dmc.Alert(bound_text(message(key, **params), "nlcg-log-error"), color="red"), {}, hidden, hidden
 
         try:
             content_items = contents if isinstance(contents, list) else [contents]
             filename_items = filename if isinstance(filename, list) else [filename]
-            if len(filename_items) < len(content_items):
-                filename_items.extend([None] * (len(content_items) - len(filename_items)))
+            filename_items = filename_items + [None] * (len(content_items) - len(filename_items))
 
             file_types = []
             for item_name in filename_items[: len(content_items)]:
                 lower_name = (item_name or "").lower()
                 file_types.append("cnv" if lower_name.endswith(".cnv") else "log")
             if len(set(file_types)) > 1:
-                return failed("Загрузите либо только файлы ModEM .log, либо только FEMTIC .cnv")
+                return failed("convergence.mixed")
 
             convergence_files = []
             source_type = file_types[0] if file_types else "log"
@@ -1737,14 +1771,17 @@ def register_analysis_callbacks(
                 iterations_item = (
                     parse_femtic_cnv(text_item)
                     if source_type == "cnv"
-                    else parse_modular_nlcg_log(text_item)
+                    else parse_modular_nlcg_log(text_item, include_events=True)
                 )
-                if not iterations_item:
-                    return failed(f"В файле {item_name} не найдены итерации")
+                if not any(row.get("event") in {None, "start", "accepted"} for row in iterations_item):
+                    return failed(
+                        "convergence.no_iterations",
+                        filename=item_name or message("convergence.uploaded_file", suffix=""),
+                    )
                 alpha_values = [
                     row.get("alpha")
                     for row in iterations_item
-                    if row.get("alpha") is not None
+                    if source_type == "cnv" and row.get("alpha") is not None
                 ]
                 alpha_label = None
                 if alpha_values:
@@ -1753,6 +1790,7 @@ def register_analysis_callbacks(
                     {
                         "filename": item_name or "uploaded file",
                         "label": item_name or "uploaded file",
+                        "label_source": None if item_name else message("convergence.uploaded_file", suffix=""),
                         "alpha_label": alpha_label,
                         "source_type": source_type,
                         "iterations": iterations_item,
@@ -1768,8 +1806,15 @@ def register_analysis_callbacks(
                     file_info["label"] = (
                         f"{base_label} ({count})" if count > 1 else base_label
                     )
+                    if file_info.get("alpha_label"):
+                        file_info["label_source"] = None
+                    elif file_info.get("label_source") and count > 1:
+                        file_info["label_source"] = message("convergence.uploaded_file", suffix=f" ({count})")
+        except Exception as error:
+            return failed("convergence.read_error", details=message_source(error))
 
-            height = _figure_height_px(figure_height, maximum=3000)
+        height = _figure_height_px(figure_height, maximum=3000)
+        try:
             fig = create_nlcg_log_figure(
                 convergence_files,
                 figure_height=height,
@@ -1780,37 +1825,46 @@ def register_analysis_callbacks(
                 marker_size=marker_size,
                 exponent_format=exponent_format,
             )
-            if fig is None:
-                return failed("Не удалось построить графики сходимости")
-
-            total_iterations = sum(len(item["iterations"]) for item in convergence_files)
-            last = convergence_files[-1]["iterations"][-1]
-            last_rms = last.get("rms")
-            last_rms_text = f"{float(last_rms):.4g}" if last_rms is not None else "n/a"
-            summary = dmc.Alert(
-                f"Файлов: {len(convergence_files)}, итераций: {total_iterations}, последняя nRMS: {last_rms_text}",
-                color="blue",
-                style={"marginBottom": "10px"},
-            )
-            graph_style = {
-                "width": _percent_width(figure_width),
-                "height": f"{height}px",
-                "marginLeft": "auto",
-                "marginRight": "auto",
-            }
-            return summary, fig, graph_style, {}
         except Exception as error:
-            return failed(f"❌ Ошибка чтения Modular_NLCG.log: {str(error)}")
+            return failed("convergence.plot_error", details=message_source(error))
+        if fig is None or not fig.data:
+            return failed("convergence.build_error")
+        if fig.layout.uirevision is None:
+            fig.update_layout(uirevision=uuid4().hex)
+
+        last_rms = next(row.get("rms") for row in reversed(convergence_files[-1]["iterations"])
+                        if row.get("event") in {None, "start", "accepted"})
+        iteration_count = sum(row.get("event") in {None, "accepted"}
+                              for item in convergence_files for row in item["iterations"])
+        summary = dmc.Alert(
+            bound_text(message(
+                "convergence.femtic_summary" if source_type == "cnv" else "convergence.summary",
+                files=len(convergence_files),
+                iterations=iteration_count,
+                metric="RMS" if source_type == "cnv" else "nRMS",
+                last=f"{float(last_rms):.4g}" if last_rms is not None else message("convergence.not_available"),
+            ), "nlcg-log-summary"),
+            color="blue",
+            style={"marginBottom": "10px"},
+        )
+        graph_style = {
+            "width": _percent_width(figure_width),
+            "height": f"{height}px",
+            "marginLeft": "auto",
+            "marginRight": "auto",
+        }
+        return summary, fig, graph_style, {}
 
     # «Невязки по итерациям»: parsed responses are kept until the files, the
     # period tolerance or the loaded observations change; filters only re-run norms.
     misfit_cache = {"key": None, "history": None, "statistics": None}
 
     def _misfit_history(contents, filenames, period_rtol, data_version):
-        key = (tuple(filenames), tuple(len(item or "") for item in contents), period_rtol, data_version)
+        key = (tuple(filenames), tuple(contents), period_rtol, data_version)
         if misfit_cache["key"] != key:
             named_texts = [
-                (name or "uploaded", decode_uploaded_text(item)) for item, name in zip(contents, filenames)
+                (name or message_text("convergence.uploaded_file", suffix=""), decode_uploaded_text(item))
+                for item, name in zip(contents, filenames)
             ]
             misfit_cache.update(key=None, history=None, statistics=None)
             history = history_from_files(named_texts, get_runtime_state()["obs_data"], period_rtol=period_rtol)
@@ -1925,7 +1979,13 @@ def register_analysis_callbacks(
         hidden = {"display": "none"}
         if not contents:
             misfit_cache.update(key=None, history=None, statistics=None)
-            return None, {}, hidden, hidden, [], []
+            return convergence_hint("history.hint", "misfit-history-hint"), {}, hidden, hidden, [], []
+        component_options, station_options = [], []
+
+        def failed(key, **params):
+            alert = dmc.Alert(bound_text(message(key, **params), "misfit-history-error"), color="red")
+            return alert, {}, hidden, hidden, component_options, station_options
+
         content_items = contents if isinstance(contents, list) else [contents]
         name_items = filenames if isinstance(filenames, list) else [filenames]
         name_items = list(name_items) + [None] * (len(content_items) - len(name_items))
@@ -1935,10 +1995,11 @@ def register_analysis_callbacks(
             history = _misfit_history(content_items, name_items, rtol, data_version)
         except Exception as error:
             misfit_cache.update(statistics=None)
-            return dmc.Alert(f"❌ Невязки по итерациям: {error}", color="red"), {}, hidden, hidden, [], []
+            return failed("history.read_error", details=error)
 
         component_options = [{"value": name, "label": name} for name in history.components]
         station_options = [{"value": name, "label": name} for name in history.stations]
+        selected_components = [name for name in components or [] if name in history.components]
 
         def fraction(value, default):
             number = _optional_number(value)
@@ -1947,7 +2008,7 @@ def register_analysis_callbacks(
         try:
             statistics = history_statistics(
                 history,
-                components=[name for name in components or [] if name in history.components],
+                components=selected_components,
                 stations=[name for name in stations or [] if name in history.stations],
                 period_range=(_optional_number(period_min), _optional_number(period_max)),
                 iteration_range=(_optional_number(iteration_min), _optional_number(iteration_max)),
@@ -1960,61 +2021,81 @@ def register_analysis_callbacks(
             )
         except ValueError as error:
             misfit_cache.update(statistics=None)
-            return dmc.Alert(f"❌ {error}", color="red"), {}, hidden, hidden, component_options, station_options
+            return failed("history.error_detail", details=error)
+        except Exception as error:
+            misfit_cache.update(statistics=None)
+            return failed("history.calculate_error", details=error)
         misfit_cache["statistics"] = statistics
 
         try:
             comparison = compare_with_log(statistics, _convergence_log_rows(log_contents, log_filenames))
         except Exception:
             comparison = None
-        source_label = "FEMTIC" if history.source_type == "femtic" else "ModEM"
         lines = [
-            f"{source_label}: итераций {len(history.iterations)} "
-            f"({history.iterations[0]}–{history.iterations[-1]}), "
-            f"комплексных наблюдений {len(history.keys)}, N = {statistics['full_N']}; "
-            f"в выборке N = {statistics['overall']['N']}",
+            message(
+                "history.summary",
+                source="FEMTIC" if history.source_type == "femtic" else "ModEM",
+                files=len(content_items),
+                iterations=len(history.iterations),
+                first=history.iterations[0],
+                last=history.iterations[-1],
+                observations=len(history.keys),
+                total=statistics["full_N"],
+                selected=statistics["overall"]["N"],
+            ),
             *history.notes,
         ]
         color = "blue"
+        if unavailable := [name for name in components or [] if name not in selected_components]:
+            key = "history.unavailable_components" if selected_components else "history.component_fallback"
+            lines.append(message(key, components=", ".join(unavailable)))
+            color = "yellow"
         if comparison is not None:
             tolerance = _optional_number(log_tolerance)
             tolerance = tolerance if tolerance is not None and tolerance >= 0 else 1e-5
             matched = comparison["max_difference"] <= tolerance
-            lines.append(
-                f"Пересчёт RMS и журнал: итераций {comparison['count']}, "
-                f"max |Δ| = {comparison['max_difference']:.3g} "
-                + ("— совпадает" if matched else f"— больше допуска {tolerance:g}")
-            )
-            color = "blue" if matched else "yellow"
+            lines.append(message(
+                "history.log_match" if matched else "history.log_mismatch",
+                iterations=comparison["count"], difference=comparison["max_difference"], tolerance=tolerance,
+            ))
+            if not matched:
+                color = "yellow"
         summary = dmc.Alert(
-            [html.Div(line) for line in lines],
+            [html.Div(bound_text(line, f"misfit-history-summary-{index}")) for index, line in enumerate(lines)],
             color=color,
             style={"marginBottom": "10px"},
         )
-        fig = create_misfit_history_figure(
-            statistics,
-            mode="groups" if mode == "groups" else "norms",
-            quantity=quantity or "RMS",
-            selected_statistics=selected_statistics,
-            norm=norm or "L2",
-            view=view or "bands",
-            show_overall=bool(show_overall),
-            shared_y=bool(shared_y),
-            show_n=bool(show_n),
-            show_error=show_error is not False,
-            vertical_gap_px=vertical_gap,
-            horizontal_gap_percent=horizontal_gap,
-            log_comparison=comparison,
-            final_iteration=_optional_number(final_iteration),
-            columns=columns,
-            row_height=row_height,
-            y_scale=y_scale or "auto",
-            font_family=font_family,
-            font_size=font_size,
-            line_width=line_width,
-            marker_size=marker_size,
-            exponent_format=exponent_format,
-        )
+        try:
+            fig = create_misfit_history_figure(
+                statistics,
+                mode="groups" if mode == "groups" else "norms",
+                quantity=quantity or "RMS",
+                selected_statistics=selected_statistics,
+                norm=norm or "L2",
+                view=view or "bands",
+                show_overall=bool(show_overall),
+                shared_y=bool(shared_y),
+                show_n=bool(show_n),
+                show_error=show_error is not False,
+                vertical_gap_px=vertical_gap,
+                horizontal_gap_percent=horizontal_gap,
+                log_comparison=comparison,
+                final_iteration=_optional_number(final_iteration),
+                columns=columns,
+                row_height=row_height,
+                y_scale=y_scale or "auto",
+                font_family=font_family,
+                font_size=font_size,
+                line_width=line_width,
+                marker_size=marker_size,
+                exponent_format=exponent_format,
+            )
+        except Exception as error:
+            return failed("history.build_error", details=error)
+        if fig is None:
+            return failed("history.empty_figure")
+        if fig.layout.uirevision is None:
+            fig.update_layout(uirevision=uuid4().hex)
         graph_style = {
             "width": _percent_width(figure_width),
             "height": f"{fig.layout.height}px",
@@ -2086,13 +2167,15 @@ def register_analysis_callbacks(
             None,
         )
         if station is None:
-            return no_update, "Выберите пункт МТЗ (нужны наблюденные или модельные данные)"
+            return no_update, bound_text(message("slice.rhoz_select_station"), "rhoz-status", defer=True)
         try:
-            text, message = export_vertical_profile_at_station(station)
+            text, status = export_vertical_profile_at_station(station)
         except Exception as error:
             logger.exception("Rho(Z) export failed")
-            return no_update, f"Не удалось выгрузить Rho(Z): {error}"
+            status = message("slice.rhoz_export_error", error=error)
+            text = None
+        notice = bound_text(status, "rhoz-status", defer=True)
         if text is None:
-            return no_update, message
+            return no_update, notice
         safe_name = re.sub(r"[^\w.-]+", "_", str(station.name))
-        return dcc.send_string(text, f"Rho(Z)_{safe_name}.txt"), message
+        return dcc.send_string(text, f"Rho(Z)_{safe_name}.txt"), notice

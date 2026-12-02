@@ -10,14 +10,23 @@ from mtvis.femtic_export import (
     DEFAULT_FEMTIC_AIR_GROWTH_FACTOR,
     _make_air_edges_km,
 )
+from mtvis.i18n import message_text
+
+
+DHEXA_WARNING_TEXT = {
+    "coarse_edge": "Custom finest edge is coarser than the current core recommendation.",
+    "small_cuboid": "Custom finest cuboid {axis} is smaller than the automatic recommendation.",
+    "core_center_warning": "Custom finest cuboid does not cover the recommended core center.",
+    "outer_warning": "Custom outer refinement does not cover the automatic reference envelope.",
+}
 
 
 def _positive_axis(model: dict[str, Any], name: str) -> np.ndarray:
     values = np.asarray(model.get(name, []), dtype=float)
     if values.ndim != 1 or values.size == 0:
-        raise ValueError(f"Reference model must contain a non-empty {name} axis")
+        raise ValueError(message_text("dhexa.reference_axis_empty", source_locale="en", axis=name))
     if not np.all(np.isfinite(values)) or np.any(values <= 0.0):
-        raise ValueError(f"Reference model {name} values must be finite and positive")
+        raise ValueError(message_text("dhexa.reference_axis_values", source_locale="en", axis=name))
     return values
 
 
@@ -25,7 +34,7 @@ def _model_origin(model: dict[str, Any]) -> tuple[float, float, float]:
     origin = model.get("origin", (0.0, 0.0, 0.0))
     values = tuple(float(origin[index]) if len(origin) > index else 0.0 for index in range(3))
     if not all(np.isfinite(values)):
-        raise ValueError("Reference model origin must be finite")
+        raise ValueError(message_text("dhexa.reference_origin", source_locale="en"))
     return values
 
 
@@ -46,9 +55,9 @@ def attainable_horizontal_edge_km(initial_edge_km: float, requested_lh_km: float
     initial_edge = float(initial_edge_km)
     requested = float(requested_lh_km)
     if not np.isfinite(initial_edge) or initial_edge <= 0.0:
-        raise ValueError("Initial horizontal edge must be finite and positive")
+        raise ValueError(message_text("dhexa.initial_edge", source_locale="en"))
     if not np.isfinite(requested) or requested <= 0.0:
-        raise ValueError("Requested lh must be finite and positive")
+        raise ValueError(message_text("dhexa.requested_lh", source_locale="en"))
     if requested >= initial_edge:
         return initial_edge
     subdivisions = int(math.ceil(math.log2(initial_edge / requested)))
@@ -60,7 +69,7 @@ def automatic_lh_interval_km(
 ) -> tuple[float, float, float]:
     """Return child boundary, serializer-safe ``lh``, and parent boundary."""
     if not isinstance(subdivision_level, (int, np.integer)) or subdivision_level < 1:
-        raise ValueError("Subdivision level must be a positive integer")
+        raise ValueError(message_text("dhexa.subdivision", source_locale="en"))
 
     origin_x, origin_y, _ = _model_origin(initial_model)
     serialized_widths = []
@@ -72,7 +81,7 @@ def automatic_lh_interval_km(
         )
         actual_widths = np.diff(serialized_edges)
         if np.any(actual_widths <= 0.0):
-            raise ValueError(f"Serialized initial {name} coordinates must increase")
+            raise ValueError(message_text("dhexa.serialized_axis", source_locale="en", axis=name))
         serialized_widths.append(actual_widths)
 
     dx, dy = serialized_widths
@@ -81,7 +90,7 @@ def automatic_lh_interval_km(
         2 ** (subdivision_level - 1)
     )
     if not lower < upper:
-        raise ValueError("Initial X/Y cells have no common safe automatic lh interval")
+        raise ValueError(message_text("dhexa.lh_interval", source_locale="en"))
 
     interval = upper - lower
     minimum_margin = 0.25 * interval
@@ -92,7 +101,7 @@ def automatic_lh_interval_km(
             and upper - serialized_lh >= minimum_margin
         ):
             return lower, serialized_lh, upper
-    raise ValueError("FEMTIC decimal precision cannot represent a safe automatic lh")
+    raise ValueError(message_text("dhexa.lh_precision", source_locale="en"))
 
 
 def cuboid_plan_view_polygon(
@@ -214,13 +223,13 @@ def evaluate_dhexa_plan(
     """Validate manual cuboids and recalculate their estimate and diagnostics."""
     plan = deepcopy(automatic_plan)
     if not isinstance(cuboids, dict):
-        raise ValueError("CUBOIDS settings must be a mapping")
+        raise ValueError(message_text("dhexa.cuboids_mapping", source_locale="en"))
     center_values = [
         float(cuboids.get(name, np.nan))
         for name in ("center_x_km", "center_y_km", "center_z_km", "rotation_deg")
     ]
     if not all(np.isfinite(center_values)):
-        raise ValueError("CUBOIDS center and rotation must be finite")
+        raise ValueError(message_text("dhexa.cuboids_center", source_locale="en"))
 
     initial = plan["initial_model"]
     initial_edge = max(max(initial["dx"]), max(initial["dy"])) / 1000.0
@@ -231,9 +240,9 @@ def evaluate_dhexa_plan(
             for name in ("a_km", "b_km", "c_km", "lh_km")
         }
         if not all(np.isfinite(value) and value > 0.0 for value in item.values()):
-            raise ValueError(f"CUBOIDS level {index} values must be finite and positive")
+            raise ValueError(message_text("dhexa.cuboids_level", source_locale="en", level=index))
         if items and any(item[name] < items[-1][name] for name in item):
-            raise ValueError("CUBOIDS a, b, c, and lh must be non-decreasing")
+            raise ValueError(message_text("dhexa.cuboids_order", source_locale="en"))
         item["expected_edge_km"] = attainable_horizontal_edge_km(
             initial_edge, item["lh_km"]
         )
@@ -243,7 +252,7 @@ def evaluate_dhexa_plan(
         item["reason"] = "custom"
         items.append(item)
     if not items:
-        raise ValueError("CUBOIDS must contain at least one level")
+        raise ValueError(message_text("dhexa.cuboids_empty", source_locale="en"))
 
     evaluated_cuboids = {
         "center_x_km": center_values[0],
@@ -263,10 +272,10 @@ def evaluate_dhexa_plan(
     automatic_items = automatic_plan["cuboids"]["items"]
     warnings: list[str] = []
     if items[0]["expected_edge_km"] > metrics["core_resolution_km"] * (1.0 + 1.0e-12):
-        warnings.append("Custom finest edge is coarser than the current core recommendation.")
+        warnings.append(DHEXA_WARNING_TEXT["coarse_edge"])
     for name, label in (("a_km", "a"), ("b_km", "b"), ("c_km", "c")):
         if items[0][name] < automatic_items[0][name]:
-            warnings.append(f"Custom finest cuboid {label} is smaller than the automatic recommendation.")
+            warnings.append(DHEXA_WARNING_TEXT["small_cuboid"].format(axis=label))
     automatic_center = automatic_plan["cuboids"]
     delta_north = float(automatic_center["center_x_km"]) - center_values[0]
     delta_east = float(automatic_center["center_y_km"]) - center_values[1]
@@ -274,9 +283,9 @@ def evaluate_dhexa_plan(
     local_north = delta_north * math.cos(angle) - delta_east * math.sin(angle)
     local_east = delta_north * math.sin(angle) + delta_east * math.cos(angle)
     if abs(local_north) > 0.5 * items[0]["a_km"] or abs(local_east) > 0.5 * items[0]["b_km"]:
-        warnings.append("Custom finest cuboid does not cover the recommended core center.")
+        warnings.append(DHEXA_WARNING_TEXT["core_center_warning"])
     if items[-1]["a_km"] < automatic_items[-1]["a_km"] or items[-1]["b_km"] < automatic_items[-1]["b_km"]:
-        warnings.append("Custom outer refinement does not cover the automatic reference envelope.")
+        warnings.append(DHEXA_WARNING_TEXT["outer_warning"])
     plan["cuboids"] = evaluated_cuboids
     plan["warnings"] = warnings
     plan["mode"] = "manual"
@@ -444,7 +453,7 @@ def plan_dhexa_mesh(reference_model: dict[str, Any]) -> dict[str, Any]:
         previous_geometry = geometry
 
     if not cuboids:
-        raise ValueError("Reference mesh does not require D-Hexa refinement")
+        raise ValueError(message_text("dhexa.refinement_unneeded", source_locale="en"))
 
     rotation_deg = float(reference_model.get("rotation", 0.0) or 0.0)
     if not np.isfinite(rotation_deg):

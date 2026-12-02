@@ -11,6 +11,7 @@ from typing import Any
 
 from mtvis.mt_data_structures import MTDataset, StationData
 from mtvis.station_matching import match_station_pairs_by_xy
+from mtvis.i18n import message_source, message_text
 
 REQUIRED_FIELDS = (
     "femtic_id", "filename", "site_name", "easting", "northing",
@@ -185,7 +186,7 @@ def read_femtic_stations_csv(
 ) -> StationMetadata:
     headers = (observed.metadata.get("femtic_station_records") if observed is not None else None)
     if not headers:
-        raise ValueError("Сначала загрузите наблюдённые данные FEMTIC observe.dat")
+        raise ValueError(message_text("p1.csv.observe"))
     by_key = {}
     for header in headers:
         by_key.setdefault((header["station_type"], header["femtic_id"]), []).append(header)
@@ -195,13 +196,13 @@ def read_femtic_stations_csv(
     except csv.Error as error:
         raise ValueError(f"CSV: {error}") from error
     if not fields:
-        raise ValueError("CSV пуст: отсутствует заголовок")
+        raise ValueError(message_text("p1.csv.header"))
     fields = [name.strip() for name in fields]
     if len(set(fields)) != len(fields):
-        raise ValueError("CSV: повторяющиеся названия столбцов")
+        raise ValueError(message_text("p1.csv.duplicate_columns"))
     missing = set(REQUIRED_FIELDS) - set(fields)
     if missing:
-        raise ValueError("CSV: отсутствуют столбцы " + ", ".join(sorted(missing)))
+        raise ValueError(message_text("p1.csv.columns", fields=", ".join(sorted(missing))))
     reader.fieldnames = fields
     records, issues, seen = {}, [], set()
     try:
@@ -210,24 +211,24 @@ def read_femtic_stations_csv(
             key = None
             try:
                 if None in row or any(value is None for value in row.values()):
-                    raise ValueError("число полей не соответствует заголовку")
+                    raise ValueError(message_text("p1.csv.fields"))
                 row = {field: value.strip() for field, value in row.items()}
                 site_id = int(row["femtic_id"])
                 kind = row.get("station_type", "").upper()
                 if kind and kind not in {"MT", "VTF"}:
-                    raise ValueError(f"неизвестный station_type {kind!r}")
+                    raise ValueError(message_text("p1.csv.type", kind=repr(kind)))
                 candidates = [k for k in by_key if k[1] == site_id and (not kind or k[0] == kind)]
                 if not candidates:
-                    raise ValueError(f"ID {site_id} ({kind or 'MT/VTF'}) отсутствует в observe.dat")
+                    raise ValueError(message_text("p1.csv.missing_id", id=site_id, kind=kind or "MT/VTF"))
                 if len(candidates) != 1:
-                    raise ValueError(f"ID {site_id} неоднозначен: укажите station_type MT/VTF")
+                    raise ValueError(message_text("p1.csv.ambiguous", id=site_id))
                 key = candidates[0]
                 if key in seen:
                     records.pop(key, None)
-                    raise ValueError(f"повторная строка для {key[0]} ID {site_id}; строки не применены")
+                    raise ValueError(message_text("p1.csv.duplicate_row", kind=key[0], id=site_id))
                 seen.add(key)
                 if len(by_key[key]) != 1:
-                    raise ValueError(f"{key[0]} ID {site_id} повторяется в observe.dat")
+                    raise ValueError(message_text("p1.csv.duplicate_id", kind=key[0], id=site_id))
                 header = by_key[key][0]
                 for field in ("easting", "northing", "latitude", "longitude", "model_x_km", "model_y_km"):
                     value = row[field]
@@ -236,24 +237,24 @@ def read_femtic_stations_csv(
                         continue
                     number = float(value)
                     if not math.isfinite(number):
-                        raise ValueError(f"{field}: требуется конечное число")
+                        raise ValueError(message_text("p1.csv.finite", field=field))
                     row[field] = number
                 if row["latitude"] is not None and not -90 <= row["latitude"] <= 90:
-                    raise ValueError("latitude вне диапазона -90..90")
+                    raise ValueError(message_text("p1.csv.latitude"))
                 if row["longitude"] is not None and not -180 <= row["longitude"] <= 180:
-                    raise ValueError("longitude вне диапазона -180..180")
+                    raise ValueError(message_text("p1.csv.longitude"))
                 if not all(math.isclose(row[field], header[field], rel_tol=0., abs_tol=COORDINATE_TOLERANCE_KM)
                            for field in ("model_x_km", "model_y_km")):
                     raise ValueError(
-                        f"{key[0]} ID {site_id}: координаты не совпадают с observe.dat "
-                        f"(X север={header['model_x_km']}, Y восток={header['model_y_km']}, км)"
+                        message_text("p1.csv.coordinates", kind=key[0], id=site_id,
+                                     x=header["model_x_km"], y=header["model_y_km"])
                     )
                 records[key] = {**row, "femtic_id": site_id, "station_type": key[0],
                                 "station_index": header["station_index"]}
             except (ValueError, TypeError) as error:
-                issues.append(f"CSV, строка {line}: {error}")
+                issues.append(message_text("p1.csv.line", line=line, error=message_source(error)))
     except csv.Error as error:
-        raise ValueError(f"CSV, строка {reader.line_num}: {error}") from error
+        raise ValueError(message_text("p1.csv.line", line=reader.line_num, error=str(error))) from error
 
     # Related MT/VTF rows may leave fields blank, but must not give competing labels.
     grouped = {}
@@ -263,10 +264,10 @@ def read_femtic_stations_csv(
         for field in ("filename", "site_name", "easting", "northing", "latitude", "longitude"):
             values = {records[key][field] for key in keys if records[key][field] not in ("", None)}
             if len(values) > 1:
-                issues.append(f"CSV: конфликт {field} у записей одного пункта {keys}; строки не применены")
+                issues.append(message_text("p1.csv.conflict", field=field, keys=str(keys)))
                 for key in keys:
                     records.pop(key)
                 break
     if not records and not issues:
-        issues.append("CSV не содержит записей станций")
+        issues.append(message_text("p1.csv.empty"))
     return StationMetadata(records, tuple(issues), source_name)

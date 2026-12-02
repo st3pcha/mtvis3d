@@ -12,7 +12,7 @@ import pytest
 from mtvis.callbacks import model_building_callbacks as callbacks
 from mtvis.io_parsers import build_modem_data_from_stations, read_modem_content
 from test_branch_data_ownership import (
-    _capture_observe_selection, _install_source, _invoke, _named,
+    _capture_observe_selection, _install_source, _dhexa_status, _invoke, _named,
     _prepare_values, _recommend_and_plan, _replace_cell, _source,
 )
 from test_branch_relief_ownership import _setup as _relief_setup
@@ -34,6 +34,11 @@ def environment(monkeypatch, tmp_path):
 
     def run(arguments, **kwargs):
         assert arguments == [str(executable)]
+        assert {k: v for k, v in kwargs.items() if k != "cwd"} == {
+            "capture_output": True, "text": True, "encoding": "utf-8", "errors": "replace",
+            "timeout": 1800, "check": False,
+            "creationflags": getattr(callbacks.subprocess, "CREATE_NO_WINDOW", 0),
+        }
         directory = kwargs["cwd"]
         calls.append(directory)
         for name in ("mesh.dat", "resistivity_block_iter0.dat", "MeshData.vtk"):
@@ -65,7 +70,7 @@ def _generate(values):
 
 
 def _status(values, geometry=True, archive=True):
-    text = _invoke("update_dhexa_actual_metrics", values)
+    text = _dhexa_status(values)
     assert f"Geometry: {'current' if geometry else 'stale / unknown'};" in text
     assert f"FEMTIC package: {'current' if archive else 'stale / unknown'}." in text
     return text
@@ -361,7 +366,7 @@ def test_invalid_current_inputs_do_not_claim_freshness(environment, field, value
 
 def test_no_generated_result(environment):
     values, _, calls = environment
-    assert "no generated result" in _invoke("update_dhexa_actual_metrics", values)
+    assert "no generated result" in _dhexa_status(values)
     assert not calls
 
 

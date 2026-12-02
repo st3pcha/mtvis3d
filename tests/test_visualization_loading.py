@@ -1,5 +1,6 @@
 import base64
 import logging
+import json
 import threading
 
 import dash
@@ -23,6 +24,14 @@ from mtvis.callbacks.visualization_callbacks import (
     register_visualization_callbacks,
 )
 from mtvis.mt_data_structures import MTDataset, StationData
+from mtvis.i18n import render_message
+
+
+def _load_status_text(response):
+    child = response["vis-load-status"]["children"]["props"]["children"]
+    if child == "":
+        return ""
+    return render_message(json.loads(child["props"]["data-i18n"])["text"], "ru")
 
 RHO_TEXT = "\n".join(
     [
@@ -232,7 +241,7 @@ class _LoadApp:
             outputs.append({"id": component_id, "property": prop})
         body = {
             "output": output_key,
-            "outputs": outputs,
+            "outputs": outputs if isinstance(spec["output"], list) else outputs[0],
             "inputs": with_values(spec["inputs"]),
             "state": with_values(spec["state"]),
             "changedPropIds": [changed_prop],
@@ -440,7 +449,7 @@ def test_model_of_other_size_removes_data_profile_and_log_in_load_response():
     assert load_app.runtime.get_runtime_state()["obs_data"] is None
     assert response["active-profile-store"]["data"]["points"] == []
     assert response["nlcg-log-upload"] == {"contents": None, "filename": None}
-    assert response["vis-load-status"]["children"]["props"]["children"] == (
+    assert _load_status_text(response) == (
         "Наблюденные данные удалены: модель другого размера; "
         "файлы сходимости удалены; профиль удален"
     )
@@ -458,7 +467,7 @@ def test_obs_of_other_project_removes_profile():
     far = load_app.upload("vis-obs-dat-upload", far_text, "observe.dat", extra)
     response = far.get_json()["response"]
     assert response["active-profile-store"]["data"]["points"] == []
-    assert response["vis-load-status"]["children"]["props"]["children"] == (
+    assert _load_status_text(response) == (
         "Профиль удален: в его коридоре меньше 2 пунктов новых данных"
     )
 
@@ -519,7 +528,7 @@ def test_model_load_requests_settings_reset_and_obs_load_does_not():
     grid = load_app.upload("vis-grid-upload", RHO_TEXT, "model.rho", reset_limits)
     response = grid.get_json()["response"]
     assert response["settings-reset-request"]["data"]["scope"] == "limits"
-    assert response["vis-load-status"]["children"]["props"]["children"] == "Пределы шкал сброшены"
+    assert _load_status_text(response) == "Пределы шкал сброшены"
 
     same = load_app.upload(
         "vis-grid-upload", RHO_TEXT, "model2.rho", {("vis-load-reset-settings", "value"): "all"}
@@ -551,6 +560,7 @@ def test_clear_data_removes_data_profile_and_log_without_reload():
     assert response["nlcg-log-upload"] == {"contents": None, "filename": None}
     assert response["vis-grid-upload"] == {"contents": None}
     assert response["color-auto-range"] == {"data": None}
+    assert response["vis-load-status"]["children"]["props"]["children"] is None
     # No page reload: the location is not an output of the clear.
     assert "vis-reset-location" not in response
 
@@ -563,6 +573,7 @@ def test_reset_application_clears_and_reloads():
         "vis-reset-location.search", {}, "app-reset-button.n_clicks"
     ).get_json()["response"]
     assert response["vis-reset-location"]["search"].startswith("?reset=")
+    assert set(response) == {"vis-reset-location", "loaded-data-version"}
     assert load_app.runtime.get_runtime_state()["cache_dataset"] is None
 
 
@@ -599,7 +610,7 @@ def test_upload_is_emptied_after_load_so_the_same_file_can_be_loaded_again():
 
     failed = load_app.upload("vis-obs-dat-upload", "not a data file", "bad.dat").get_json()
     assert failed["response"]["vis-obs-dat-upload"] == {"contents": None}
-    assert "Ошибка загрузки" in str(failed["response"]["vis-load-status"])
+    assert "Ошибка загрузки" in _load_status_text(failed["response"])
 
 
 def test_each_slot_has_its_own_load_callback():
@@ -628,13 +639,13 @@ def test_overlapping_load_keeps_status_note_of_earlier_slot():
 
     mod = load_app.upload("vis-model-dat-upload", "not a data file", "bad.dat").get_json()
     note = "Файл модельных данных не распознан: bad.dat"
-    assert mod["response"]["vis-load-status"]["children"]["props"]["children"] == note
+    assert _load_status_text(mod["response"]) == note
     load_app.release_grid.set()
     thread.join(10)
 
     # The grid response no longer wipes the note of the mod load that ran meanwhile.
     grid = responses[0].get_json()["response"]
-    assert grid["vis-load-status"]["children"]["props"]["children"] == note
+    assert _load_status_text(grid) == note
 
     # A later load starts a new batch: its own notes only.
     obs = load_app.upload("vis-obs-dat-upload", OBS_TEXT, "observe.dat").get_json()

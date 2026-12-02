@@ -17,6 +17,11 @@ from mtvis.app_runtime import REMOVE_DATA_ALWAYS, REMOVE_DATA_IF_OTHER_SIZE
 from mtvis.callbacks.settings_reset_callbacks import RESET_ALL, RESET_LIMITS, RESET_NOTHING
 from mtvis.layout.main_layout import RHO_INTERVAL_COUNT, _rho_interval_row_style
 from mtvis.loaded_file_set import build_file_set_panel
+from mtvis.i18n import join_messages, message, message_source, message_text, render_message, translate
+from mtvis.slice_i18n import bind_figure_text, slice_text_patch
+from mtvis.visualization_i18n import (
+    apply_text_patch, bound_text, combined_text_patch, station_status_message,
+)
 from mtvis.femtic_station_metadata import StationNames, read_femtic_stations_csv, station_label_patch
 from mtvis.profile_direction import estimate_profile_direction
 from mtvis.sections_plotting import count_stations_in_profile_corridor
@@ -118,26 +123,26 @@ def _pick_profile_dataset(model_data, obs_data):
 
 _STATE_DATA_KEYS = {"obs": "obs_data", "mod": "model_data"}
 _RESET_STATUS = {
-    RESET_LIMITS: "пределы шкал сброшены",
-    RESET_ALL: "все настройки сброшены",
+    RESET_LIMITS: message_text("p1.load.reset_limits"),
+    RESET_ALL: message_text("p1.load.reset_all"),
 }
 _REMOVED_DATA_TEXT = {
-    ("obs", "mod"): "Наблюденные и модельные данные удалены",
-    ("obs",): "Наблюденные данные удалены",
-    ("mod",): "Модельные данные удалены",
+    ("obs", "mod"): message_text("p1.load.removed_obs_mod"),
+    ("obs",): message_text("p1.load.removed_obs"),
+    ("mod",): message_text("p1.load.removed_mod"),
 }
 
 
 def _data_removal_status(removed, remove_data, log_removed, profile_removed) -> list[str]:
     """Status parts after the remove-data option emptied obs/mod slots."""
     reason = (
-        " при загрузке модели" if remove_data == REMOVE_DATA_ALWAYS else ": модель другого размера"
+        message_text("p1.load.always" if remove_data == REMOVE_DATA_ALWAYS else "p1.load.other_size")
     )
-    parts = [_REMOVED_DATA_TEXT[tuple(slot for slot in ("obs", "mod") if slot in removed)] + reason]
+    parts = [join_messages([_REMOVED_DATA_TEXT[tuple(slot for slot in ("obs", "mod") if slot in removed)], reason], "")]
     if log_removed:
-        parts.append("файлы сходимости удалены")
+        parts.append(message_text("p1.load.logs"))
     if profile_removed:
-        parts.append("профиль удален")
+        parts.append(message_text("p1.load.profile"))
     return parts
 
 
@@ -288,11 +293,12 @@ def _load_status_block(lines: list[tuple[str, bool]]):
     if len(lines) == 1:
         text, is_error = lines[0]
         style = {**_LOAD_STATUS_BOX_STYLE, "color": _LOAD_ERROR_COLOR} if is_error else _LOAD_STATUS_BOX_STYLE
-        return html.Div(text, style=style)
+        return html.Div(bound_text(text, "load-status-0", defer=True), style=style)
     return html.Div(
         [
-            html.Div(text, style={"color": _LOAD_ERROR_COLOR} if is_error else None)
-            for text, is_error in lines
+            html.Div(bound_text(text, f"load-status-{index}", defer=True),
+                     style={"color": _LOAD_ERROR_COLOR} if is_error else None)
+            for index, (text, is_error) in enumerate(lines)
         ],
         style=_LOAD_STATUS_BOX_STYLE,
     )
@@ -351,7 +357,7 @@ def _should_refit_vtk_camera(triggered_prop_ids) -> bool:
     return bool(set(triggered_prop_ids or []) & _VTK_CAMERA_REFIT_TRIGGER_PROPS)
 
 
-def _build_empty_profile_selection_figure(message: str) -> go.Figure:
+def _build_empty_profile_selection_figure(message: str, key=None) -> go.Figure:
     fig = go.Figure()
     fig.add_annotation(
         text=message,
@@ -370,6 +376,10 @@ def _build_empty_profile_selection_figure(message: str) -> go.Figure:
     )
     fig.update_xaxes(visible=False)
     fig.update_yaxes(visible=False)
+    if key:
+        bind_figure_text(fig, [
+            {"path": ["layout", "annotations", 0, "text"], "key": key},
+        ])
     return fig
 
 
@@ -388,20 +398,20 @@ def _active_profile_length_km(points: list[dict]) -> float:
 
 
 def _profile_direction_text(points: list[dict]) -> str:
+    return render_message(_profile_direction_message(points), "ru")
+
+
+def _profile_direction_message(points):
     direction = estimate_profile_direction(
         [(float(point["x"]), float(point["y"])) for point in points]
     )
     if direction is None:
         return ""
     if not direction.reliable:
-        return (
-            "Профиль слишком изогнут для автоматического направления: "
-            "задайте подписи концов вручную во вкладках разрезов."
-        )
-    return (
-        f"Направление: {direction.start_label} → {direction.end_label} "
-        f"(азимут {direction.azimuth_deg:.0f}°)."
-    )
+        return message("vis.profile.direction_unreliable")
+    compass = ("С", "СВ", "В", "ЮВ", "Ю", "ЮЗ", "З", "СЗ")
+    return message("vis.profile.direction", start=message(f"vis.compass.{compass.index(direction.start_label)}"),
+                   end=message(f"vis.compass.{compass.index(direction.end_label)}"), azimuth=direction.azimuth_deg)
 
 
 def _polyline_vertex_normals(points_array: np.ndarray) -> np.ndarray:
@@ -505,7 +515,7 @@ def _build_profile_selection_figure(
     station_names = station_names if station_names is not None else StationNames()
     dataset = _pick_profile_dataset(model_data, obs_data)
     if dataset is None or not getattr(dataset, "stations", None):
-        return _build_empty_profile_selection_figure("Загрузите model.dat или obs.dat")
+        return _build_empty_profile_selection_figure("Загрузите model.dat или obs.dat", "vis.map.load")
 
     coords = []
     names = []
@@ -523,13 +533,19 @@ def _build_profile_selection_figure(
         stations.append(station)
 
     if not coords:
-        return _build_empty_profile_selection_figure("Нет корректных координат пунктов МТЗ")
+        return _build_empty_profile_selection_figure("Нет корректных координат пунктов МТЗ", "vis.map.no_coordinates")
 
     coords_array = np.asarray(coords, dtype=float)
     coerced_profile = _coerce_active_profile(active_profile)
     profile_points = coerced_profile["points"]
 
     fig = go.Figure()
+    bindings = [
+        {"path": ["layout", "xaxis", "title", "text"], "key": "vis.map.east"},
+        {"path": ["layout", "yaxis", "title", "text"], "key": "vis.map.north"},
+        {"path": ["data", 0, "name"], "key": "vis.map.stations"},
+        {"path": ["data", 0, "hovertemplate"], "key": "vis.map.station_hover"},
+    ]
     fig.add_trace(
         go.Scatter(
             x=coords_array[:, 0],
@@ -560,6 +576,7 @@ def _build_profile_selection_figure(
             float(coerced_profile["corridor_width_km"]),
         )
         if corridor_x.size and corridor_y.size:
+            bindings.append({"path": ["data", len(fig.data), "name"], "key": "vis.map.corridor"})
             fig.add_trace(
                 go.Scatter(
                     x=corridor_x,
@@ -581,6 +598,10 @@ def _build_profile_selection_figure(
             else f"{index + 1}: {point['name']}"
             for index, point in enumerate(profile_points)
         ]
+        bindings.extend([
+            {"path": ["data", len(fig.data), "name"], "key": "vis.map.profile"},
+            {"path": ["data", len(fig.data), "hovertemplate"], "key": "vis.map.profile_hover"},
+        ])
         fig.add_trace(
             go.Scatter(
                 x=profile_x,
@@ -623,6 +644,7 @@ def _build_profile_selection_figure(
         scaleanchor="x",
         scaleratio=1,
     )
+    bind_figure_text(fig, bindings)
     return fig
 
 
@@ -1025,9 +1047,10 @@ def register_visualization_callbacks(
         ],
         Input("vis-clear-loaded-data", "n_clicks"),
         State("active-profile-store", "data"),
+        State("ui-language", "value"),
         prevent_initial_call=True,
     )
-    def clear_loaded_data(_n_clicks, active_profile):
+    def clear_loaded_data(_n_clicks, active_profile, locale="ru"):
         # «Очистить данные»: data, profile, figures and log go; settings stay; no reload.
         # Empty upload contents let the same file be loaded again. Typed 3D colour
         # limits stay; empty ones lose the auto range of the removed model.
@@ -1037,9 +1060,9 @@ def register_visualization_callbacks(
         corridor_width = _coerce_active_profile(active_profile)["corridor_width_km"]
         return (
             state["data_version"],
-            build_file_set_panel(state),
+            build_file_set_panel(state, locale),
             html.Div(),
-            get_profile_station_info_text(),
+            bound_text(station_status_message(state["obs_data"], state["model_data"]), "station-status", locale=locale),
             _default_active_profile(corridor_width),
             None,
             None,
@@ -1058,9 +1081,10 @@ def register_visualization_callbacks(
         Output("station-labels-version", "data"),
         Input("vis-station-names-upload", "contents"),
         State("vis-station-names-upload", "filename"),
+        State("ui-language", "value"),
         prevent_initial_call=True,
     )
-    def load_station_names(contents, filename):
+    def load_station_names(contents, filename, locale="ru"):
         if not contents:
             raise dash.exceptions.PreventUpdate
         ticket = begin_load()
@@ -1070,11 +1094,11 @@ def register_visualization_callbacks(
             text = base64.b64decode(contents.split(",", 1)[1], validate=True).decode("utf-8-sig")
             metadata = read_femtic_stations_csv(text, observed, filename or "stations.csv")
         except (ValueError, IndexError, UnicodeError) as failure:
-            error = f"Имена пунктов МТЗ: {failure}"
+            error = message_text("p1.csv.error", error=message_source(failure))
         if not commit_station_metadata(ticket, observed, metadata, error):
             return no_update, None, no_update
         state = get_runtime_state()
-        return build_file_set_panel(state), None, state["station_labels_revision"]
+        return build_file_set_panel(state, locale), None, state["station_labels_revision"]
 
     @app.callback(
         Output("vis-reset-location", "search"),
@@ -1198,6 +1222,7 @@ def register_visualization_callbacks(
         State("active-profile-store", "data"),
         State("nlcg-log-upload", "filename"),
         State("vis-load-reset-settings", "value"),
+        State("ui-language", "value"),
     ]
 
     def load_visualization_inputs_callback(
@@ -1224,6 +1249,7 @@ def register_visualization_callbacks(
         active_profile,
         nlcg_log_filename,
         reset_settings,
+        locale="ru",
     ):
         _ = (
             grid_path_submit,
@@ -1258,13 +1284,13 @@ def register_visualization_callbacks(
             "vis-obs-dat-path",
             "vis-obs-dat-path-btn",
         )
-        def _read_path_text(raw_path: str, what: str) -> tuple[str, Path]:
+        def _read_path_text(raw_path: str, what: dict) -> tuple[str, Path]:
             cleaned = (raw_path or "").strip().strip('"').strip("'").strip()
             if not cleaned:
-                raise ValueError(f"Не указан путь к файлу: {what}")
+                raise ValueError(message_text("p1.load.path", what=what))
             file_path = Path(cleaned)
             if not file_path.is_file():
-                raise ValueError(f"Файл не найден: {cleaned}")
+                raise ValueError(message_text("p1.load.not_found", path=cleaned))
             return file_path.read_text(encoding="utf-8"), file_path
 
         if not any(
@@ -1312,7 +1338,7 @@ def register_visualization_callbacks(
                     [file_name], _upload_size_bytes(grid_contents), grid_last_modified
                 )
             elif grid_path_triggered and grid_path:
-                grid_text, grid_file = _read_path_text(grid_path, "модель")
+                grid_text, grid_file = _read_path_text(grid_path, message("vis.files.lower.grid"))
                 file_name = grid_file.name
                 grid_stat = grid_file.stat()
                 grid_info = _file_info(
@@ -1344,10 +1370,10 @@ def register_visualization_callbacks(
                         swap_xy_to_internal=swap_xy_to_internal,
                     )
                 else:
-                    raise ValueError("Поддерживаются только .rho, .ws и .vtk для модели")
+                    raise ValueError(message_text("p1.load.model_type"))
 
                 if new_grid is None:
-                    raise ValueError(f"Не удалось прочитать файл модели: {file_name}")
+                    raise ValueError(message_text("p1.load.model_error", name=file_name))
 
                 loaded_slots["grid"] = (new_grid, file_name)
                 file_infos["grid"] = {**grid_info, "axis_order": file_axis_order}
@@ -1381,7 +1407,7 @@ def register_visualization_callbacks(
                     len(model_texts) - len(model_modified)
                 )
             elif model_dat_path_triggered and model_dat_path:
-                path_text, model_file = _read_path_text(model_dat_path, "мод. данные")
+                path_text, model_file = _read_path_text(model_dat_path, message("vis.files.lower.mod"))
                 model_texts = [path_text]
                 names_list = [model_file.name]
                 model_stat = model_file.stat()
@@ -1392,7 +1418,7 @@ def register_visualization_callbacks(
             def _model_files_info(indices, axis_order=None):
                 modified = [model_modified[i] for i in indices if model_modified[i]]
                 return _file_info(
-                    [names_list[i] or "без имени" for i in indices],
+                    [names_list[i] or message_text("p1.load.unnamed") for i in indices],
                     sum(model_sizes[i] for i in indices),
                     max(modified) if modified else None,
                     model_folder,
@@ -1414,7 +1440,7 @@ def register_visualization_callbacks(
                 if femtic_items:
                     femtic_texts = [text for text, _name in femtic_items]
                     ignored_names = [
-                        str(name or "без имени")
+                        name or message_text("p1.load.unnamed")
                         for (_text, name), is_femtic in zip(model_items, femtic_flags)
                         if not is_femtic
                     ]
@@ -1424,7 +1450,7 @@ def register_visualization_callbacks(
                         source_name="FEMTIC result CSV",
                     )
                     if new_model_data is None or not new_model_data.stations:
-                        raise ValueError("Не удалось прочитать FEMTIC result .csv")
+                        raise ValueError(message_text("p1.load.result_error"))
                     loaded_model_dat_name = f"FEMTIC result CSV ({len(femtic_texts)} файл.)"
                     loaded_slots["mod"] = (new_model_data, loaded_model_dat_name)
                     file_infos["mod"] = _model_files_info(
@@ -1432,7 +1458,7 @@ def register_visualization_callbacks(
                     )
                     if ignored_names:
                         status_messages.append(
-                            "Пропущены не FEMTIC result CSV: " + ", ".join(ignored_names[:5])
+                            message_text("p1.load.ignored", names=join_messages(ignored_names[:5], ", "))
                         )
                 else:
                     skipped_names = []
@@ -1453,8 +1479,7 @@ def register_visualization_callbacks(
                         skipped_names.append(str(file_name))
                     else:
                         status_messages.append(
-                            "Файл модельных данных не распознан: "
-                            + ", ".join(skipped_names[:5])
+                            message_text("p1.load.unrecognized", names=", ".join(skipped_names[:5]))
                         )
 
             obs_dat_text = None
@@ -1466,7 +1491,7 @@ def register_visualization_callbacks(
                     [file_name], _upload_size_bytes(obs_dat_contents), obs_dat_last_modified
                 )
             elif obs_dat_path_triggered and obs_dat_path:
-                obs_dat_text, obs_file = _read_path_text(obs_dat_path, "набл. данные")
+                obs_dat_text, obs_file = _read_path_text(obs_dat_path, message("vis.files.lower.obs"))
                 file_name = obs_file.name
                 obs_stat = obs_file.stat()
                 obs_info = _file_info(
@@ -1494,7 +1519,7 @@ def register_visualization_callbacks(
                         swap_xy_to_internal=swap_xy_to_internal,
                     )
                 if new_obs_data is None or not new_obs_data.stations:
-                    raise ValueError(f"Не удалось прочитать obs .dat: {file_name}")
+                    raise ValueError(message_text("p1.load.obs_error", name=file_name))
                 loaded_slots["obs"] = (new_obs_data, file_name)
                 file_infos["obs"] = {**obs_info, "axis_order": file_axis_order}
                 if obs_file is not None and new_obs_data.metadata.get("source_format") == "FEMTIC_observe":
@@ -1505,7 +1530,7 @@ def register_visualization_callbacks(
                                 sidecar.read_text(encoding="utf-8-sig"), new_obs_data, sidecar.name,
                             )
                     except (OSError, UnicodeError, ValueError) as error:
-                        station_metadata_error = f"Имена пунктов МТЗ: {error}"
+                        station_metadata_error = message_text("p1.csv.error", error=message_source(error))
 
             remove_data = remove_data or REMOVE_DATA_IF_OTHER_SIZE
             commit_result = commit_loaded_slots(
@@ -1569,7 +1594,7 @@ def register_visualization_callbacks(
             ):
                 profile_value = _default_active_profile(corridor_width)
                 status_messages.insert(
-                    0, "Профиль удален: в его коридоре меньше 2 пунктов новых данных"
+                    0, message_text("p1.load.profile_lost")
                 )
 
             # «При загрузке модели сбрасывать»: groups B/C by the reset callback.
@@ -1584,8 +1609,7 @@ def register_visualization_callbacks(
                 status_messages.append(_RESET_STATUS[reset_scope])
 
             # The file-set panel shows what was loaded; the status keeps only notes.
-            status_text = "; ".join(status_messages)
-            status_text = status_text[:1].upper() + status_text[1:]
+            status_text = join_messages(status_messages, "; ")
             status_block = _load_status_block(load_status_batch.add(status_text))
 
             # Grid-dependent settings (group A) are kept for a model of the same size.
@@ -1613,8 +1637,8 @@ def register_visualization_callbacks(
                 clip_zero_value,
                 clip_zero_value,
                 clip_zero_value,
-                build_file_set_panel(state),
-                get_profile_station_info_text(),
+                build_file_set_panel(state, locale),
+                bound_text(station_status_message(state["obs_data"], state["model_data"]), "station-status", locale=locale),
                 color_auto_range,
                 state["data_version"],
                 state["grid_size_version"] if grid_resized else no_update,
@@ -1630,7 +1654,7 @@ def register_visualization_callbacks(
         except Exception as error:
             logger.exception("Ошибка загрузки файлов визуализации: %s", error)
             status_block = _load_status_block(
-                load_status_batch.add(f"Ошибка загрузки: {error}", is_error=True)
+                load_status_batch.add(message_text("p1.load.error", error=message_source(error)), is_error=True)
             )
             no_change = [no_update] * 21
             return tuple([status_block] + no_change + list(emptied_uploads))
@@ -1757,17 +1781,14 @@ def register_visualization_callbacks(
         raise dash.exceptions.PreventUpdate
 
     @app.callback(
-        [Output("profile-selection-graph", "figure"), Output("profile-selection-status", "children")],
-        [Input("loaded-data-version", "data"), Input("active-profile-store", "data"),
-         Input("station-labels-version", "data")],
-        State("profile-selection-graph", "figure"),
+        [Output("profile-selection-source", "data"), Output("profile-selection-status", "children")],
+        [Input("loaded-data-version", "data"), Input("active-profile-store", "data")],
+        State("ui-language", "value"),
     )
-    def update_profile_selection_view(_data_version, active_profile, _labels_version, current_figure):
+    def update_profile_selection_view(_data_version, active_profile, locale="ru"):
         del _data_version
         state = get_runtime_state()
         station_names = state.get("station_names", StationNames())
-        if set(ctx.triggered_prop_ids) == {"station-labels-version.data"}:
-            return station_label_patch(current_figure, station_names), no_update
         model_data = state["model_data"]
         obs_data = state["obs_data"]
         profile_state = _coerce_active_profile(active_profile)
@@ -1775,23 +1796,35 @@ def register_visualization_callbacks(
 
         dataset = _pick_profile_dataset(model_data, obs_data)
         if dataset is None or not getattr(dataset, "stations", None):
-            status_text = "Загрузите model.dat или obs.dat, чтобы выбрать рабочий профиль."
+            status_text = message("vis.profile.load")
         elif len(profile_state["points"]) < 2:
-            status_text = (
-                f"Пикетов на плане: {len(dataset.stations)}. "
-                f"Выбрано вершин профиля: {len(profile_state['points'])}. "
-                f"Ширина коридора: {profile_state['corridor_width_km']:.1f} км."
-            )
+            status_text = message("vis.profile.selecting", stations=len(dataset.stations),
+                                  vertices=len(profile_state["points"]), width=profile_state["corridor_width_km"])
         else:
             profile_length = _active_profile_length_km(profile_state["points"])
-            status_text = (
-                f"Активный профиль: {len(profile_state['points'])} вершин, "
-                f"длина {profile_length:.2f} км, "
-                f"ширина коридора {profile_state['corridor_width_km']:.1f} км. "
-                + _profile_direction_text(profile_state["points"])
-            )
+            status_text = message("vis.profile.active", vertices=len(profile_state["points"]),
+                                  length=profile_length, width=profile_state["corridor_width_km"],
+                                  direction=_profile_direction_message(profile_state["points"]))
 
-        return figure, status_text
+        return figure, bound_text(status_text, "profile-status", locale=locale)
+
+    @app.callback(
+        Output("profile-selection-graph", "figure"),
+        Input("profile-selection-source", "data"),
+        Input("ui-language", "value"),
+        Input("station-labels-version", "data"),
+        State("profile-selection-graph", "figure"),
+    )
+    def present_profile_selection_view(source, locale, _labels_version, current_figure):
+        import copy
+
+        fresh = "profile-selection-source.data" in ctx.triggered_prop_ids
+        figure = copy.deepcopy(source) if fresh else current_figure
+        if not figure:
+            return no_update
+        names = get_runtime_state().get("station_names", StationNames())
+        patch = combined_text_patch(slice_text_patch(figure, locale), station_label_patch(figure, names))
+        return apply_text_patch(figure, patch) if fresh else patch
 
     @app.callback(
         [
@@ -1812,9 +1845,10 @@ def register_visualization_callbacks(
             Input("clip-to-core-button", "n_clicks"),
             Input("clip-reset-button", "n_clicks"),
         ],
+        State("ui-language", "value"),
         prevent_initial_call=True,
     )
-    def clip_visualization_to_core(_core_clicks, _reset_clicks):
+    def clip_visualization_to_core(_core_clicks, _reset_clicks, locale="ru"):
         del _core_clicks, _reset_clicks
         state = get_runtime_state()
         cache_dataset = state["cache_dataset"]
@@ -1842,26 +1876,18 @@ def register_visualization_callbacks(
         )
         core_clip = _detect_visualization_core_clip(cache_dataset, station_coords)
         if core_clip is None:
-            message = (
-                "Ядро для этой сетки не определено — задайте границы вручную."
-                if is_unstructured
-                else "Не удалось детерминировать ядро по сетке модели."
-            )
-            return (*unchanged_cells, *unchanged_km, message, no_update)
+            status = message("vis.clip.undefined" if is_unstructured else "vis.clip.undetected")
+            return (*unchanged_cells, *unchanged_km, bound_text(status, "clip-status", locale=locale), no_update)
 
         if "clip_bounds" in core_clip:
             bounds = core_clip["clip_bounds"]
             source = (
-                "по пикетам"
+                "vis.clip.by_stations"
                 if _station_core_xy_bounds(station_coords) is not None
-                else "по сетке"
+                else "vis.clip.by_grid"
             )
-            status_text = (
-                f"Ядро ({source}): "
-                f"Easting {bounds[0]:.1f}…{bounds[1]:.1f} км, "
-                f"Northing {bounds[2]:.1f}…{bounds[3]:.1f} км, "
-                f"глубина {bounds[4]:.1f}…{bounds[5]:.1f} км."
-            )
+            status_text = bound_text(message("vis.clip.bounds", source=message(source),
+                x0=bounds[0], x1=bounds[1], y0=bounds[2], y1=bounds[3], z0=bounds[4], z1=bounds[5]), "clip-status", locale=locale)
             return (
                 *unchanged_cells,
                 *_rounded_km_bounds(bounds),
@@ -1869,12 +1895,7 @@ def register_visualization_callbacks(
                 no_update,
             )
 
-        status_text = (
-            f"Обрезка до ядра: Easting {core_clip['clip_x_start']}/{core_clip['clip_x_end']} яч, "
-            f"Northing {core_clip['clip_y_start']}/{core_clip['clip_y_end']} яч, "
-            f"глубина {core_clip['clip_z_start']}/{core_clip['clip_z_end']} яч, "
-            f"ядро {core_clip['core_nx']}×{core_clip['core_ny']}."
-        )
+        status_text = bound_text(message("vis.clip.cells", **core_clip), "clip-status", locale=locale)
         return (
             core_clip["clip_x_start"],
             core_clip["clip_x_end"],
@@ -2211,10 +2232,11 @@ def register_visualization_callbacks(
     # the white background around the model.
     app.clientside_callback(
         """
-        async function(nClicks, scaleValue, trimValue) {
+        function(nClicks, scaleValue, trimValue) {
             if (!nClicks) {
                 return window.dash_clientside.no_update;
             }
+            return (async () => {
             const findView = () => {
                 const element = document.getElementById(__SURFACE_ID__);
                 if (!element) {
@@ -2241,7 +2263,7 @@ def register_visualization_callbacks(
             const view = findView();
             const container = view && view.containerRef && view.containerRef.current;
             if (!container) {
-                return "3D-сцена не найдена";
+                return {key: "vis.png_no_scene"};
             }
             const glWindow = view.openglRenderWindow;
             const gl = glWindow.get3DContext();
@@ -2332,7 +2354,7 @@ def register_visualization_callbacks(
             }
             const blob = await new Promise((resolve) => output.toBlob(resolve, "image/png"));
             if (!blob) {
-                return "Не удалось сохранить PNG";
+                return {key: "vis.png_failure"};
             }
             const link = document.createElement("a");
             link.href = URL.createObjectURL(blob);
@@ -2341,10 +2363,14 @@ def register_visualization_callbacks(
             link.click();
             link.remove();
             window.setTimeout(() => URL.revokeObjectURL(link.href), 10000);
-            return `Сохранено: ${output.width}×${output.height} px`;
+            return {key: "vis.png_saved", params: {width: output.width, height: output.height}};
+            })().catch(error => {
+                console.error("VTK PNG export failed", error);
+                return {key: "vis.png_failure"};
+            });
         }
         """.replace("__SURFACE_ID__", f'"{MODEL_SURFACE_REPRESENTATION_ID}"'),
-        Output("vtk-png-export-status", "children"),
+        Output("vtk-png-source", "data"),
         Input("vtk-png-export-button", "n_clicks"),
         State("vtk-png-export-scale", "value"),
         State("vtk-png-export-trim", "value"),
@@ -2363,11 +2389,13 @@ def register_visualization_callbacks(
             *[Input(f"rho-interval-{index}-enabled", "value") for index in rho_interval_indices],
             *[Input(f"rho-interval-{index}-min", "value") for index in rho_interval_indices],
             *[Input(f"rho-interval-{index}-max", "value") for index in rho_interval_indices],
+            Input("ui-language", "value"),
         ],
         State("rho-intervals-store", "data"),
     )
     def update_resistivity_intervals(*row_values):
-        *row_values, current_intervals = row_values
+        *row_values, locale, current_intervals = row_values
+        language_only = set(ctx.triggered_prop_ids) == {"ui-language.value"}
         enabled_values = row_values[:RHO_INTERVAL_COUNT]
         min_values = row_values[RHO_INTERVAL_COUNT : 2 * RHO_INTERVAL_COUNT]
         max_values = row_values[2 * RHO_INTERVAL_COUNT :]
@@ -2376,10 +2404,12 @@ def register_visualization_callbacks(
             min_values,
             max_values,
         )
-        styles = [_rho_interval_row_style(index < visible_rows) for index in rho_interval_indices]
+        styles = ([no_update] * RHO_INTERVAL_COUNT if language_only else
+                  [_rho_interval_row_style(index < visible_rows) for index in rho_interval_indices])
         # Edits in unticked rows must not re-render the scene (and refit the camera).
-        store = no_update if intervals == current_intervals else intervals
-        errors = ["до ≤ от" if bad else None for bad in invalid]
+        store = no_update if language_only or intervals == current_intervals else intervals
+        error = f"{translate('sections.to', locale)} ≤ {translate('sections.from', locale)}"
+        errors = [error if bad else None for bad in invalid]
         return [store, *styles, *errors]
 
     @app.callback(
@@ -2391,7 +2421,7 @@ def register_visualization_callbacks(
             Output("vtk-viewer", "cameraPosition"),
             Output("vtk-viewer", "cameraViewUp"),
             Output("vtk-colorbar-container", "children"),
-            Output("vtk-status-message", "children"),
+            Output("vtk-status-source", "data"),
         ],
         [
             Input("loaded-data-version", "data"),
@@ -2446,7 +2476,6 @@ def register_visualization_callbacks(
             Input("vtk-axes-line-tone", "value"),
             Input("color-range-slider", "value"),
             Input("active-profile-store", "data"),
-            Input("profile-stations-info", "children"),
             Input("clip-to-core-trigger", "data"),
             *[Input(component_id, "value") for component_id in CLIP_KM_INPUT_IDS],
         ],
@@ -2504,11 +2533,10 @@ def register_visualization_callbacks(
         axes_line_tone,
         selected_color_range,
         active_profile,
-        _profile_stations_info,
         _clip_to_core_trigger,
         *clip_km_values,
     ):
-        del _data_version, _grid_size_version, _profile_stations_info, _clip_to_core_trigger
+        del _data_version, _grid_size_version, _clip_to_core_trigger
         if _is_palette_switch_only(getattr(ctx, "triggered_prop_ids", None)):
             raise dash.exceptions.PreventUpdate
         field_name = None

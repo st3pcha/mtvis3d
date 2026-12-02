@@ -50,6 +50,11 @@ def _invoke(name, values, application=app):
     return c["callback"].__wrapped__(*args)
 
 
+def _dhexa_status(values):
+    status = _invoke("update_dhexa_actual_metrics", values)
+    return status.to_plotly_json()["props"]["data-i18n-presentation"]["en"][0]
+
+
 def _source():
     stations = []
     for index, (name, periods, components) in enumerate([
@@ -157,7 +162,8 @@ def _recommend_and_plan(values, application=app, legacy=False):
     for branch, params in (("ws", regular), ("dhexa", dhexa)):
         values[f"{branch}-vertical-first"] = params["vertical_first"]
         values[f"{branch}-vertical-blocks-store"] = params["vertical_blocks"]
-    plan = _invoke("update_dhexa_plan", values, application)
+    plan_result = _invoke("update_dhexa_plan", values, application)
+    plan = plan_result if legacy else plan_result[0]
     values["dhexa-active-plan-store"] = dict(plan, mode="automatic")
     return regular, dhexa, plan
 
@@ -297,7 +303,7 @@ def test_actual_callback_dependencies_have_no_cross_branch_data_paths():
     for c in app.callback_map.values():
         outputs = c.get("output", [])
         for output in outputs if isinstance(outputs, list) else [outputs]:
-            writers.setdefault(output.component_id, []).append(c)
+            writers.setdefault((output.component_id_str(), output.component_property), []).append(c)
     for branch, names in targets.items():
         forbidden = dhexa_data if branch == "regular" else regular_data
         for name in names:
@@ -315,7 +321,7 @@ def test_actual_callback_dependencies_have_no_cross_branch_data_paths():
                                      "source-topography-store", "source-topography-meta-store",
                                      "topography-grid-store", "topography-meta-store"):
                         continue  # Source import and the explicitly deferred physical writers.
-                    pending.extend(writers.get(dep["id"], []))
+                    pending.extend(writers.get((dep["id"], dep["property"]), []))
     legacy_ids = {f"dat-{field}" for field in DATA_FIELDS}
     assert not any(d["id"] in legacy_ids for c in app.callback_map.values() for d in c["inputs"] + c["state"] if isinstance(d["id"], str))
 
@@ -379,21 +385,21 @@ def test_dhexa_archive_freshness_has_private_data_ownership(monkeypatch, field, 
     _recommend_and_plan(values)
     _, result = _export("dhexa", values, monkeypatch)
     values["dhexa-generated-metrics-store"] = result[2]
-    current = _invoke("update_dhexa_actual_metrics", values)
+    current = _dhexa_status(values)
     assert "stale" not in current
     values[f"regular-{field}"] = value
-    assert _invoke("update_dhexa_actual_metrics", values) == current
+    assert _dhexa_status(values) == current
     values[f"dhexa-{field}"] = value
     changed_files, _ = _export("dhexa", values, monkeypatch)
     # Exact effective text is authoritative; inactive floor/ceil edits may be no-ops.
     changed_identity = callbacks._dhexa_export_signatures(changed_files, result[2]["source_content_signature"])
     changed = changed_identity["archive_signature"] != result[2]["archive_signature"]
-    assert ("stale" in _invoke("update_dhexa_actual_metrics", values)) == changed
+    assert ("stale" in _dhexa_status(values)) == changed
     _, updated = _export("dhexa", values, monkeypatch)
     values["dhexa-generated-metrics-store"] = updated[2]
-    assert "stale" not in _invoke("update_dhexa_actual_metrics", values)
+    assert "stale" not in _dhexa_status(values)
     values["model-building-meta-store"] = dict(values["model-building-meta-store"], source_revision="new-source")
-    assert "stale" not in _invoke("update_dhexa_actual_metrics", values)
+    assert "stale" not in _dhexa_status(values)
 
 
 @pytest.mark.parametrize("kind,trigger", [("edi", "edi-upload"), ("modem_dat", "model-building-dat-upload")])

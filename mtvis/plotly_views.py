@@ -1,3 +1,4 @@
+import time
 from typing import Any, Dict, List
 from pathlib import Path
 
@@ -7,9 +8,16 @@ import plotly.graph_objects as go
 from mtvis import color_scales
 from mtvis.mt_data_structures import ordered_component_names
 from mtvis.dhexa_planner import cuboid_plan_view_polygon
+from mtvis.i18n import MessageText, get_labels, message, message_text, translate
+from mtvis.slice_i18n import bind_figure_text, localize_slice_figure
 
 
 DEFAULT_COLORSCALE = color_scales.DEFAULT_SCALE
+PLOTLY_RU_DICTIONARY = {
+    text: translate(key, "ru")
+    for key, text in get_labels("en").items()
+    if key.startswith("curves.modebar.") or key in ("vis.tool.draw_open_path", "builder.modebar_reset_view")
+}
 
 
 def get_custom_color_map(
@@ -426,6 +434,7 @@ def _project_local_polygon_to_latlon(
 
 def _add_dhexa_map_layers(
     fig: go.Figure,
+    bindings: list[dict],
     *,
     core_model: Dict[str, Any],
     stations: list,
@@ -444,22 +453,23 @@ def _add_dhexa_map_layers(
             lat, lon = _project_local_polygon_to_latlon(east_km, north_km, core_model)
             if not lat.size:
                 continue
-            purpose = "core" if index == 0 else "transition"
+            trace_index = len(fig.data)
+            bindings.extend((
+                {"path": ["data", trace_index, "name"], **message("dhexa.map_global", level=index)},
+                {"path": ["data", trace_index, "hovertemplate"], **message(
+                    "dhexa.map_cuboid_hover", level=index,
+                    purpose=message("dhexa.core" if index == 0 else "dhexa.transition"),
+                    lh=item["lh_km"], a=item["a_km"], b=item["b_km"], c=item["c_km"],
+                    x=cuboids["center_x_km"], y=cuboids["center_y_km"], z=cuboids["center_z_km"],
+                    rotation=cuboids["rotation_deg"],
+                )},
+            ))
             fig.add_trace(
                 go.Scattermap(
                     lat=lat,
                     lon=lon,
                     mode="lines",
                     line={"color": palette[index % len(palette)], "width": 3 if index == 0 else 2},
-                    name=f"Global D-Hexa L{index}",
-                    hovertemplate=(
-                        f"<b>L{index} — {purpose}</b><br>"
-                        f"lh={item['lh_km']:.4g} km<br>a={item['a_km']:.4g} km<br>"
-                        f"b={item['b_km']:.4g} km<br>c={item['c_km']:.4g} km<br>"
-                        f"center=({cuboids['center_x_km']:.4g}, {cuboids['center_y_km']:.4g}, "
-                        f"{cuboids['center_z_km']:.4g}) km<br>rotation={cuboids['rotation_deg']:.4g}°"
-                        "<extra></extra>"
-                    ),
                 )
             )
     if not (show_obs_site and isinstance(obs_site_template, dict)):
@@ -485,18 +495,20 @@ def _add_dhexa_map_layers(
                 all_lat.extend([*lat, None])
                 all_lon.extend([*lon, None])
         if all_lat:
+            trace_index = len(fig.data)
+            bindings.extend((
+                {"path": ["data", trace_index, "name"], **message("dhexa.map_obs", level=level)},
+                {"path": ["data", trace_index, "hovertemplate"], **message(
+                    "dhexa.map_obs_hover", level=level, length=item["length_km"],
+                    lh=item["lh_km"], oblateness=item["oblateness"],
+                )},
+            ))
             fig.add_trace(
                 go.Scattermap(
                     lat=all_lat,
                     lon=all_lon,
                     mode="lines",
                     line={"color": "rgba(13,148,136,0.8)", "width": 1 + (level == 0)},
-                    name=f"Obs-site refinement L{level}",
-                    hovertemplate=(
-                        f"Obs-site L{level}<br>length={item['length_km']:.4g} km<br>"
-                        f"lh={item['lh_km']:.4g} km<br>oblateness={item['oblateness']:.4g}"
-                        "<extra></extra>"
-                    ),
                 )
             )
 
@@ -670,20 +682,15 @@ def _topography_raster_trace(
             "opacity": 0.78,
             "showscale": True,
             "colorbar": {
-                "title": {"text": "Высота/глубина, м"},
+                "title": {"text": translate("builder.relief_colorbar", "ru")},
                 "thickness": 12,
                 "len": 0.5,
                 "y": 0.5,
             },
         },
         customdata=np.column_stack((z_valid,)),
-        hovertemplate=(
-            "<b>Рельеф и глубины</b><br>"
-            "Lat: %{lat:.6f}<br>"
-            "Lon: %{lon:.6f}<br>"
-            "Высота / глубина: %{customdata[0]:.1f} м<extra></extra>"
-        ),
-        name="Рельеф и глубины",
+        hovertemplate=translate("builder.relief_hover", "ru"),
+        name=translate("builder.relief_trace", "ru"),
         showlegend=False,
     )
 
@@ -810,8 +817,12 @@ def _station_map_labels(stations: list[StationData], label_mode: str) -> list[st
     # Default to parsed site names.
     return [str(station.name) for station in stations]
 
-def create_empty_edi_map_figure(message: str = "Импортируйте .edi файлы", map_style: str = DEFAULT_BASEMAP_STYLE) -> go.Figure:
+def create_empty_edi_map_figure(
+    message: str = message_text("builder.import_edi_hint"),
+    map_style: str = DEFAULT_BASEMAP_STYLE,
+) -> go.Figure:
     basemap_style = normalize_basemap_style(map_style)
+    revision = f"empty-map-{time.time_ns()}"
     fig = go.Figure()
     # Keep map traces initialized before import with stable trace order.
     fig.add_trace(
@@ -822,7 +833,7 @@ def create_empty_edi_map_figure(message: str = "Импортируйте .edi ф
             fill="toself",
             fillcolor="rgba(60, 120, 216, 0.12)",
             line={"color": "rgba(60, 120, 216, 0.5)", "width": 1},
-            name="Контур покрытия",
+            name=translate("builder.map_outline", "ru"),
             legendgroup="stations",
             showlegend=False,
             hoverinfo="skip",
@@ -839,7 +850,8 @@ def create_empty_edi_map_figure(message: str = "Импортируйте .edi ф
     )
     fig.update_layout(
         template="plotly_white",
-        map={"style": basemap_style, "center": {"lat": 0, "lon": 0}, "zoom": 1},
+        map={"style": basemap_style, "center": {"lat": 0, "lon": 0}, "zoom": 1, "uirevision": revision},
+        uirevision=revision,
         margin={"l": 0, "r": 0, "t": 0, "b": 0},
         annotations=[
             {
@@ -855,10 +867,16 @@ def create_empty_edi_map_figure(message: str = "Импортируйте .edi ф
             }
         ],
     )
+    bindings = [{"path": ["data", 0, "name"], "key": "builder.map_outline"}]
+    if isinstance(message, MessageText):
+        bindings.append({"path": ["layout", "annotations", 0, "text"], **message.source})
+    bind_figure_text(fig, bindings)
     return fig
 
 
-def create_empty_mesh_slice_figure(title: str, message: str = "Нет данных") -> go.Figure:
+def create_empty_mesh_slice_figure(
+    title: str, message: str = message_text("builder.no_data"),
+) -> go.Figure:
     fig = go.Figure()
     fig.update_layout(
         template="plotly_white",
@@ -878,6 +896,8 @@ def create_empty_mesh_slice_figure(title: str, message: str = "Нет данны
             }
         ],
     )
+    if isinstance(message, MessageText):
+        bind_figure_text(fig, [{"path": ["layout", "annotations", 0, "text"], **message.source}])
     return fig
 
 
@@ -1033,7 +1053,7 @@ def create_edi_map_figure(
 ) -> go.Figure:
     basemap_style = normalize_basemap_style(map_style)
     if dataset is None or not dataset.stations:
-        return create_empty_edi_map_figure("Нет станций для отображения", map_style=basemap_style)
+        return create_empty_edi_map_figure(message_text("builder.map_no_stations"), map_style=basemap_style)
 
     all_stations = dataset.stations
     raw_lats = np.array([s.lat for s in all_stations], dtype=float)
@@ -1041,7 +1061,7 @@ def create_edi_map_figure(
     valid_mask = _valid_station_mask(raw_lats, raw_lons)
     stations = [station for station, keep in zip(all_stations, valid_mask) if keep]
     if not stations:
-        return create_empty_edi_map_figure("Нет валидных координат станций", map_style=basemap_style)
+        return create_empty_edi_map_figure(message_text("builder.map_no_coordinates"), map_style=basemap_style)
 
     lats = np.array([s.lat for s in stations], dtype=float)
     lons = np.array([s.lon for s in stations], dtype=float)
@@ -1176,10 +1196,16 @@ def create_edi_map_figure(
     )
 
     fig = go.Figure()
+    bindings = []
     if show_topography_raster:
         topography_trace = _topography_raster_trace(stations, topography_grid, core_model)
         if topography_trace is not None:
             fig.add_trace(topography_trace)
+            bindings.extend((
+                {"path": ["data", 0, "name"], "key": "builder.relief_trace"},
+                {"path": ["data", 0, "hovertemplate"], "key": "builder.relief_hover"},
+                {"path": ["data", 0, "marker", "colorbar", "title", "text"], "key": "builder.relief_colorbar"},
+            ))
 
     if topo_valid:
         fig.add_trace(
@@ -1190,11 +1216,12 @@ def create_edi_map_figure(
                 fill="toself",
                 fillcolor="rgba(80, 120, 96, 0.05)",
                 line={"color": "rgba(80, 120, 96, 0.6)", "width": 1},
-                name="Покрытие файла рельефа",
+                name=translate("builder.relief_extent", "ru"),
                 showlegend=True,
                 hoverinfo="skip",
             )
         )
+        bindings.append({"path": ["data", len(fig.data) - 1, "name"], "key": "builder.relief_extent"})
 
     if show_outer_model_outline and model_valid:
         fig.add_trace(
@@ -1203,11 +1230,12 @@ def create_edi_map_figure(
                 lon=model_lon,
                 mode="lines",
                 line={"color": "rgba(180, 83, 9, 0.85)", "width": 2},
-                name="Вся сетка модели",
+                name=translate("builder.map_model_extent", "ru"),
                 showlegend=True,
                 hoverinfo="skip",
             )
         )
+        bindings.append({"path": ["data", len(fig.data) - 1, "name"], "key": "builder.map_model_extent"})
 
     if core_valid:
         fig.add_trace(
@@ -1218,15 +1246,17 @@ def create_edi_map_figure(
                 fill="toself",
                 fillcolor="rgba(60, 120, 216, 0.10)",
                 line={"color": "rgba(60, 120, 216, 0.8)", "width": 2.5},
-                name="Ядро сетки модели",
+                name=translate("builder.map_core", "ru"),
                 showlegend=True,
                 hoverinfo="skip",
             )
         )
+        bindings.append({"path": ["data", len(fig.data) - 1, "name"], "key": "builder.map_core"})
 
     if isinstance(core_model, dict):
         _add_dhexa_map_layers(
             fig,
+            bindings,
             core_model=core_model,
             stations=stations,
             dhexa_plan=dhexa_plan,
@@ -1289,6 +1319,19 @@ def create_edi_map_figure(
             )
         )
 
+    hover = message("builder.map_station_hover", components="%{customdata[3]}")
+    hover_binding = hover
+    if all(label == "нет" for label in component_labels):
+        hover_binding = message("builder.map_station_hover", components=message("builder.no_components"))
+    elif "нет" in component_labels:
+        hover_binding = {"messages": [
+            message("builder.map_station_hover", components=message("builder.no_components"))
+            if label == "нет" else hover for label in component_labels
+        ]}
+    bindings.extend((
+        {"path": ["data", len(fig.data), "hovertemplate"], **hover_binding},
+        {"path": ["data", len(fig.data), "name"], "key": "builder.map_stations"},
+    ))
     fig.add_trace(
         go.Scattermap(
             lat=lats,
@@ -1311,19 +1354,7 @@ def create_edi_map_figure(
                     y_local_display,
                 )
             ),
-            hovertemplate=(
-                "<b>%{customdata[0]}</b><br>"
-                "ModEM X (С): %{customdata[7]:.1f} м<br>"
-                "ModEM Y (В): %{customdata[6]:.1f} м<br>"
-                "UTM E: %{customdata[4]:.1f} м<br>"
-                "UTM N: %{customdata[5]:.1f} м<br>"
-                "Шир: %{lat:.5f}<br>"
-                "Дол: %{lon:.5f}<br>"
-                "Частот: %{customdata[1]:.0f}<br>"
-                "Компонент: %{customdata[2]:.0f}<br>"
-                "Состав: %{customdata[3]}<extra></extra>"
-            ),
-            name="MT станции",
+            name=translate("builder.map_stations", "ru"),
             legendgroup="stations",
         )
     )
@@ -1335,12 +1366,16 @@ def create_edi_map_figure(
                 lon=[center_marker_lon],
                 mode="markers",
                 marker={"size": 9, "color": "#0f766e", "symbol": "circle", "opacity": 0.95},
-                name="\u0426\u0435\u043d\u0442\u0440 \u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442",
+                name=translate("builder.map_origin", "ru"),
                 legendgroup="center",
                 showlegend=True,
-                hovertemplate="<b>\u0426\u0435\u043d\u0442\u0440 \u043a\u043e\u043e\u0440\u0434\u0438\u043d\u0430\u0442</b><br>Lat: %{lat:.6f}<br>Lon: %{lon:.6f}<extra></extra>",
+                hovertemplate=translate("builder.map_origin_hover", "ru"),
             )
         )
+        bindings.extend((
+            {"path": ["data", len(fig.data) - 1, "name"], "key": "builder.map_origin"},
+            {"path": ["data", len(fig.data) - 1, "hovertemplate"], "key": "builder.map_origin_hover"},
+        ))
 
     if core_valid:
         for corner_label_trace in _build_corner_label_traces(core_lat, core_lon):
@@ -1359,5 +1394,7 @@ def create_edi_map_figure(
         uirevision=map_uirevision,
         legend={"x": 0.01, "y": 0.99, "bgcolor": "rgba(255,255,255,0.85)", "groupclick": "togglegroup"},
     )
+    bind_figure_text(fig, bindings)
+    localize_slice_figure(fig, "ru")
     return fig
 

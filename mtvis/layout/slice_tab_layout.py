@@ -78,7 +78,7 @@ def build_slice_tab_layout(clean_values, labels=None):
             # {"shown": None | "drawn" | "auto", "stale": bool} (create_heatmap_callback).
             dcc.Store(id="slice-build-state"),
             # Colour scale first, as in the «Цветовая шкала» section of «Визуализация».
-            _section_title("Цветовая шкала"),
+            _section_title(html.Span("Цветовая шкала", id="slice-colors-title")),
             dmc.Group(
                 [
                     dmc.Select(
@@ -103,7 +103,7 @@ def build_slice_tab_layout(clean_values, labels=None):
             ),
             html.Div(
                 [
-                    _field_caption("Узлы палитры"),
+                    _field_caption(html.Span("Узлы палитры", id="slice-palette-nodes-caption")),
                     dcc.Graph(
                         id="colorbar-editor",
                         style={"height": "60px", "width": "100%"},
@@ -148,7 +148,7 @@ def build_slice_tab_layout(clean_values, labels=None):
                 ],
             ),
             dmc.Divider(),
-            _section_title("Масштаб разреза"),
+            _section_title(html.Span("Масштаб разреза", id="slice-scale-title")),
             dmc.Grid(
                 [
                     dmc.GridCol(
@@ -170,14 +170,16 @@ def build_slice_tab_layout(clean_values, labels=None):
                             label=dmc.Group(
                                 [
                                     html.Span(
-                                        _label("slice_vertical_exaggeration", "Vertical exaggeration")
+                                        _label("slice_vertical_exaggeration", "Vertical exaggeration"),
+                                        id="slice-vertical-exaggeration-label",
                                     ),
                                     _help_icon(
-                                        "Во сколько раз вертикальный масштаб крупнее "
+                                        html.Span("Во сколько раз вертикальный масштаб крупнее "
                                         "горизонтального: 1 — без искажения, 5 — глубины "
                                         "растянуты в 5 раз. Рисунок подстраивается под "
                                         "пропорции разреза. Пустое поле — разрез "
-                                        "растягивается на всю панель без сохранения пропорций."
+                                        "растягивается на всю панель без сохранения пропорций.",
+                                        id="slice-vertical-exaggeration-help")
                                     ),
                                 ],
                                 gap=4,
@@ -199,14 +201,15 @@ def build_slice_tab_layout(clean_values, labels=None):
                             id="slice-section-height",
                             label=dmc.Group(
                                 [
-                                    html.Span("Высота разреза, px"),
+                                    html.Span("Высота разреза, px", id="slice-section-height-label"),
                                     _help_icon(
-                                        "Высота самого разреза, без подписей и шкалы. "
+                                        html.Span("Высота самого разреза, без подписей и шкалы. "
                                         "Ширина следует из длины профиля. При одинаковой "
                                         "глубине, растяжении по вертикали и высоте "
                                         "разрезы по разным профилям получают один масштаб "
                                         "и одинаковые шрифты, и их удобно сводить в один "
-                                        "рисунок. Пустое поле — вписать разрез в окно."
+                                        "рисунок. Пустое поле — вписать разрез в окно.",
+                                        id="slice-section-height-help")
                                     ),
                                 ],
                                 gap=4,
@@ -236,7 +239,7 @@ def build_slice_tab_layout(clean_values, labels=None):
                 gutter="md",
             ),
             dmc.Divider(),
-            _section_title("Оформление"),
+            _section_title(html.Span("Оформление", id="slice-appearance-title")),
             dmc.Grid(
                 [
                     dmc.GridCol(
@@ -283,11 +286,12 @@ def build_slice_tab_layout(clean_values, labels=None):
                             id="slice-colorbar-length",
                             label=dmc.Group(
                                 [
-                                    html.Span("Длина шкалы, %"),
+                                    html.Span("Длина шкалы, %", id="slice-colorbar-length-label"),
                                     _help_icon(
-                                        "Доля высоты разреза, если шкала справа, "
+                                        html.Span("Доля высоты разреза, если шкала справа, "
                                         "или его ширины, если шкала сверху. "
-                                        "Не короче 80 и не длиннее 600 px."
+                                        "Не короче 80 и не длиннее 600 px.",
+                                        id="slice-colorbar-length-help")
                                     ),
                                 ],
                                 gap=4,
@@ -306,7 +310,7 @@ def build_slice_tab_layout(clean_values, labels=None):
                     dmc.GridCol(
                         html.Div(
                             [
-                                _field_caption("Шкала и легенда"),
+                                _field_caption(html.Span("Шкала и легенда", id="slice-legend-caption")),
                                 dmc.SegmentedControl(
                                     id="slice-legend-layout",
                                     value=SLICE_LEGEND_LAYOUT_DEFAULT,
@@ -352,13 +356,13 @@ def build_slice_tab_layout(clean_values, labels=None):
                 gutter="md",
             ),
             dmc.Divider(),
-            _section_title("Дополнительно"),
+            _section_title(html.Span("Дополнительно", id="slice-advanced-title")),
             # Shown only for FEMTIC tetra/DHexa models (see analysis_callbacks).
             html.Div(
                 id="slice-raster-settings",
                 style={"display": "none"},
                 children=[
-                    _field_caption("Разрешение растра, px"),
+                    _field_caption(html.Span("Разрешение растра, px", id="slice-raster-caption")),
                     dmc.Grid(
                         [
                             dmc.GridCol(
@@ -395,6 +399,7 @@ def build_slice_tab_layout(clean_values, labels=None):
                     dmc.Text(
                         "Чем больше, тем детальнее разрез и дольше расчет. "
                         f"По умолчанию {SLICE_RASTER_DEFAULT_SIZE[0]} × {SLICE_RASTER_DEFAULT_SIZE[1]}.",
+                        id="slice-raster-help",
                         size="xs",
                         c="dimmed",
                         mt=4,
@@ -403,7 +408,7 @@ def build_slice_tab_layout(clean_values, labels=None):
             ),
             html.Div(
                 [
-                    _field_caption("Кривая ρ(z) под пунктом МТЗ"),
+                    _field_caption(html.Span("Кривая ρ(z) под пунктом МТЗ", id="slice-depth-curve-caption")),
                     dmc.Group(
                         [
                             dmc.Select(

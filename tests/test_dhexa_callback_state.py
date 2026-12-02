@@ -1,6 +1,7 @@
 import pytest
 
 from mtvis.app import app
+from mtvis.i18n import translate
 from mtvis.io_parsers import project_stations_to_model_xy_m
 from mtvis.model_building_helpers import _recommend_ws_parameters, stations_to_store_payload
 from mtvis.mt_data_structures import Component, ComponentData, FrequencyData, StationData
@@ -81,7 +82,7 @@ def _run_automatic_plan_chain(payload, meta, parameters, *, rho, period_max):
     )
     automatic = _callback_function("dhexa-plan-store.data")(
         reference, payload, reference["vertical_first"], reference["vertical_blocks"]
-    )
+    )[0]
     active = _callback_function("dhexa-active-plan-store.data")(
         "automatic", automatic, [], 0.0, 0.0, 0.0, 0.0
     )[0]
@@ -120,12 +121,15 @@ def _post_slice_update(client, payload, plan, active_tab, changed_properties):
     )
 
 
-def _component_text(value):
+def _component_text(value, locale="ru"):
     if isinstance(value, str):
         return value
     if isinstance(value, (list, tuple)):
-        return " ".join(_component_text(item) for item in value)
-    return _component_text(getattr(value, "children", None)) if value is not None else ""
+        return " ".join(_component_text(item, locale) for item in value)
+    props = getattr(value, "to_plotly_json", lambda: {})().get("props", {})
+    if "data-i18n-presentation" in props:
+        return props["data-i18n-presentation"][locale][0]
+    return _component_text(props.get("children"), locale) if value is not None else ""
 
 
 def _regular_preview(nx=223, ny=98):
@@ -202,9 +206,16 @@ def test_live_dhexa_plan_change_redraws_slices_without_tab_switch(
 
     assert old_slices.status_code == 200
     assert live_slices.status_code == 200
-    assert live_slices.data != old_slices.data
     assert switched_slices.status_code == 200
-    assert switched_slices.get_json()["response"] == live_slices.get_json()["response"]
+    old, live, switched = (
+        response.get_json()["response"] for response in (old_slices, live_slices, switched_slices)
+    )
+    for result in (old, live, switched):
+        for component_id, props in result.items():
+            if component_id.endswith("-graph"):
+                assert props["figure"]["layout"].pop("uirevision").startswith("mesh-slices-")
+    assert live != old
+    assert switched == live
 
 
 def test_regular_ignores_dhexa_only_slice_update():
@@ -387,7 +398,7 @@ def test_summary_estimate_follows_automatic_and_manual_active_plan():
     summary = _callback_function("dhexa-active-plan-store.data")
 
     automatic_text = _component_text(
-        summary("automatic", automatic, [], 0.0, 0.0, 0.0, 0.0)[1]
+        summary("automatic", automatic, [], 0.0, 0.0, 0.0, 0.0)[1], locale="en",
     )
     assert (
         f"Rough D-Hexa global total estimate: "
@@ -413,7 +424,7 @@ def test_summary_estimate_follows_automatic_and_manual_active_plan():
         cuboids["center_z_km"],
         cuboids["rotation_deg"],
     )
-    manual_text = _component_text(manual_summary)
+    manual_text = _component_text(manual_summary, locale="en")
     assert manual["metrics"]["estimated_global_total_cells"] != active["metrics"][
         "estimated_global_total_cells"
     ]
@@ -425,7 +436,7 @@ def test_summary_estimate_follows_automatic_and_manual_active_plan():
 
 def test_generated_total_is_current_only_for_the_same_plan_and_obs_state(monkeypatch):
     from test_branch_data_ownership import (
-        _export, _install_source, _invoke, _prepare_values, _recommend_and_plan,
+        _export, _install_source, _dhexa_status, _invoke, _prepare_values, _recommend_and_plan,
     )
     _install_source(monkeypatch)
     values = _prepare_values()
@@ -443,26 +454,26 @@ def test_generated_total_is_current_only_for_the_same_plan_and_obs_state(monkeyp
     changed_regular_preview = _regular_preview(nx=224)
     regular_info = _callback_function("femtic-total-cells-info.children")(regular_preview)[8]
     values["ws-preview-model-store"] = regular_preview
-    current = _invoke("update_dhexa_actual_metrics", values)
+    current = _dhexa_status(values)
     values["ws-preview-model-store"] = changed_regular_preview
-    changed_regular = _invoke("update_dhexa_actual_metrics", values)
+    changed_regular = _dhexa_status(values)
     values["ws-preview-model-store"] = regular_preview
     values["dhexa-active-plan-store"] = new_plan
-    changed_plan = _invoke("update_dhexa_actual_metrics", values)
+    changed_plan = _dhexa_status(values)
     values["dhexa-active-plan-store"] = old_plan
     values["obs-site-enabled"] = False
-    changed_obs = _invoke("update_dhexa_actual_metrics", values)
+    changed_obs = _dhexa_status(values)
 
     assert "Current Regular FEMTIC mesh total: 1,376,802 elements" in current
     assert "earth 1,048,992 + air 327,810" in current
-    assert "D-Hexa is 80.6% smaller than current Regular FEMTIC mesh" in current
-    assert "Current Regular FEMTIC mesh" in _component_text(regular_info)
+    assert "D-Hexa has 80.6% fewer elements" in current
+    assert translate("regular.current_femtic_mesh", "ru") in _component_text(regular_info)
     assert "1 376 802" in _component_text(regular_info)
-    assert "global + obs-site" in current
+    assert "global refinement + obs_site" in current
     assert "766,458" not in current
     assert changed_regular != current
     assert "Current Regular FEMTIC mesh total: 1,382,976 elements" in changed_regular
-    assert "D-Hexa is 80.7% smaller than current Regular FEMTIC mesh" in changed_regular
+    assert "D-Hexa has 80.7% fewer elements" in changed_regular
     assert "Previous generated D-Hexa" not in changed_regular
     assert "stale" not in changed_regular
     assert generated["plan"] == old_plan
@@ -554,15 +565,15 @@ def test_dhexa_summary_names_the_internal_reference_unambiguously():
         "warnings": [],
     }
 
-    text = _component_text(_dhexa_plan_summary(plan, 267_360, 766_458))
-    assert "characteristic station spacing" in text
-    assert "Automatic D-Hexa core/background target" in text
+    text = _component_text(_dhexa_plan_summary(plan, 267_360, 766_458), locale="en")
+    assert "Characteristic station spacing" in text
+    assert "Automatic D-Hexa core/background edge target" in text
     assert "temporary spacing heuristic" not in text
     assert "Internal D-Hexa reference envelope: 100 earth cells" in text
     assert "Internal D-Hexa reference envelope total: 766,458 elements" in text
     assert "Actual generated D-Hexa total: 267,360 elements" in text
     assert "Rough D-Hexa global total estimate: 80" in text
-    assert "air included; obs-site and residual balancing excluded" in text
+    assert "air included, obs_site and residual balancing excluded" in text
     assert "%" not in text
     assert "Reference Regular" not in text
     assert "Current Regular" not in text

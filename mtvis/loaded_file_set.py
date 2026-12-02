@@ -14,6 +14,8 @@ import numpy as np
 from dash import html
 
 from mtvis.station_matching import match_station_pairs_by_xy
+from mtvis.i18n import MessageText, join_messages, message, render_message
+from mtvis.visualization_i18n import bound_text
 
 DATA_SLOTS = ("obs", "mod")
 _SLOT_TITLES = {"grid": "Модель", "obs": "Наблюденные данные", "mod": "Модельные данные"}
@@ -167,21 +169,18 @@ def _iteration_tokens(names: list[str]) -> list[tuple[int, str]]:
 # --- Warnings -----------------------------------------------------------------------
 
 
-def file_set_warnings(state: dict[str, Any]) -> list[str]:
+def file_set_warnings(
+    state: dict[str, Any], *, as_messages: bool = False,
+) -> list[str] | list[dict[str, Any]]:
     grid = state.get("cache_dataset")
     obs = state.get("obs_data")
     mod = state.get("model_data")
     file_info = state.get("file_info") or {}
-    warnings: list[str] = []
+    warnings: list[dict] = []
 
     stale = [slot for slot in DATA_SLOTS if slot in (state.get("data_from_other_grid") or ())]
     if stale:
-        what = {
-            ("obs",): "Наблюденные данные",
-            ("mod",): "Модельные данные",
-            ("obs", "mod"): "Наблюденные и модельные данные",
-        }[tuple(stale)]
-        warnings.append(f"{what} остались от модели другого размера")
+        warnings.append(message("vis.files.stale", what=message("vis.files.stale." + "_".join(stale))))
 
     if grid is not None:
         for slot, dataset in (("obs", obs), ("mod", mod)):
@@ -190,8 +189,9 @@ def file_set_warnings(state: dict[str, Any]) -> list[str]:
             outside, total = _stations_outside_grid(grid, dataset)
             if outside:
                 warnings.append(
-                    f"Вне модели (по горизонтали): {_number(outside)} из "
-                    f"{_of_count(total, 'пункта', 'пунктов')} {_SLOT_NAMES_GENITIVE[slot]}"
+                    message("vis.files.outside", outside=_number(outside),
+                            total=_count_message(total, "of_stations"),
+                            source=message(f"vis.files.source.{slot}"))
                 )
 
     if obs is not None and mod is not None and obs.stations and mod.stations:
@@ -201,22 +201,21 @@ def file_set_warnings(state: dict[str, Any]) -> list[str]:
         common = _common_period_count(obs_periods, mod_periods)
         if not (obs_periods.size == mod_periods.size == common):
             warnings.append(
-                "Периоды наблюденных и модельных данных различаются: "
-                f"{_number(obs_periods.size)} и {_number(mod_periods.size)}, общих {_number(common)}"
+                message("vis.files.period_mismatch", observed=_number(obs_periods.size),
+                        modelled=_number(mod_periods.size), common=_number(common))
             )
 
     if mod is not None and mod.stations and _is_femtic_csv(mod):
         if obs is None or not obs.stations:
             warnings.append(
-                "Модельные данные FEMTIC без координат: загрузите наблюденные данные (observe.dat)"
+                message("vis.files.femtic_without_obs")
             )
         else:
             missing = int(np.count_nonzero(~np.isfinite(_station_xy(mod)).all(axis=1)))
             if missing:
                 warnings.append(
-                    f"Модельные данные FEMTIC: у {_number(missing)} из "
-                    f"{_of_count(len(mod.stations), 'пункта', 'пунктов')} нет координат "
-                    "(нет таких имен в наблюденных данных)"
+                    message("vis.files.missing_coordinates", missing=_number(missing),
+                            total=_count_message(len(mod.stations), "of_stations"))
                 )
 
     axis_orders = {
@@ -225,13 +224,13 @@ def file_set_warnings(state: dict[str, Any]) -> list[str]:
         if (info := file_info.get(slot)) and info.get("axis_order")
     }
     if len(set(axis_orders.values())) > 1:
-        warnings.append(
-            "Направление оси X различается: "
-            + ", ".join(
-                f"{_SLOT_NAMES_LOWER[slot]} — {_AXIS_X_DIRECTION.get(order, order)}"
-                for slot, order in axis_orders.items()
-            )
-        )
+        details = []
+        for slot, order in axis_orders.items():
+            if details:
+                details.append(", ")
+            details.extend([message(f"vis.files.lower.{slot}"), " — ",
+                            message(f"vis.files.axis.{order}") if order in _AXIS_X_DIRECTION else order])
+        warnings.append(message("vis.files.axis_mismatch", details=details))
 
     iterations = {
         slot: tokens
@@ -239,14 +238,14 @@ def file_set_warnings(state: dict[str, Any]) -> list[str]:
         if (info := file_info.get(slot)) and (tokens := _iteration_tokens(info.get("names") or []))
     }
     if len({number for tokens in iterations.values() for number, _token in tokens}) > 1:
-        warnings.append(
-            "Номера итераций в именах файлов различаются: "
-            + ", ".join(
-                f"{_SLOT_NAMES_LOWER[slot]} — " + ", ".join(token for _value, token in tokens)
-                for slot, tokens in iterations.items()
-            )
-        )
-    return warnings
+        details = []
+        for slot, tokens in iterations.items():
+            if details:
+                details.append(", ")
+            details.extend([message(f"vis.files.lower.{slot}"), " — ",
+                            ", ".join(token for _value, token in tokens)])
+        warnings.append(message("vis.files.iteration_mismatch", details=details))
+    return warnings if as_messages else [render_message(value, "ru") for value in warnings]
 
 
 def _stations_outside_grid(grid, dataset) -> tuple[int, int]:
@@ -263,96 +262,111 @@ def _stations_outside_grid(grid, dataset) -> tuple[int, int]:
     return int(np.count_nonzero(~inside)), int(xy.shape[0])
 
 
-def _station_pair_warning(obs, mod) -> list[str]:
+def _station_pair_warning(obs, mod) -> list[dict]:
     pairs = len(match_station_pairs_by_xy(mod.stations, obs.stations).pairs)
     n_obs, n_mod = len(obs.stations), len(mod.stations)
     if pairs >= max(n_obs, n_mod):
         return []
-    verb = _plural(pairs, "совпадает", "совпадают", "совпадают")
+    verb = message("vis.files.match_verb", count=pairs)
     if n_obs == n_mod:
-        return [f"По координатам {verb} {_number(pairs)} из {_of_count(n_obs, 'пункта', 'пунктов')}"]
+        return [message("vis.files.pairs_equal", verb=verb, pairs=_number(pairs),
+                        total=_count_message(n_obs, "of_stations"))]
     return [
-        f"По координатам {verb} {_count(pairs, 'пункт', 'пункта', 'пунктов')} из "
-        f"{_number(n_mod)} {_plural(n_mod, 'модельного', 'модельных', 'модельных')} и "
-        f"{_number(n_obs)} {_plural(n_obs, 'наблюденного', 'наблюденных', 'наблюденных')}"
+        message("vis.files.pairs_different", verb=verb, pairs=_count_message(pairs, "stations"),
+                modelled=_count_message(n_mod, "modelled"), observed=_count_message(n_obs, "observed"))
     ]
 
 
 # --- Panel --------------------------------------------------------------------------
 
 
-def _grid_details(grid) -> str:
-    cells = _count(grid.GetNumberOfCells(), "ячейка", "ячейки", "ячеек")
+def _count_message(count, noun):
+    return message(f"vis.files.count.{noun}", count=int(count), number=_number(count))
+
+
+def _grid_details(grid):
+    cells = _count_message(grid.GetNumberOfCells(), "cells")
     if grid.IsA("vtkRectilinearGrid"):
         nx, ny, nz = (max(n - 1, 0) for n in grid.GetDimensions())
-        return f"{cells} · сетка {nx}×{ny}×{nz}"
+        return message("vis.files.grid", cells=cells, nx=nx, ny=ny, nz=nz)
     types = set(_distinct_cell_types(grid))
     if types == {_VTK_TETRA}:
-        kind = "тетраэдры"
+        kind = "tetra"
     elif types and types <= _VTK_HEXAHEDRON_TYPES:
-        kind = "гексаэдры"
+        kind = "hexa"
     else:
-        kind = "смешанные ячейки"
-    return f"{cells} · {kind}, {_count(grid.GetNumberOfPoints(), 'узел', 'узла', 'узлов')}"
+        kind = "mixed"
+    return message("vis.files.unstructured", cells=cells, kind=message(f"vis.files.{kind}"),
+                   nodes=_count_message(grid.GetNumberOfPoints(), "nodes"))
 
 
-def _data_details(dataset, n_files: int) -> str:
+def _data_details(dataset, n_files: int):
     parts = []
     if _is_femtic_csv(dataset):
-        parts.append(f"FEMTIC CSV, {_count(n_files, 'файл', 'файла', 'файлов')}")
-    parts.append(_count(len(dataset.stations), "пункт", "пункта", "пунктов"))
-    parts.append(_count(_unique_log_periods(dataset).size, "период", "периода", "периодов"))
-    return " · ".join(parts)
+        parts.extend(["FEMTIC CSV, ", _count_message(n_files, "files"), " · "])
+    parts.extend([_count_message(len(dataset.stations), "stations"), " · ",
+                  _count_message(_unique_log_periods(dataset).size, "periods")])
+    return parts
 
 
-def _names_text(names: list[str]) -> str:
-    shown = ", ".join(names[:_MAX_LISTED_NAMES])
+def _names_text(names: list[str]):
+    shown = join_messages(names[:_MAX_LISTED_NAMES], ", ")
     rest = len(names) - _MAX_LISTED_NAMES
-    return f"{shown} и еще {rest}" if rest > 0 else shown
+    return message("vis.files.more_names", shown=shown, rest=rest) if rest > 0 else shown
 
 
-def _slot_row(slot: str, state: dict[str, Any]) -> list:
+def _slot_row(slot: str, state: dict[str, Any], locale: str) -> list:
     data = state.get(_SLOT_DATA_KEYS[slot])
     info = (state.get("file_info") or {}).get(slot)
-    title = html.Span(_SLOT_TITLES[slot], style={"fontWeight": 500})
+    title = bound_text(message({"grid": "vis.model", "obs": "vis.observed", "mod": "vis.modelled"}[slot]),
+                       f"files-{slot}-title", locale=locale, style={"fontWeight": 500})
     if data is None or info is None:
-        return [html.Div([title, html.Span(f" — {_NOT_LOADED[slot]}", style={"color": "#6b7280"})])]
+        return [html.Div([title, bound_text(message(f"vis.files.not_loaded.{slot}"),
+                                           f"files-{slot}-empty", locale=locale, style={"color": "#6b7280"})])]
 
     names = list(info.get("names") or [])
     modified = info.get("modified")
     header = [title]
     if modified:
         header.append(
-            html.Span(
+            bound_text(
                 datetime.fromtimestamp(modified).strftime("%d.%m.%Y %H:%M"),
-                title="Дата изменения файла",
+                f"files-{slot}-modified",
+                locale=locale,
+                title=message("vis.files.modified"),
                 style=_MUTED_STYLE,
             )
         )
     details = _grid_details(data) if slot == "grid" else _data_details(data, len(names))
-    size_line = [_file_size(int(info.get("size_bytes") or 0))]
+    size = int(info.get("size_bytes") or 0)
+    size_line = [message("vis.files.size_mb", value=f"{size / (1024 * 1024):.1f}".replace(".", ","))
+                 if size >= 1024 * 1024 else message("vis.files.size_kb", value=max(1, round(size / 1024)))]
     if info.get("axis_order"):
-        size_line.append(f"оси: X — {_AXIS_X_DIRECTION.get(info['axis_order'], info['axis_order'])}")
+        order = info["axis_order"]
+        size_line.extend([" · ", message("vis.files.file_axis", direction=message(f"vis.files.axis.{order}")
+                                        if order in _AXIS_X_DIRECTION else order)])
 
     rows = [
         html.Div(header, style={"display": "flex", "justifyContent": "space-between", "gap": "8px"}),
-        html.Div(_names_text(names), style=_WRAP_STYLE),
+        html.Div(bound_text(_names_text(names), f"files-{slot}-names", locale=locale,
+                            defer=any(isinstance(name, MessageText) for name in names)),
+                 style=_WRAP_STYLE),
     ]
     if info.get("folder"):
         rows.append(html.Div(info["folder"], style={**_MUTED_STYLE, **_WRAP_STYLE}))
-    rows.append(html.Div(details, style=_MUTED_STYLE))
-    rows.append(html.Div(" · ".join(size_line), style=_MUTED_STYLE))
+    rows.append(html.Div(bound_text(details, f"files-{slot}-details", locale=locale), style=_MUTED_STYLE))
+    rows.append(html.Div(bound_text(size_line, f"files-{slot}-size", locale=locale), style=_MUTED_STYLE))
     return rows
 
 
-def build_file_set_panel(state: dict[str, Any] | None) -> list:
+def build_file_set_panel(state: dict[str, Any] | None, locale: str = "ru") -> list:
     """Children of the file-set box: three rows, then the red warnings."""
     state = state or {}
     children: list = []
     for slot in ("grid", "obs", "mod"):
         if children:
             children.append(html.Div(style=_SEPARATOR_STYLE))
-        children.extend(_slot_row(slot, state))
+        children.extend(_slot_row(slot, state, locale))
         if slot == "obs":
             metadata = state.get("station_metadata")
             count = len(metadata.records) if metadata else 0
@@ -362,23 +376,25 @@ def build_file_set_panel(state: dict[str, Any] | None) -> list:
                 continue
             named_points = len({row["station_index"] for row in metadata.records.values()
                                 if row["site_name"]}) if metadata else 0
-            summary = (
-                f"{_count(named_points, 'пункт', 'пункта', 'пунктов')}, применены"
-                if named_points else ("нет подтверждённых имён" if count else "не загружены")
-            )
+            summary = (message("vis.files.names_applied", points=_count_message(named_points, "stations"))
+                       if named_points else message("vis.files.names_unconfirmed" if count else "vis.files.names_empty"))
             if named_points and observed is not None and named_points < len(observed.stations):
-                summary += f" (из {len(observed.stations)})"
-            children.append(html.Div(f"Имена пунктов МТЗ — {summary}", style=_MUTED_STYLE))
+                summary = [summary, message("vis.files.names_total", total=len(observed.stations))]
+            children.append(html.Div(bound_text(message("vis.files.names_summary", summary=summary),
+                                                "files-station-names", locale=locale), style=_MUTED_STYLE))
             issues = list(metadata.issues) if metadata else []
             if state.get("station_metadata_error"):
                 issues.insert(0, state["station_metadata_error"])
             if issues:
                 children.append(html.Div(
-                    "; ".join(issues[:3]) + (f"; ещё {len(issues) - 3}" if len(issues) > 3 else ""),
-                    title="\n".join(issues), style={**_WARNING_STYLE, "overflowWrap": "anywhere"},
+                    bound_text([join_messages(issues[:3], "; "), message("vis.files.more_issues", rest=len(issues) - 3)
+                                if len(issues) > 3 else ""], "files-name-issues", defer=True,
+                               title=join_messages(issues)),
+                    style={**_WARNING_STYLE, "overflowWrap": "anywhere"},
                 ))
-    warnings = file_set_warnings(state)
+    warnings = file_set_warnings(state, as_messages=True)
     if warnings:
         children.append(html.Div(style=_SEPARATOR_STYLE))
-        children.extend(html.Div(text, style=_WARNING_STYLE) for text in warnings)
+        children.extend(html.Div(bound_text(text, f"files-warning-{index}", locale=locale), style=_WARNING_STYLE)
+                        for index, text in enumerate(warnings))
     return children

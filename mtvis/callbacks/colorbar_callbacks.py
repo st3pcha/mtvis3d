@@ -4,6 +4,7 @@ import dash
 from dash import Input, Output, State, no_update
 
 from mtvis import plotly_views
+from mtvis.i18n import translate
 
 
 MIN_COLOR_INPUT_VALUE = 1.0e-12
@@ -35,20 +36,36 @@ def effective_color_range(val_min, val_max, auto_range):
     return [low, high]
 
 
-def auto_placeholders(auto_range):
+def auto_placeholders(auto_range, locale="ru"):
     if not auto_range:
-        return "авто", "авто"
-    return f"авто: {auto_range[0]:g}", f"авто: {auto_range[1]:g}"
+        return (translate("auto_value", locale),) * 2
+    return tuple(translate("sections.auto_limit", locale, value=f"{value:g}") for value in auto_range)
 
 
 def register_colorbar_callbacks(app, logger):
+    @app.callback(
+        Output("slice-value-min", "placeholder"),
+        Output("slice-value-max", "placeholder"),
+        Input("slice-auto-color-range", "data"),
+        Input("ui-language", "value"),
+    )
+    def localize_slice_placeholders(auto_range, locale):
+        return auto_placeholders(auto_range, locale)
+
+    @app.callback(
+        Output("value-min", "placeholder"),
+        Output("value-max", "placeholder"),
+        Input("color-auto-range", "data"),
+        Input("ui-language", "value"),
+    )
+    def localize_visualization_placeholders(auto_range, locale):
+        return auto_placeholders(auto_range, locale)
+
     @app.callback(
         [
             Output("color-range-slider", "value"),
             Output("color-range-slider", "min", allow_duplicate=True),
             Output("color-range-slider", "max", allow_duplicate=True),
-            Output("value-min", "placeholder"),
-            Output("value-max", "placeholder"),
         ],
         [
             Input("value-min", "value"),
@@ -59,7 +76,6 @@ def register_colorbar_callbacks(app, logger):
         prevent_initial_call=True,
     )
     def sync_color_range(val_min, val_max, auto_range, current_range):
-        placeholders = auto_placeholders(auto_range)
         try:
             next_range = effective_color_range(val_min, val_max, auto_range)
         except (TypeError, ValueError) as exc:
@@ -68,8 +84,8 @@ def register_colorbar_callbacks(app, logger):
         # Invalid pair: the 3D view keeps the last valid range. An unchanged range
         # is not resent, so that the 3D view is not rendered again.
         if next_range is None or next_range == current_range:
-            return (no_update, no_update, no_update, *placeholders)
-        return (next_range, next_range[0], next_range[1], *placeholders)
+            return no_update, no_update, no_update
+        return next_range, next_range[0], next_range[1]
 
     # «2D срезы» and «Визуализация» get the same colour-node editor.
     register_node_editor(
