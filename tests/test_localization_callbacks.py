@@ -6,8 +6,9 @@ from types import SimpleNamespace
 from plotly.utils import PlotlyJSONEncoder
 import pytest
 
-from mtvis.callbacks.localization_callbacks import CHOICE_LABELS, TEXT_LABELS
+from mtvis.callbacks.localization_callbacks import CHOICE_LABELS, LABEL_PROPS, TEXT_LABELS
 from mtvis.i18n import resolve_locale, translate
+from mtvis.layout.main_layout import DHEXA_TABLE_COLUMNS, dhexa_table_columns
 from test_main_layout import _find_component_by_id
 from test_visualization_loading import _LoadApp
 from test_visualization_loading import OBS_TEXT
@@ -30,6 +31,8 @@ def _expected_payload(locale):
             {"label": translate(key, resolve_locale(locale)), "value": value}
             for value, key in choices
         ]
+    for table_id in DHEXA_TABLE_COLUMNS:
+        payload[table_id] = {"columns": dhexa_table_columns(table_id, locale)}
     return payload
 
 
@@ -59,7 +62,7 @@ def test_selector_and_registered_outputs_are_text_only(application):
     for component_id, props in _expected_payload("ru").items():
         component = _find_component_by_id(app.layout, component_id)
         for prop, text in props.items():
-            assert prop in ("children", "label", "placeholder", "description", "data", "options")
+            assert prop in ("children", "label", "placeholder", "description", "data", "options", "columns")
             assert getattr(component, prop) == text
             assert owners[component_id, prop] == 1
             # There is no downstream route from translated properties to scientific work.
@@ -172,8 +175,7 @@ def test_independent_clients_and_repeated_roundtrip(application):
                            (clients[0], "en"), (clients[0], "ru")]:
         response = client.post("/_dash-update-component", json={
             "output": key,
-            "outputs": ([{"id": cid, "property": prop} for cid, prop, _ in TEXT_LABELS]
-                        + [{"id": cid, "property": prop} for cid, prop, _ in CHOICE_LABELS]),
+            "outputs": [{"id": cid, "property": prop} for cid, prop in LABEL_PROPS],
             "inputs": [{"id": "ui-language", "property": "value", "value": locale}],
             "state": [], "changedPropIds": ["ui-language.value"],
         })

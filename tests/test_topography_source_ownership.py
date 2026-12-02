@@ -11,7 +11,7 @@ from pyproj import Transformer
 from mtvis import io_parsers
 from mtvis.callbacks import model_building_callbacks as callbacks
 from test_branch_data_ownership import (
-    _export, _install_source, _invoke, _named, _prepare_values,
+    _export, _install_source, _dhexa_status, _invoke, _named, _prepare_values,
     _recommend_and_plan, _replace_cell, app,
 )
 from test_branch_physics_ownership import _preview
@@ -132,7 +132,7 @@ def test_import_parses_native_source_once_and_decimation_edits_do_not_reimport(m
     _replace_cell(monkeypatch, _named('import_topography_xyz_callback')['callback'].__wrapped__,
                   'read_topography_xyz_content', parse)
     monkeypatch.setattr(io_parsers, '_decimate_regular_grid', decimate)
-    source, meta, _, enabled = _invoke('import_topography_xyz_callback', values)
+    source, meta, _, enabled, _ = _invoke('import_topography_xyz_callback', values)
     assert enabled is True and len(calls) == 1 and calls[0]['source_only'] is True
     assert not decimations
     assert (meta['ny'], meta['nx']) == (5, 7)
@@ -218,7 +218,7 @@ def test_source_processed_hashes_coverage_origin_and_dhexa_freshness(monkeypatch
     _recommend_and_plan(values)
     files, result = _export('dhexa', values, monkeypatch)
     values['dhexa-generated-metrics-store'] = result[2]
-    assert 'stale' not in _invoke('update_dhexa_actual_metrics', values)
+    assert 'stale' not in _dhexa_status(values)
     provenance = result[2]['topography_provenance']
     assert provenance['source_sha256'] == source['meta']['source_sha256']
     preview = _preview(values)
@@ -226,16 +226,16 @@ def test_source_processed_hashes_coverage_origin_and_dhexa_freshness(monkeypatch
     coverage, _ = _invoke('update_topography_coverage_for_current_model', values)
     assert 'model_x_min' in coverage and 'covers_model_extent' in coverage
     values['topography-meta-store'] = coverage
-    assert source == original and 'stale' not in _invoke('update_dhexa_actual_metrics', values)
+    assert source == original and 'stale' not in _dhexa_status(values)
     values['dhexa-origin-easting'] += 1000
-    assert 'stale' in _invoke('update_dhexa_actual_metrics', values)
+    assert 'stale' in _dhexa_status(values)
     _recommend_and_plan(values)
     moved, result = _export('dhexa', values, monkeypatch)
     assert moved['topo.xyz'] != files['topo.xyz']
     assert result[2]['topography_provenance'] == provenance and source == original
     values['dhexa-generated-metrics-store'] = result[2]
     values['dhexa-topography-decimation'] = 1
-    assert 'stale' in _invoke('update_dhexa_actual_metrics', values)
+    assert 'stale' in _dhexa_status(values)
     _regular(values)
     changed, result = _export('dhexa', values, monkeypatch)
     assert result[2]['topography_provenance']['content_sha256'] != provenance['content_sha256']
@@ -244,16 +244,16 @@ def test_source_processed_hashes_coverage_origin_and_dhexa_freshness(monkeypatch
     executable.write_bytes(b'fingerprint only')
     assert callbacks._dhexa_geometry_fingerprint(moved, executable) != callbacks._dhexa_geometry_fingerprint(changed, executable)
     values['dhexa-generated-metrics-store'] = result[2]
-    assert 'stale' not in _invoke('update_dhexa_actual_metrics', values)
+    assert 'stale' not in _dhexa_status(values)
     _load(values, _text(True).replace('92.0 24.0 100', '92.0 24.0 101'), factor=1)
     assert values['source-topography-meta-store']['source_sha256'] != provenance['source_sha256']
-    assert 'stale' in _invoke('update_dhexa_actual_metrics', values)
+    assert 'stale' in _dhexa_status(values)
     values['dhexa-use-topography-checkbox'] = False
     _, off = _export('dhexa', values, monkeypatch)
     values['dhexa-generated-metrics-store'] = off[2]
     values['dhexa-topography-decimation'] = 99
     assert off[2]['topography_provenance'] == {'enabled': False}
-    assert 'stale' not in _invoke('update_dhexa_actual_metrics', values)
+    assert 'stale' not in _dhexa_status(values)
 
 
 def test_callback_source_authority_and_derived_metadata_ownership():
@@ -262,8 +262,9 @@ def test_callback_source_authority_and_derived_metadata_ownership():
     for callback in app.callback_map.values():
         outputs = callback.get('output', [])
         for output in outputs if isinstance(outputs, list) else [outputs]:
-            if output.component_id in writers:
-                writers[output.component_id].append(callback['callback'].__wrapped__.__name__)
+            component_id = output.component_id_str()
+            if component_id in writers:
+                writers[component_id].append(callback['callback'].__wrapped__.__name__)
     assert writers == {key: ['import_topography_xyz_callback'] for key in source_ids}
     importer = _named('import_topography_xyz_callback')
     assert {d['id'] for d in importer['inputs']} == {'topography-upload', 'topography-path-btn', 'topography-path'}

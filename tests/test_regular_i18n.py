@@ -42,7 +42,7 @@ index(input.layout);
 assert.equal(propsById.get("ws-east-grid-title").children, "Y axis (east): core region and padding");
 assert.equal(propsById.get("regular-include-magnetic").label, "Include magnetic transfer tensor M");
 assert.equal(propsById.get("ws-femtic-export-title").children, "FEMTIC mesh export");
-assert.equal(propsById.get("dhexa-vertical-title").children, "Вертикальная ось Z");
+assert.equal(propsById.get("dhexa-vertical-title").children, "Vertical discretization");
 assert.deepEqual(propsById.get("topography-ocean-mode").data, [
     {label:"No seawater", value:"none"}, {label:"Seawater", value:"sea"},
 ]);

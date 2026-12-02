@@ -376,6 +376,13 @@ def build_femtic_rectangular_meshgen(
             "z_min_km": float(np.min(surface_z_km)),
             "z_max_km": float(np.max(surface_z_km)),
         }
+        if cuboids is not None:
+            topography_result["covers_base_bounds"] = bool(
+                np.min(surface_east_km) <= np.min(east_edges_km)
+                and np.max(surface_east_km) >= np.max(east_edges_km)
+                and np.min(surface_north_km) <= np.min(north_edges_km)
+                and np.max(surface_north_km) >= np.max(north_edges_km)
+            )
 
     lines = [
         "DIVISION_NUMBERS",
@@ -398,28 +405,28 @@ def build_femtic_rectangular_meshgen(
     cuboid_items: list[dict[str, Any]] = []
     if cuboids is not None:
         if not isinstance(cuboids, dict):
-            raise ValueError("cuboids must be a mapping")
+            raise ValueError(message_text("dhexa.export_cuboids_mapping", source_locale="en"))
         cuboid_items = list(cuboids.get("items") or [])
         if not cuboid_items:
-            raise ValueError("cuboids must contain at least one item")
+            raise ValueError(message_text("dhexa.export_cuboids_empty", source_locale="en"))
         center = [
             _finite_float_or(cuboids.get(name), np.nan)
             for name in ("center_x_km", "center_y_km", "center_z_km")
         ]
         rotation_deg = _finite_float_or(cuboids.get("rotation_deg"), np.nan)
         if not all(np.isfinite(center)) or not np.isfinite(rotation_deg):
-            raise ValueError("CUBOIDS center and rotation must be finite")
+            raise ValueError(message_text("dhexa.cuboids_center", source_locale="en"))
 
         rows: list[tuple[float, float, float, float]] = []
         for item in cuboid_items:
             if not isinstance(item, dict):
-                raise ValueError("Each cuboid must be a mapping")
+                raise ValueError(message_text("dhexa.export_cuboid_mapping", source_locale="en"))
             row = tuple(
                 _positive_float(item.get(name), f"cuboid {name}")
                 for name in ("a_km", "b_km", "c_km", "lh_km")
             )
             if rows and any(row[index] < rows[-1][index] for index in range(4)):
-                raise ValueError("CUBOIDS a, b, c, and lh must be non-decreasing")
+                raise ValueError(message_text("dhexa.cuboids_order", source_locale="en"))
             rows.append(row)
 
         lines.extend(
@@ -470,6 +477,10 @@ def build_femtic_rectangular_meshgen(
         "topography_epsilon_km": None if topography_result is None else topography_result["epsilon_km"],
         "topography_z_min_km": None if topography_result is None else topography_result["z_min_km"],
         "topography_z_max_km": None if topography_result is None else topography_result["z_max_km"],
+        **(
+            {"topography_covers_base_bounds": topography_result["covers_base_bounds"]}
+            if topography_result is not None and "covers_base_bounds" in topography_result else {}
+        ),
         "cuboid_count": len(cuboid_items),
     }
 
@@ -791,26 +802,26 @@ def build_femtic_obs_site(
     if not enabled:
         return build_femtic_minimal_obs_site()
     if not isinstance(template, dict):
-        raise ValueError("obs_site template must be a mapping")
+        raise ValueError(message_text("dhexa.obs_mapping", source_locale="en"))
 
     rows: list[tuple[float, float, float]] = []
     for item in template.get("items") or []:
         if not isinstance(item, dict):
-            raise ValueError("Each obs_site template level must be a mapping")
+            raise ValueError(message_text("dhexa.obs_level", source_locale="en"))
         length = _positive_float(item.get("length_km"), "obs_site length_km")
         lh = _positive_float(item.get("lh_km"), "obs_site lh_km")
         oblateness = _finite_float_or(item.get("oblateness"), np.nan)
         if not np.isfinite(oblateness) or oblateness >= 1.0:
-            raise ValueError("obs_site oblateness must be finite and smaller than 1")
+            raise ValueError(message_text("dhexa.obs_oblateness", source_locale="en"))
         if rows and (length < rows[-1][0] or lh < rows[-1][1]):
-            raise ValueError("obs_site length and lh must be non-decreasing")
+            raise ValueError(message_text("dhexa.obs_order", source_locale="en"))
         rows.append((length, lh, oblateness))
     if not rows:
-        raise ValueError("obs_site template must contain at least one level")
+        raise ValueError(message_text("dhexa.obs_empty", source_locale="en"))
 
     sites = [xy for station in stations if (xy := _station_xy_km(station)) is not None]
     if not sites:
-        raise ValueError("No stations with finite coordinates for obs_site.dat")
+        raise ValueError(message_text("dhexa.obs_no_stations", source_locale="en"))
 
     lines = [str(len(sites))]
     for femtic_x_km, femtic_y_km in sites:

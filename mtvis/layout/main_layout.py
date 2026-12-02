@@ -24,6 +24,19 @@ BUILDER_GRAPH_IDS = (
 )
 
 
+DHEXA_TABLE_COLUMNS = {
+    "dhexa-manual-cuboids-table": (("a_km", "a"), ("b_km", "b"), ("c_km", "c"), ("lh_km", "lh")),
+    "obs-site-custom-table": (("length_km", "length"), ("lh_km", "lh"), ("oblateness", "oblateness_bound")),
+}
+
+
+def dhexa_table_columns(table_id: str, locale: str) -> list[dict[str, str]]:
+    return [
+        {"id": column, "name": translate(f"dhexa.{key}", locale), "type": "numeric"}
+        for column, key in DHEXA_TABLE_COLUMNS[table_id]
+    ]
+
+
 def _builder_graph_config(filename):
     return {
         "displaylogo": False,
@@ -628,7 +641,7 @@ def build_app_layout(
             value="z",
             children=[
                 dmc.AccordionControl(
-                    translate("regular.vertical", "ru") if id_prefix == "ws" else "Вертикальная ось Z",
+                    translate("regular.vertical", "ru"),
                     id=f"{id_prefix}-vertical-title",
                     icon=DashIconify(icon="tabler:stack-2", width=20),
                     styles={"control": {"backgroundColor": "#ECECF7"}},
@@ -640,7 +653,7 @@ def build_app_layout(
                                 html.Div(
                                     [
                                         html.Div(
-                                            translate("regular.vertical_total", "ru") if id_prefix == "ws" else "Всего слоев по Z",
+                                            translate("regular.vertical_total", "ru"),
                                             id=f"{id_prefix}-vertical-total-caption",
                                             style={
                                                 "fontSize": "0.85rem",
@@ -665,7 +678,7 @@ def build_app_layout(
                             dmc.GridCol(
                                 dmc.NumberInput(
                                     id=f"{id_prefix}-vertical-first",
-                                    label=translate("regular.vertical_first", "ru") if id_prefix == "ws" else 'Верхний слой, м',
+                                    label=translate("regular.vertical_first", "ru"),
                                     value=50,
                                     min=1,
                                     step=10,
@@ -677,7 +690,7 @@ def build_app_layout(
                             dmc.GridCol(
                                 dmc.NumberInput(
                                     id=f"{id_prefix}-vertical-factor",
-                                    label=translate("regular.vertical_factor", "ru") if id_prefix == "ws" else 'Рост Z (коэф. нового блока)',
+                                    label=translate("regular.vertical_factor", "ru"),
                                     value=1.2,
                                     min=0.001,
                                     step=0.05,
@@ -691,13 +704,13 @@ def build_app_layout(
                                 dmc.Group(
                                     [
                                         dmc.Button(
-                                            translate("regular.add_block", "ru") if id_prefix == "ws" else 'Добавить блок',
+                                            translate("regular.add_block", "ru"),
                                             id=f"{id_prefix}-vertical-blocks-add",
                                             variant="light",
                                             size="xs",
                                         ),
                                         dmc.Button(
-                                            translate("regular.remove_block", "ru") if id_prefix == "ws" else 'Удалить последний',
+                                            translate("regular.remove_block", "ru"),
                                             id=f"{id_prefix}-vertical-blocks-remove",
                                             variant="outline",
                                             color="red",
@@ -722,7 +735,7 @@ def build_app_layout(
                                 html.Div(
                                     [
                                         html.Div(
-                                            translate("regular.mesh_depth", "ru") if id_prefix == "ws" else "Итоговая глубина Z, м",
+                                            translate("regular.mesh_depth", "ru"),
                                             id=f"{id_prefix}-vertical-depth-caption",
                                             style={
                                                 "fontSize": "0.85rem",
@@ -3125,8 +3138,8 @@ def build_app_layout(
                                                                     ),
                                                                     dmc.Group(
                                                                         [
-                                                                            dmc.Checkbox(id="dhexa-show-cuboids", label="Global D-Hexa cuboids", checked=True, size="sm"),
-                                                                            dmc.Checkbox(id="dhexa-show-obs-site", label="Obs-site refinement", checked=True, size="sm"),
+                                                                            dmc.Checkbox(id="dhexa-show-cuboids", label=translate("dhexa.show_cuboids", "ru"), checked=True, size="sm"),
+                                                                            dmc.Checkbox(id="dhexa-show-obs-site", label=translate("dhexa.show_obs", "ru"), checked=True, size="sm"),
                                                                         ],
                                                                         gap="md",
                                                                     ),
@@ -3139,8 +3152,8 @@ def build_app_layout(
                                                                         id="dhexa-mode",
                                                                         value="automatic",
                                                                         data=[
-                                                                            {"value": "automatic", "label": "Automatic from recommendations"},
-                                                                            {"value": "manual", "label": "Manual / Custom"},
+                                                                            {"value": "automatic", "label": translate("dhexa.plan_automatic", "ru")},
+                                                                            {"value": "manual", "label": translate("dhexa.plan_manual", "ru")},
                                                                         ],
                                                                         fullWidth=True,
                                                                     ),
@@ -3148,35 +3161,36 @@ def build_app_layout(
                                                                         withBorder=True,
                                                                         radius="sm",
                                                                         p="sm",
-                                                                        children=html.Div(id="dhexa-plan-summary"),
+                                                                        children=[
+                                                                            html.Div(
+                                                                                bound_text(message("dhexa.import"), "dhexa-plan-input"),
+                                                                                id="dhexa-plan-validation",
+                                                                            ),
+                                                                            html.Div(id="dhexa-plan-summary"),
+                                                                        ],
                                                                     ),
                                                                     html.Div(
                                                                         id="dhexa-actual-metrics",
-                                                                        children="Actual generated D-Hexa total: — (makeDHexaMesh ещё не запускался).",
+                                                                        children=bound_text(message("dhexa.no_result"), "dhexa-actual-result"),
                                                                         style={"fontWeight": 600},
                                                                     ),
                                                                     html.Div(
                                                                         id="dhexa-manual-editor",
                                                                         style={"display": "none"},
                                                                         children=[
-                                                                            html.Div("Global CUBOID settings", style={"fontWeight": 600}),
+                                                                            html.Div(translate("dhexa.cuboids_title", "ru"), id="dhexa-cuboids-title", style={"fontWeight": 600}),
                                                                             dmc.Grid(
                                                                                 [
-                                                                                    dmc.GridCol(dmc.NumberInput(id="dhexa-center-x", label="Center X / North, km", decimalScale=6), span={"base": 12, "md": 3}),
-                                                                                    dmc.GridCol(dmc.NumberInput(id="dhexa-center-y", label="Center Y / East, km", decimalScale=6), span={"base": 12, "md": 3}),
-                                                                                    dmc.GridCol(dmc.NumberInput(id="dhexa-center-z", label="Center Z, km", decimalScale=6), span={"base": 12, "md": 3}),
-                                                                                    dmc.GridCol(dmc.NumberInput(id="dhexa-rotation", label="Rotation, °", decimalScale=4), span={"base": 12, "md": 3}),
+                                                                                    dmc.GridCol(dmc.NumberInput(id="dhexa-center-x", label=translate("dhexa.center_x", "ru"), decimalScale=6), span={"base": 12, "md": 3}),
+                                                                                    dmc.GridCol(dmc.NumberInput(id="dhexa-center-y", label=translate("dhexa.center_y", "ru"), decimalScale=6), span={"base": 12, "md": 3}),
+                                                                                    dmc.GridCol(dmc.NumberInput(id="dhexa-center-z", label=translate("dhexa.center_z", "ru"), decimalScale=6), span={"base": 12, "md": 3}),
+                                                                                    dmc.GridCol(dmc.NumberInput(id="dhexa-rotation", label=translate("dhexa.rotation", "ru"), decimalScale=4), span={"base": 12, "md": 3}),
                                                                                 ],
                                                                                 gutter="xs",
                                                                             ),
                                                                             dash_table.DataTable(
                                                                                 id="dhexa-manual-cuboids-table",
-                                                                                columns=[
-                                                                                    {"name": "a (X/N), km", "id": "a_km", "type": "numeric"},
-                                                                                    {"name": "b (Y/E), km", "id": "b_km", "type": "numeric"},
-                                                                                    {"name": "c (Z), km", "id": "c_km", "type": "numeric"},
-                                                                                    {"name": "Upper-limit lh, km", "id": "lh_km", "type": "numeric"},
-                                                                                ],
+                                                                                columns=dhexa_table_columns("dhexa-manual-cuboids-table", "ru"),
                                                                                 data=[],
                                                                                 editable=True,
                                                                                 row_deletable=True,
@@ -3185,18 +3199,18 @@ def build_app_layout(
                                                                             ),
                                                                             dmc.Group(
                                                                                 [
-                                                                                    dmc.Button("Добавить уровень", id="dhexa-add-level", variant="light", size="xs"),
-                                                                                    dmc.Button("Copy current automatic plan", id="dhexa-copy-auto", variant="outline", size="xs"),
+                                                                                    dmc.Button(translate("dhexa.add_level", "ru"), id="dhexa-add-level", variant="light", size="xs"),
+                                                                                    dmc.Button(translate("dhexa.copy_plan", "ru"), id="dhexa-copy-auto", variant="outline", size="xs"),
                                                                                 ],
                                                                                 gap="xs",
                                                                                 mt="xs",
                                                                             ),
                                                                         ],
                                                                     ),
-                                                                    dmc.Divider(label="Observation-site refinement", labelPosition="left"),
+                                                                    dmc.Divider(id="obs-site-heading", label=translate("dhexa.show_obs", "ru"), labelPosition="left"),
                                                                     dmc.Checkbox(
                                                                         id="obs-site-enabled",
-                                                                        label="Уплотнение около пунктов наблюдения",
+                                                                        label=translate("dhexa.show_obs", "ru"),
                                                                         checked=False,
                                                                     ),
                                                                     dmc.Group(
@@ -3205,11 +3219,11 @@ def build_app_layout(
                                                                                 id="obs-site-mode",
                                                                                 value="automatic",
                                                                                 data=[
-                                                                                    {"value": "automatic", "label": "Automatic"},
-                                                                                    {"value": "custom", "label": "Custom template"},
+                                                                                    {"value": "automatic", "label": translate("dhexa.automatic", "ru")},
+                                                                                    {"value": "custom", "label": translate("dhexa.custom", "ru")},
                                                                                 ],
                                                                             ),
-                                                                            html.Div([html.Strong("Stations: "), html.Span(id="obs-site-count", children="0")]),
+                                                                            html.Div([html.Strong(translate("dhexa.stations", "ru"), id="obs-site-count-caption"), html.Span(id="obs-site-count", children="0")]),
                                                                         ],
                                                                         gap="md",
                                                                     ),
@@ -3217,7 +3231,13 @@ def build_app_layout(
                                                                         withBorder=True,
                                                                         radius="sm",
                                                                         p="sm",
-                                                                        children=html.Div(id="obs-site-summary"),
+                                                                        children=[
+                                                                            html.Div(id="obs-site-template-validation"),
+                                                                            html.Div(
+                                                                                bound_text(message("dhexa.obs_disabled"), "dhexa-obs-disabled"),
+                                                                                id="obs-site-summary",
+                                                                            ),
+                                                                        ],
                                                                     ),
                                                                     html.Div(
                                                                         id="obs-site-custom-editor",
@@ -3225,11 +3245,7 @@ def build_app_layout(
                                                                         children=[
                                                                             dash_table.DataTable(
                                                                                 id="obs-site-custom-table",
-                                                                                columns=[
-                                                                                    {"name": "Horizontal length, km", "id": "length_km", "type": "numeric"},
-                                                                                    {"name": "Upper-limit lh, km", "id": "lh_km", "type": "numeric"},
-                                                                                    {"name": "Oblateness (< 1)", "id": "oblateness", "type": "numeric"},
-                                                                                ],
+                                                                                columns=dhexa_table_columns("obs-site-custom-table", "ru"),
                                                                                 data=[],
                                                                                 editable=True,
                                                                                 row_deletable=True,
@@ -3238,8 +3254,8 @@ def build_app_layout(
                                                                             ),
                                                                             dmc.Group(
                                                                                 [
-                                                                                    dmc.Button("Добавить уровень", id="obs-site-add-level", variant="light", size="xs"),
-                                                                                    dmc.Button("Copy automatic template", id="obs-site-copy-auto", variant="outline", size="xs"),
+                                                                                    dmc.Button(translate("dhexa.add_level", "ru"), id="obs-site-add-level", variant="light", size="xs"),
+                                                                                    dmc.Button(translate("dhexa.copy_template", "ru"), id="obs-site-copy-auto", variant="outline", size="xs"),
                                                                                 ],
                                                                                 gap="xs",
                                                                                 mt="xs",
@@ -3247,9 +3263,10 @@ def build_app_layout(
                                                                         ],
                                                                     ),
                                                                     html.Div(
-                                                                        "Рельеф makeDHexaMesh",
+                                                                        translate("dhexa.topography", "ru"), id="dhexa-topography-title",
                                                                         style={"fontWeight": 600},
                                                                     ),
+                                                                    html.Div(id="dhexa-topography-status"),
                                                                     dmc.Checkbox(
                                                                         id="dhexa-use-topography-checkbox",
                                                                         label=translate("builder.use_topography", "ru"),
@@ -3280,7 +3297,7 @@ def build_app_layout(
                                                                             dmc.GridCol(
                                                                                 dmc.NumberInput(
                                                                                     id="dhexa-topography-max-points",
-                                                                                    label="Точек рельефа",
+                                                                                    label=translate("regular.femtic_idw_points", "ru"),
                                                                                     value=3,
                                                                                     min=1,
                                                                                     step=1,
@@ -3292,7 +3309,7 @@ def build_app_layout(
                                                                             dmc.GridCol(
                                                                                 dmc.NumberInput(
                                                                                     id="dhexa-topography-search-radius",
-                                                                                    label="Радиус, км",
+                                                                                    label=translate("regular.femtic_idw_radius", "ru"),
                                                                                     value=3.0,
                                                                                     min=0.000001,
                                                                                     step=0.1,
@@ -3304,7 +3321,7 @@ def build_app_layout(
                                                                             dmc.GridCol(
                                                                                 dmc.NumberInput(
                                                                                     id="dhexa-topography-epsilon",
-                                                                                    label="ε, км",
+                                                                                    label=translate("regular.femtic_idw_epsilon", "ru"),
                                                                                     value=0.001,
                                                                                     min=0.000001,
                                                                                     step=0.001,
@@ -3317,7 +3334,7 @@ def build_app_layout(
                                                                         gutter="md",
                                                                     ),
                                                                     dmc.Button(
-                                                                        "Сформировать D-Hexa mesh",
+                                                                        translate("dhexa.generate", "ru"),
                                                                         id="dhexa-generate-button",
                                                                         variant="filled",
                                                                         disabled=True,

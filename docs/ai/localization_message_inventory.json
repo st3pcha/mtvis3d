@@ -5678,111 +5678,313 @@
     "function": "generate_femtic_mesh_callback",
     "text": "Координаты: local km из текущей модельной системы",
     "line": 5847,
-    "classification": "deferred_dhexa",
-    "reason": "D-Hexa-only presentation branch. The Regular export response uses bound text."
+    "classification": "localized_dhexa",
+    "reason": "D-Hexa FEMTIC export presents bound text.",
+    "translation_keys": [
+      "regular.femtic_coords",
+      "regular.femtic_coords_epsg"
+    ]
   },
   {
     "file": "mtvis/callbacks/model_building_callbacks.py",
     "function": "generate_femtic_mesh_callback",
     "text": "f'; исходная проекция EPSG:{epsg}'",
     "line": 5849,
-    "classification": "deferred_dhexa",
-    "reason": "D-Hexa-only presentation branch. The Regular export response uses bound text."
+    "classification": "localized_dhexa",
+    "reason": "D-Hexa FEMTIC export presents bound text.",
+    "translation_keys": [
+      "regular.femtic_coords_epsg"
+    ]
   },
   {
     "file": "mtvis/callbacks/model_building_callbacks.py",
     "function": "generate_femtic_mesh_callback",
     "text": "f'Не удалось сформировать FEMTIC mesh-файлы: {error}'",
     "line": 5784,
-    "classification": "deferred_dhexa",
-    "reason": "D-Hexa-only presentation branch. The Regular export response uses bound text."
+    "classification": "localized_dhexa",
+    "reason": "D-Hexa FEMTIC export presents bound text.",
+    "translation_keys": [
+      "regular.femtic_failed"
+    ]
   },
   {
     "file": "mtvis/callbacks/model_building_callbacks.py",
     "function": "generate_femtic_mesh_callback",
     "text": "f\"Timing: preparation {python_preparation_seconds:.3f} s; makeDHexaMesh {package_result['executable_seconds']:.3f} с; postprocessing {package_result['postprocessing_seconds']:.3f} с; archive {package_result['archive_seconds']:.3f} s; response {package_result['response_preparation_seconds']:.3f} s.\"",
     "line": 5899,
-    "classification": "deferred_dhexa",
-    "reason": "D-Hexa-only presentation branch. The Regular export response uses bound text."
+    "classification": "localized_dhexa",
+    "reason": "D-Hexa FEMTIC export presents bound text.",
+    "translation_keys": [
+      "dhexa.timing"
+    ]
   },
   {
     "file": "mtvis/layout/main_layout.py",
     "function": "_vertical_grid_panel",
     "text": "Вертикальная ось Z",
     "line": 631,
-    "classification": "deferred_dhexa",
-    "reason": "Literal used by the D-Hexa-only branch of the shared vertical panel."
+    "classification": "localized_dhexa",
+    "reason": "D-Hexa vertical editor shares existing catalog keys with Regular.",
+    "translation_keys": [
+      "regular.vertical"
+    ]
   },
   {
     "file": "mtvis/layout/main_layout.py",
     "function": "_vertical_grid_panel",
     "text": "Верхний слой, м",
     "line": 668,
-    "classification": "deferred_dhexa",
-    "reason": "Literal used by the D-Hexa-only branch of the shared vertical panel."
+    "classification": "localized_dhexa",
+    "reason": "D-Hexa vertical editor shares existing catalog keys with Regular.",
+    "translation_keys": [
+      "regular.vertical_first"
+    ]
   },
   {
     "file": "mtvis/layout/main_layout.py",
     "function": "_vertical_grid_panel",
     "text": "Рост Z (коэф. нового блока)",
     "line": 680,
-    "classification": "deferred_dhexa",
-    "reason": "Literal used by the D-Hexa-only branch of the shared vertical panel."
+    "classification": "localized_dhexa",
+    "reason": "D-Hexa vertical editor shares existing catalog keys with Regular.",
+    "translation_keys": [
+      "regular.vertical_factor"
+    ]
   },
   {
     "file": "mtvis/layout/main_layout.py",
     "function": "_vertical_grid_panel",
     "text": "Всего слоев по Z",
     "line": 643,
-    "classification": "deferred_dhexa",
-    "reason": "Literal used by the D-Hexa-only branch of the shared vertical panel."
+    "classification": "localized_dhexa",
+    "reason": "D-Hexa vertical editor shares existing catalog keys with Regular.",
+    "translation_keys": [
+      "regular.vertical_total"
+    ]
   },
   {
     "file": "mtvis/layout/main_layout.py",
     "function": "_vertical_grid_panel",
     "text": "Добавить блок",
     "line": 694,
-    "classification": "deferred_dhexa",
-    "reason": "Literal used by the D-Hexa-only branch of the shared vertical panel."
+    "classification": "localized_dhexa",
+    "reason": "D-Hexa vertical editor shares existing catalog keys with Regular.",
+    "translation_keys": [
+      "regular.add_block"
+    ]
   },
   {
     "file": "mtvis/layout/main_layout.py",
     "function": "_vertical_grid_panel",
     "text": "Удалить последний",
     "line": 700,
-    "classification": "deferred_dhexa",
-    "reason": "Literal used by the D-Hexa-only branch of the shared vertical panel."
+    "classification": "localized_dhexa",
+    "reason": "D-Hexa vertical editor shares existing catalog keys with Regular.",
+    "translation_keys": [
+      "regular.remove_block"
+    ]
   },
   {
     "file": "mtvis/layout/main_layout.py",
     "function": "_vertical_grid_panel",
     "text": "Итоговая глубина Z, м",
     "line": 725,
-    "classification": "deferred_dhexa",
-    "reason": "Literal used by the D-Hexa-only branch of the shared vertical panel."
+    "classification": "localized_dhexa",
+    "reason": "D-Hexa vertical editor shares existing catalog keys with Regular.",
+    "translation_keys": [
+      "regular.mesh_depth"
+    ]
   },
   {
     "file": "mtvis/model_building_helpers.py",
     "function": "_make_padding_block_editor_rows",
     "text": "f'Блок {idx + 1}'",
     "line": 857,
-    "classification": "deferred_dhexa",
-    "reason": "Literal used for D-Hexa editor rows. Regular rows use bound text."
+    "classification": "localized_dhexa",
+    "reason": "D-Hexa vertical editor shares existing catalog keys with Regular.",
+    "translation_keys": [
+      "regular.block"
+    ]
   },
   {
     "file": "mtvis/model_building_helpers.py",
     "function": "_make_padding_block_editor_rows",
     "text": "Ячеек",
     "line": 858,
-    "classification": "deferred_dhexa",
-    "reason": "Literal used for D-Hexa editor rows. Regular rows use bound text."
+    "classification": "localized_dhexa",
+    "reason": "D-Hexa vertical editor shares existing catalog keys with Regular.",
+    "translation_keys": [
+      "regular.block_cells"
+    ]
   },
   {
     "file": "mtvis/model_building_helpers.py",
     "function": "_make_padding_block_editor_rows",
     "text": "Коэф.",
     "line": 859,
-    "classification": "deferred_dhexa",
-    "reason": "Literal used for D-Hexa editor rows. Regular rows use bound text."
+    "classification": "localized_dhexa",
+    "reason": "D-Hexa vertical editor shares existing catalog keys with Regular.",
+    "translation_keys": [
+      "regular.block_factor"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "build_app_layout [D-Hexa]",
+    "text": "Observation-site refinement",
+    "line": 3210,
+    "classification": "localized_dhexa",
+    "reason": "Static branch labels and choices use the catalog. Mode values and technical names are retained.",
+    "translation_keys": [
+      "dhexa.plan_automatic",
+      "dhexa.plan_manual",
+      "dhexa.show_cuboids",
+      "dhexa.show_obs",
+      "dhexa.add_level",
+      "dhexa.copy_plan",
+      "dhexa.copy_template",
+      "dhexa.generate"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "dhexa_table_columns",
+    "text": "Upper-limit lh, km",
+    "line": 33,
+    "classification": "localized_dhexa",
+    "reason": "Only column captions are translated. Column IDs, numeric types and row data retain their meaning.",
+    "translation_keys": [
+      "dhexa.a",
+      "dhexa.b",
+      "dhexa.c",
+      "dhexa.lh",
+      "dhexa.length",
+      "dhexa.oblateness_bound"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_dhexa_plan_summary",
+    "text": "Rough D-Hexa global total estimate",
+    "line": 207,
+    "classification": "localized_dhexa",
+    "reason": "Bound plan summary renders physical inputs, domain, threshold notes and distinct estimate/actual counts.",
+    "translation_keys": [
+      "dhexa.summary_mode",
+      "dhexa.summary_target",
+      "dhexa.physical",
+      "dhexa.summary_grid",
+      "dhexa.summary_domain",
+      "dhexa.summary_center",
+      "dhexa.reference_earth",
+      "dhexa.reference_total",
+      "dhexa.estimate",
+      "dhexa.actual_balanced",
+      "dhexa.threshold_auto",
+      "dhexa.threshold_manual",
+      "dhexa.threshold_note"
+    ]
+  },
+  {
+    "file": "mtvis/dhexa_planner.py",
+    "function": "evaluate_dhexa_plan",
+    "text": "Custom finest edge is coarser than the current core recommendation.",
+    "line": 264,
+    "classification": "localized_dhexa",
+    "reason": "Known warning strings stay stable in plan stores and are translated in the plan/export summaries.",
+    "translation_keys": [
+      "dhexa.coarse_edge",
+      "dhexa.small_cuboid",
+      "dhexa.core_center_warning",
+      "dhexa.outer_warning"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_dhexa_plan",
+    "text": "Импортируйте данные для расчёта D-Hexa.",
+    "line": 3182,
+    "classification": "localized_dhexa",
+    "reason": "Known validation is structured and translated. Arbitrary exception details are kept literal.",
+    "translation_keys": [
+      "dhexa.import",
+      "dhexa.invalid_first",
+      "dhexa.plan_failed",
+      "dhexa.invalid_cuboids",
+      "dhexa.cuboids_level",
+      "dhexa.lh_interval",
+      "dhexa.lh_precision"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_active_obs_site_template",
+    "text": "Уплотнение около пунктов наблюдения отключено (obs_site.dat = 0/0).",
+    "line": 3274,
+    "classification": "localized_dhexa",
+    "reason": "obs_site template states and validation use separate bindings from numeric table and store data.",
+    "translation_keys": [
+      "dhexa.obs_disabled",
+      "dhexa.obs_automatic_error",
+      "dhexa.invalid_obs",
+      "dhexa.missing_obs_plan",
+      "dhexa.obs_automatic",
+      "dhexa.obs_custom",
+      "dhexa.obs_order",
+      "dhexa.obs_oblateness"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_dhexa_actual_metrics",
+    "text": "Geometry: current; FEMTIC package: current.",
+    "line": 3497,
+    "classification": "localized_dhexa",
+    "reason": "Localized freshness text uses the same geometry and package signatures.",
+    "translation_keys": [
+      "dhexa.freshness",
+      "dhexa.no_result",
+      "dhexa.previous",
+      "dhexa.actual",
+      "dhexa.reexport",
+      "dhexa.compare_smaller",
+      "dhexa.compare_larger"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "generate_femtic_mesh_callback",
+    "text": "D-Hexa package ready",
+    "line": 5840,
+    "classification": "localized_dhexa",
+    "reason": "Timings, topography bounds, IDW parameters, observation conventions and the generator wrapper are translated. Generator logs, filenames and technical parameters remain literal.",
+    "translation_keys": [
+      "dhexa.done_new",
+      "dhexa.done_reused",
+      "dhexa.export_base",
+      "dhexa.export_refinement",
+      "dhexa.topography_bounds_covered",
+      "dhexa.topography_bounds_partial",
+      "regular.femtic_topo_info",
+      "regular.femtic_observations",
+      "regular.femtic_signs",
+      "regular.generator_exit"
+    ]
+  },
+  {
+    "file": "mtvis/plotly_views.py",
+    "function": "_add_dhexa_map_layers",
+    "text": "Global D-Hexa L0",
+    "line": 454,
+    "classification": "localized_dhexa",
+    "reason": "Map and horizontal section trace titles and hover use presentation bindings. Station names, coordinates and user interaction state stay literal.",
+    "translation_keys": [
+      "dhexa.map_global",
+      "dhexa.map_cuboid_hover",
+      "dhexa.map_obs",
+      "dhexa.map_obs_hover",
+      "dhexa.slice_level",
+      "dhexa.slice_hover"
+    ]
   }
 ]
