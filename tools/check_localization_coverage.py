@@ -24,8 +24,29 @@ GUARDED_FILES = (
     "mtvis/layout/observed_curves_tab_layout.py",
     "mtvis/assets/localization.js",
     "mtvis/assets/slice_figure_fit.js",
+    "mtvis/app_runtime.py",
+    "mtvis/callbacks/model_building_callbacks.py",
+    "mtvis/io_parsers.py",
+    "mtvis/layout/main_layout.py",
+    "mtvis/plotly_views.py",
 )
 SCOPED_FUNCTIONS = {
+    "mtvis/app_runtime.py": {"read_uploaded_edi_batch", "read_uploaded_modem_batch"},
+    "mtvis/callbacks/model_building_callbacks.py": {
+        "_topography_fill_message", "_topography_loaded_text", "_read_topography_disk_path",
+        "_import_wave_sign_text", "_decode_uploaded_text_payload", "import_model_building_data_callback",
+        "import_topography_xyz_callback", "process_regular_topography", "update_model_origin_geo_info",
+        "update_dat_total_periods_label", "update_dhexa_preview_label", "update_model_building_map_from_preview",
+        "update_ws_slice_figures", "empty_slices", "update_apparent_rho_figure", "empty_annotation",
+    },
+    "mtvis/io_parsers.py": {"project_stations_to_model_xy_m"},
+    "mtvis/layout/main_layout.py": {
+        "_origin_controls", "_dhexa_physical_controls", "_data_configuration_panel", "_builder_graph_config",
+    },
+    "mtvis/plotly_views.py": {
+        "_topography_raster_trace", "create_empty_edi_map_figure", "create_empty_mesh_slice_figure",
+        "_draw_grid_slice", "create_edi_map_figure",
+    },
     "mtvis/layout/nrms_tab_layout.py": {
         "_rms_settings", "_rms_label", "_rms_caption", "_rms_choices", "build_nrms_tab_layout",
         "_convergence_settings", "_misfit_history_settings", "_convergence_label", "_convergence_caption",
@@ -33,7 +54,7 @@ SCOPED_FUNCTIONS = {
         "build_convergence_tab_layout", "convergence_hint",
     },
 }
-LOCALIZED = {"localized_p1", "localized_curves", "localized_nrms", "localized_convergence"}
+LOCALIZED = {"localized_p1", "localized_curves", "localized_nrms", "localized_convergence", "localized_builder"}
 CYRILLIC = re.compile("[А-Яа-яЁё]")
 
 

@@ -8,6 +8,7 @@ import numpy as np
 
 from mtvis.femtic_csv_loader import with_coordinates_by_name
 from mtvis.femtic_station_metadata import StationMetadata, StationNames
+from mtvis.i18n import message_text
 from mtvis.loaded_file_set import DATA_SLOTS, grid_size_signature, same_grid_size
 from mtvis.mt_data_structures import MTDataset
 
@@ -142,7 +143,7 @@ class AppRuntime:
         uploaded_filenames: Any,
     ) -> tuple[MTDataset, int, list[str]]:
         if not uploaded_contents:
-            return MTDataset(), 0, ["нет payload"]
+            return MTDataset(), 0, [message_text("builder.upload_no_payload")]
 
         if not isinstance(uploaded_contents, list):
             uploaded_contents = [uploaded_contents]
@@ -161,7 +162,7 @@ class AppRuntime:
             )
             try:
                 if not isinstance(content_item, str) or "," not in content_item:
-                    skipped.append(f"{file_name}: некорректный payload")
+                    skipped.append(message_text("builder.file_invalid_payload", filename=file_name))
                     continue
 
                 text_content = self.decode_uploaded_text(content_item)
@@ -173,10 +174,10 @@ class AppRuntime:
                     merged_dataset.stations.extend(single_dataset.stations)
                     imported_count += 1
                 else:
-                    skipped.append(f"{file_name}: нет читаемых станций")
+                    skipped.append(message_text("builder.file_no_stations", filename=file_name))
             except Exception as error:
                 self.logger.exception("Ошибка импорта EDI файла %s: %s", file_name, error)
-                skipped.append(f"{file_name}: {error}")
+                skipped.append(message_text("builder.file_error", filename=file_name, error=error))
 
         def _station_sort_key(station) -> float:
             try:
@@ -193,7 +194,7 @@ class AppRuntime:
         uploaded_filenames: Any,
     ) -> tuple[MTDataset, int, list[str]]:
         if not uploaded_contents:
-            return MTDataset(), 0, ["нет payload"]
+            return MTDataset(), 0, [message_text("builder.upload_no_payload")]
 
         if not isinstance(uploaded_contents, list):
             uploaded_contents = [uploaded_contents]
@@ -212,7 +213,7 @@ class AppRuntime:
             )
             try:
                 if not isinstance(content_item, str) or "," not in content_item:
-                    skipped.append(f"{file_name}: некорректный payload")
+                    skipped.append(message_text("builder.file_invalid_payload", filename=file_name))
                     continue
 
                 text_content = self.decode_uploaded_text(content_item)
@@ -231,10 +232,10 @@ class AppRuntime:
                                 merged_dataset.metadata.setdefault(key, value)
                     imported_count += 1
                 else:
-                    skipped.append(f"{file_name}: нет читаемых станций")
+                    skipped.append(message_text("builder.file_no_stations", filename=file_name))
             except Exception as error:
                 self.logger.exception("Ошибка импорта ModEM .dat файла %s: %s", file_name, error)
-                skipped.append(f"{file_name}: {error}")
+                skipped.append(message_text("builder.file_error", filename=file_name, error=error))
 
         def _station_sort_key(station) -> float:
             try:

@@ -24,6 +24,7 @@ from mtvis.mt_data_structures import (
 )
 from mtvis.app_logging import get_logger
 from mtvis.error_policy import resolve_error_policy
+from mtvis.i18n import join_messages, message, render_message
 
 logger = get_logger(__name__)
 
@@ -1250,11 +1251,11 @@ def project_stations_to_model_xy_m(
     if model_epsg is None:
         model_epsg = _epsg_from_latlon(center_lat, center_lon)
 
-    warning_parts: List[str] = []
+    warning_parts = []
     if mixed_zones:
         warning_parts.append(
-            f"Stations span multiple UTM zones {sorted(zone_counts.keys())}; "
-            f"using single EPSG:{int(model_epsg)} based on array center"
+            message("builder.projection_mixed_zones", zones=str(sorted(zone_counts)),
+                    epsg=int(model_epsg))
         )
 
     method = "utm"
@@ -1315,10 +1316,10 @@ def project_stations_to_model_xy_m(
                     center_lon = float(center_lon_calc)
                     center_lat = float(center_lat_calc)
             except (ValueError, RuntimeError) as error:
-                warning_parts.append(f"Center inverse projection failed: {error}")
+                warning_parts.append(message("builder.projection_inverse_error", error=error))
         except (ValueError, RuntimeError) as error:
             method = "approx"
-            warning_parts.append(f"UTM projection failed, fallback to local approximation: {error}")
+            warning_parts.append(message("builder.projection_utm_error", error=error))
             earth_radius = 6_371_000.0
             east = earth_radius * np.deg2rad(lon - center_lon) * np.cos(np.deg2rad(center_lat))
             north = earth_radius * np.deg2rad(lat - center_lat)
@@ -1342,11 +1343,11 @@ def project_stations_to_model_xy_m(
             y_rel = north - center_north
             if requested_origin_east is not None or requested_origin_north is not None:
                 warning_parts.append(
-                    "Custom local origin is interpreted in local approximation meters"
+                    message("builder.projection_origin_approx")
                 )
     else:
         method = "approx"
-        warning_parts.append("pyproj is unavailable, fallback to local approximation")
+        warning_parts.append(message("builder.projection_pyproj_missing"))
         earth_radius = 6_371_000.0
         east = earth_radius * np.deg2rad(lon - center_lon) * np.cos(np.deg2rad(center_lat))
         north = earth_radius * np.deg2rad(lat - center_lat)
@@ -1368,10 +1369,11 @@ def project_stations_to_model_xy_m(
         y_rel = north - center_north
         if requested_origin_east is not None or requested_origin_north is not None:
             warning_parts.append(
-                "Custom local origin is interpreted in local approximation meters"
+                message("builder.projection_origin_approx")
             )
 
-    warning_text = " | ".join(warning_parts)
+    warning_source = join_messages(warning_parts, " | ").source
+    warning_text = render_message(warning_source, "en")
     if warning_text:
         logger.warning(warning_text)
 
@@ -1389,6 +1391,7 @@ def project_stations_to_model_xy_m(
         "mixed_zones": bool(mixed_zones),
         "zone_counts": zone_counts,
         "warning": warning_text,
+        "warning_source": warning_source,
         "method": method,
         "valid_count": int(lat.size),
         "total_count": int(len(stations)),

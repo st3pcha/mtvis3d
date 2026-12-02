@@ -1936,5 +1936,1207 @@
     "text": "безразм.",
     "classification": "export_format",
     "reason": "Legacy unit token in CSV output and numerical grouping; figure axis text uses history.dimensionless."
+  },
+  {
+    "file": "mtvis/app_runtime.py",
+    "function": "read_uploaded_edi_batch",
+    "text": "нет payload",
+    "line": 145,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.upload_no_payload"
+    ]
+  },
+  {
+    "file": "mtvis/app_runtime.py",
+    "function": "read_uploaded_edi_batch",
+    "text": "f'{file_name}: некорректный payload'",
+    "line": 164,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.file_invalid_payload"
+    ]
+  },
+  {
+    "file": "mtvis/app_runtime.py",
+    "function": "read_uploaded_edi_batch",
+    "text": "f'{file_name}: нет читаемых станций'",
+    "line": 176,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.file_no_stations"
+    ]
+  },
+  {
+    "file": "mtvis/app_runtime.py",
+    "function": "read_uploaded_modem_batch",
+    "text": "нет payload",
+    "line": 196,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.upload_no_payload"
+    ]
+  },
+  {
+    "file": "mtvis/app_runtime.py",
+    "function": "read_uploaded_modem_batch",
+    "text": "f'{file_name}: некорректный payload'",
+    "line": 215,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.file_invalid_payload"
+    ]
+  },
+  {
+    "file": "mtvis/app_runtime.py",
+    "function": "read_uploaded_modem_batch",
+    "text": "f'{file_name}: нет читаемых станций'",
+    "line": 234,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.file_no_stations"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_topography_fill_message",
+    "text": "f'Автоматически восстановлено {count} отсутствующих высот ({percent:.2f}%). Максимальное расстояние до исходных данных: {distance_km:.3g} км. Восстановленные высоты являются оценкой по соседним данным.'",
+    "line": 64,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.relief_fill"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_read_topography_disk_path",
+    "text": "Не указан путь к файлу рельефа",
+    "line": 543,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.relief_path_missing"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "_read_topography_disk_path",
+    "text": "f'Файл не найден: {cleaned}'",
+    "line": 546,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.relief_path_not_found"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "import_model_building_data_callback",
+    "text": "f'нет валидных файлов {source_label}'",
+    "line": 1532,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.import_no_files"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "import_model_building_data_callback",
+    "text": "Импорт не удался",
+    "line": 1534,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.import_failed_map"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "import_model_building_data_callback",
+    "text": "f'Не удалось импортировать данные ({err_text})'",
+    "line": 1536,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.import_failed"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "import_model_building_data_callback",
+    "text": "В источнике нет валидных lat/lon; сетка рассчитана по локальным восток/север",
+    "line": 1656,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.map_local_coordinates"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "import_model_building_data_callback",
+    "text": "f'Источник: {source_label}'",
+    "line": 1669,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.source"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "import_model_building_data_callback",
+    "text": "f'Добавлено станций: {len(merged_dataset.stations)}'",
+    "line": 1670,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.station_count"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "import_model_building_data_callback",
+    "text": "f'Импортировано файлов: {imported_count}'",
+    "line": 1671,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.file_count"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "import_model_building_data_callback",
+    "text": "f'Широта: {float(np.nanmin(valid_lats)):.6f} .. {float(np.nanmax(valid_lats)):.6f}'",
+    "line": 1683,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.coordinate_range",
+      "builder.latitude"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "import_model_building_data_callback",
+    "text": "Широта: нет валидных данных",
+    "line": 1685,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.coordinate_empty",
+      "builder.latitude"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "import_model_building_data_callback",
+    "text": "f'Долгота: {float(np.nanmin(valid_lons)):.6f} .. {float(np.nanmax(valid_lons)):.6f}'",
+    "line": 1688,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.coordinate_range",
+      "builder.longitude"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "import_model_building_data_callback",
+    "text": "Долгота: нет валидных данных",
+    "line": 1690,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.coordinate_empty",
+      "builder.longitude"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "import_model_building_data_callback",
+    "text": "f'Восток: {float(np.nanmin(east_values)):.1f} .. {float(np.nanmax(east_values)):.1f}'",
+    "line": 1693,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.coordinate_range",
+      "builder.east",
+      "builder.metres"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "import_model_building_data_callback",
+    "text": "Восток: нет валидных данных",
+    "line": 1695,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.coordinate_empty",
+      "builder.east"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "import_model_building_data_callback",
+    "text": "f'Север: {float(np.nanmin(north_values)):.1f} .. {float(np.nanmax(north_values)):.1f}'",
+    "line": 1698,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.coordinate_range",
+      "builder.north",
+      "builder.metres"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "import_model_building_data_callback",
+    "text": "Север: нет валидных данных",
+    "line": 1700,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.coordinate_empty",
+      "builder.north"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "import_model_building_data_callback",
+    "text": "f\"Проекция (UTM): EPSG:{projection.get('model_epsg', 'не определена')}\"",
+    "line": 1703,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.projection_epsg",
+      "builder.projection_unknown"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "import_model_building_data_callback",
+    "text": "Проекция (UTM): не используется",
+    "line": 1705,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.projection_local"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "import_model_building_data_callback",
+    "text": "Пропущено: ",
+    "line": 1720,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.import_skipped"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "import_topography_xyz_callback",
+    "text": "f'Ошибка импорта рельефа: {error}'",
+    "line": 1899,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.relief_import_error"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "import_topography_xyz_callback",
+    "text": "f'Файл рельефа загружен: {source_name}'",
+    "line": 1914,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.relief_loaded"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "import_topography_xyz_callback",
+    "text": ". Отображение на карте включено.",
+    "line": 1919,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.relief_map_enabled"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "import_topography_xyz_callback",
+    "text": ". Отображение включено; слой появится на карте после загрузки EDI-станций.",
+    "line": 1922,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.relief_map_waiting"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "import_topography_xyz_callback",
+    "text": "f'Ошибка импорта XYZ: {error}'",
+    "line": 1940,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.relief_parse_error"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "process_regular_topography",
+    "text": "f\"Файл рельефа загружен (прорежён ×{factor}): {meta['source_name']}\"",
+    "line": 1967,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.relief_loaded_decimated"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "process_regular_topography",
+    "text": "f\"Файл рельефа загружен: {meta['source_name']}\"",
+    "line": 1968,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.relief_loaded"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "process_regular_topography",
+    "text": ". Отображение на карте включено.",
+    "line": 1974,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.relief_map_enabled"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "process_regular_topography",
+    "text": ". Отображение включено; слой появится на карте после загрузки EDI-станций.",
+    "line": 1976,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.relief_map_waiting"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_dat_total_periods_label",
+    "text": "ошибка",
+    "line": 2705,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.period_error"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_dhexa_preview_label",
+    "text": "Сейчас отображается: Planned D-Hexa refinement",
+    "line": 3388,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.preview_dhexa"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_dhexa_preview_label",
+    "text": "Сейчас отображается: Regular mesh",
+    "line": 3389,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.preview_regular"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_ws_slice_figures",
+    "text": "Импортируйте .edi файлы",
+    "line": 3703,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.import_edi_hint"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_ws_slice_figures",
+    "text": "Срез Восток-Север",
+    "line": 3710,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.slice_xy"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_ws_slice_figures",
+    "text": "Срез Восток-Глубина",
+    "line": 3711,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.slice_xz"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_ws_slice_figures",
+    "text": "Срез Север-Глубина",
+    "line": 3712,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.slice_yz"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_ws_slice_figures",
+    "text": "Пересчёт сетки...",
+    "line": 3722,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.slice_waiting"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_ws_slice_figures",
+    "text": "Ошибка построения модели",
+    "line": 3745,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.slice_error"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_ws_slice_figures",
+    "text": "Восток, км",
+    "line": 3911,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.axis_km",
+      "builder.east"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_ws_slice_figures",
+    "text": "Север, км",
+    "line": 3912,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.axis_km",
+      "builder.north"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_ws_slice_figures",
+    "text": "Глубина, км",
+    "line": 3998,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.axis_km",
+      "builder.depth"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_ws_slice_figures",
+    "text": "<b>%{customdata[0]}</b><br>Файл: %{customdata[1]}<br>ModEM X (С): %{customdata[3]:.1f} м<br>ModEM Y (В): %{customdata[2]:.1f} м<br>UTM E: %{customdata[4]:.1f} м<br>UTM N: %{customdata[5]:.1f} м<br>Шир: %{customdata[6]:.5f}<br>Дол: %{customdata[7]:.5f}<extra></extra>",
+    "line": 3955,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.slice_station_hover"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_ws_slice_figures",
+    "text": "<b>%{customdata[0]}</b><br>Файл: %{customdata[1]}<br>ModEM X (С): %{customdata[3]:.1f} м<br>ModEM Y (В): %{customdata[2]:.1f} м<br>UTM E: %{customdata[4]:.1f} м<br>UTM N: %{customdata[5]:.1f} м<br>Шир: %{customdata[6]:.5f}<br>Дол: %{customdata[7]:.5f}<br>Глубина: 0 м<extra></extra>",
+    "line": 4031,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.slice_station_hover",
+      "builder.slice_surface_depth"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_ws_slice_figures",
+    "text": "f'{preview_label}: Восток-Север (Глубина = {selected_depth_km:.2f} км)'",
+    "line": 4197,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.slice_xy_at",
+      "builder.preview_name_dhexa"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_ws_slice_figures",
+    "text": "f'{preview_label}: Восток-Глубина (Север = {selected_north_km:.2f} км)'",
+    "line": 4198,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.slice_xz_at",
+      "builder.preview_name_dhexa"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_ws_slice_figures",
+    "text": "f'{preview_label}: Север-Глубина (Восток = {selected_east_km:.2f} км)'",
+    "line": 4199,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.slice_yz_at",
+      "builder.preview_name_dhexa"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_apparent_rho_figure",
+    "text": "Период, с",
+    "line": 4356,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "period"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_apparent_rho_figure",
+    "text": "ρ<sub>каж</sub>, Ом·м",
+    "line": 4357,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.rho_axis"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_apparent_rho_figure",
+    "text": "Импортируйте .edi файлы",
+    "line": 4366,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.import_edi_hint"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_apparent_rho_figure",
+    "text": "f'Станция: %{{customdata}}<br>Период: %{{x:.4g}} с<br>{legend_names[component_key]}: %{{y:.4g}}<extra></extra>'",
+    "line": 4492,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.rho_cloud_hover"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_apparent_rho_figure",
+    "text": "Нет данных для отображения",
+    "line": 4529,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.rho_no_data"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_apparent_rho_figure",
+    "text": "Среднее по периодам",
+    "line": 4550,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.rho_mean_by_period"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_apparent_rho_figure",
+    "text": "Период: %{x:.4g} с<br>Среднее: %{y:.4g}<extra></extra>",
+    "line": 4553,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.rho_stat_hover",
+      "builder.rho_mean"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_apparent_rho_figure",
+    "text": "Медиана по периодам",
+    "line": 4562,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.rho_median_by_period"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_apparent_rho_figure",
+    "text": "Период: %{x:.4g} с<br>Медиана: %{y:.4g}<extra></extra>",
+    "line": 4565,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.rho_stat_hover",
+      "builder.rho_median"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_apparent_rho_figure",
+    "text": "f'Среднее средних = {mean_of_means_label} Ом·м'",
+    "line": 4591,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.rho_summary_legend",
+      "builder.rho_mean_summary"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_apparent_rho_figure",
+    "text": "Среднее средних: %{y:.4g} Ом·м<extra></extra>",
+    "line": 4593,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.rho_summary_hover",
+      "builder.rho_mean_summary"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_apparent_rho_figure",
+    "text": "f'Медиана медиан = {median_of_medians_label} Ом·м'",
+    "line": 4601,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.rho_summary_legend",
+      "builder.rho_median_summary"
+    ]
+  },
+  {
+    "file": "mtvis/callbacks/model_building_callbacks.py",
+    "function": "update_apparent_rho_figure",
+    "text": "Медиана медиан: %{y:.4g} Ом·м<extra></extra>",
+    "line": 4603,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.rho_summary_hover",
+      "builder.rho_median_summary"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "_origin_controls",
+    "text": "Система координат и origin",
+    "line": 321,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.origin"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "_origin_controls",
+    "text": "f'Сдвиг нуля ({label}), м'",
+    "line": 329,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.origin_easting",
+      "builder.origin_northing"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "_origin_controls",
+    "text": "Широта центра сетки",
+    "line": 343,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.origin_lat"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "_origin_controls",
+    "text": "Долгота центра сетки",
+    "line": 343,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.origin_lon"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "_dhexa_physical_controls",
+    "text": "Стартовая/априорная модель",
+    "line": 354,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.starting_model"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "_dhexa_physical_controls",
+    "text": "УЭС полупространства, Ом·м",
+    "line": 361,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.halfspace_rho"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "_dhexa_physical_controls",
+    "text": "Множитель рекомендуемой максимальной глубины",
+    "line": 367,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.depth_factor"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "_data_configuration_panel",
+    "text": "Параметры файла данных ModEM (.dat)",
+    "line": 378,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.regular_observations"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "_data_configuration_panel",
+    "text": "Параметры данных FEMTIC (observe.dat)",
+    "line": 380,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.dhexa_observations"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "_data_configuration_panel",
+    "text": "Блок импеданса",
+    "line": 396,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.impedance_block"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "_data_configuration_panel",
+    "text": "Без импедансов",
+    "line": 410,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.impedance_none"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "_data_configuration_panel",
+    "text": "Добавить типперы T",
+    "line": 420,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.include_tipper"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "_data_configuration_panel",
+    "text": "Error-floor Z, доля",
+    "line": 448,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.impedance_floor"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "_data_configuration_panel",
+    "text": "Error-ceil Z, доля",
+    "line": 481,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.impedance_error_ceil"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "_data_configuration_panel",
+    "text": "Использовать error-floor",
+    "line": 493,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.use_error_floor"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "_data_configuration_panel",
+    "text": "Использовать error-ceil",
+    "line": 499,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.use_error_ceil"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "_data_configuration_panel",
+    "text": "Индивидуальные floor / ceil по компонентам",
+    "line": 511,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.error_by_component"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "_data_configuration_panel",
+    "text": "Компонента",
+    "line": 515,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.error_col_component"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "_data_configuration_panel",
+    "text": "общее",
+    "line": 525,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.general_error"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "_data_configuration_panel",
+    "text": "Период min, с",
+    "line": 543,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.period_min"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "_data_configuration_panel",
+    "text": "Период max, с",
+    "line": 556,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.period_max"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "_data_configuration_panel",
+    "text": "Периодов на декаду",
+    "line": 569,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.periods_per_decade"
+    ]
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "_data_configuration_panel",
+    "text": "Всего периодов",
+    "line": 582,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.period_total"
+    ]
+  },
+  {
+    "file": "mtvis/plotly_views.py",
+    "function": "_topography_raster_trace",
+    "text": "Высота/глубина, м",
+    "line": 673,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.relief_colorbar"
+    ]
+  },
+  {
+    "file": "mtvis/plotly_views.py",
+    "function": "_topography_raster_trace",
+    "text": "<b>Рельеф и глубины</b><br>Lat: %{lat:.6f}<br>Lon: %{lon:.6f}<br>Высота / глубина: %{customdata[0]:.1f} м<extra></extra>",
+    "line": 681,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.relief_hover"
+    ]
+  },
+  {
+    "file": "mtvis/plotly_views.py",
+    "function": "_topography_raster_trace",
+    "text": "Рельеф и глубины",
+    "line": 686,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.relief_trace"
+    ]
+  },
+  {
+    "file": "mtvis/plotly_views.py",
+    "function": "create_empty_edi_map_figure",
+    "text": "Импортируйте .edi файлы",
+    "line": 813,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.import_edi_hint"
+    ]
+  },
+  {
+    "file": "mtvis/plotly_views.py",
+    "function": "create_empty_edi_map_figure",
+    "text": "Контур покрытия",
+    "line": 825,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.map_outline"
+    ]
+  },
+  {
+    "file": "mtvis/plotly_views.py",
+    "function": "create_empty_mesh_slice_figure",
+    "text": "Нет данных",
+    "line": 861,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.no_data"
+    ]
+  },
+  {
+    "file": "mtvis/plotly_views.py",
+    "function": "create_edi_map_figure",
+    "text": "Нет станций для отображения",
+    "line": 1036,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.map_no_stations"
+    ]
+  },
+  {
+    "file": "mtvis/plotly_views.py",
+    "function": "create_edi_map_figure",
+    "text": "Нет валидных координат станций",
+    "line": 1044,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.map_no_coordinates"
+    ]
+  },
+  {
+    "file": "mtvis/plotly_views.py",
+    "function": "create_edi_map_figure",
+    "text": "Покрытие файла рельефа",
+    "line": 1193,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.relief_extent"
+    ]
+  },
+  {
+    "file": "mtvis/plotly_views.py",
+    "function": "create_edi_map_figure",
+    "text": "Вся сетка модели",
+    "line": 1206,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.map_model_extent"
+    ]
+  },
+  {
+    "file": "mtvis/plotly_views.py",
+    "function": "create_edi_map_figure",
+    "text": "Ядро сетки модели",
+    "line": 1221,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.map_core"
+    ]
+  },
+  {
+    "file": "mtvis/plotly_views.py",
+    "function": "create_edi_map_figure",
+    "text": "<b>%{customdata[0]}</b><br>ModEM X (С): %{customdata[7]:.1f} м<br>ModEM Y (В): %{customdata[6]:.1f} м<br>UTM E: %{customdata[4]:.1f} м<br>UTM N: %{customdata[5]:.1f} м<br>Шир: %{lat:.5f}<br>Дол: %{lon:.5f}<br>Частот: %{customdata[1]:.0f}<br>Компонент: %{customdata[2]:.0f}<br>Состав: %{customdata[3]}<extra></extra>",
+    "line": 1315,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.map_station_hover",
+      "builder.no_components"
+    ]
+  },
+  {
+    "file": "mtvis/plotly_views.py",
+    "function": "create_edi_map_figure",
+    "text": "MT станции",
+    "line": 1326,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.map_stations"
+    ]
+  },
+  {
+    "file": "mtvis/plotly_views.py",
+    "function": "create_edi_map_figure",
+    "text": "Центр координат",
+    "line": 1338,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.map_origin"
+    ]
+  },
+  {
+    "file": "mtvis/plotly_views.py",
+    "function": "create_edi_map_figure",
+    "text": "<b>Центр координат</b><br>Lat: %{lat:.6f}<br>Lon: %{lon:.6f}<extra></extra>",
+    "line": 1341,
+    "classification": "localized_builder",
+    "reason": "Shared model-builder presentation in both RU and EN.",
+    "translation_keys": [
+      "builder.map_origin_hover"
+    ]
+  },
+  {
+    "file": "mtvis/app_runtime.py",
+    "function": "read_uploaded_edi_batch",
+    "text": "Ошибка импорта EDI файла %s: %s",
+    "line": 179,
+    "classification": "diagnostic_only",
+    "reason": "Internal logger output. The visible import result carries a bilingual wrapper."
+  },
+  {
+    "file": "mtvis/app_runtime.py",
+    "function": "read_uploaded_modem_batch",
+    "text": "Ошибка импорта ModEM .dat файла %s: %s",
+    "line": 237,
+    "classification": "diagnostic_only",
+    "reason": "Internal logger output. The visible import result carries a bilingual wrapper."
+  },
+  {
+    "file": "mtvis/layout/main_layout.py",
+    "function": "_data_configuration_panel",
+    "text": "Добавить магнитный тензор M",
+    "line": 446,
+    "classification": "deferred_regular",
+    "reason": "Magnetic tensor M is an observation export control owned by Regular."
+  },
+  {
+    "file": "mtvis/plotly_views.py",
+    "function": "create_edi_map_figure",
+    "text": "нет",
+    "line": 1141,
+    "classification": "technical_literal",
+    "reason": "Legacy missing-component token in customdata. Hover binds the visible fallback to builder.no_components."
   }
 ]
