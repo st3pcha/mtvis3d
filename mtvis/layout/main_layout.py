@@ -10,10 +10,30 @@ from mtvis.app_runtime import (
 )
 from mtvis.callbacks.settings_reset_callbacks import RESET_ALL, RESET_LIMITS, RESET_NOTHING
 from mtvis.color_scales import DEFAULT_SCALE, SCALE_OPTIONS, default_nodes
-from mtvis.plotly_views import COLORBAR_EDITOR_CONFIG
+from mtvis.plotly_views import COLORBAR_EDITOR_CONFIG, PLOTLY_RU_DICTIONARY
 from mtvis.error_policy import ERROR_COMPONENTS
+from mtvis.i18n import message, message_text, translate
+from mtvis.visualization_i18n import bound_text
 from mtvis.loaded_file_set import build_file_set_panel
 from mtvis.vtk_render import FACING_AXES_DEFAULT_PERCENTS
+
+
+BUILDER_GRAPH_IDS = (
+    "model-building-graph", "ws-slice-xy-graph", "ws-slice-xz-graph",
+    "ws-slice-yz-graph", "ws-apparent-rho-graph",
+)
+
+
+def _builder_graph_config(filename):
+    return {
+        "displaylogo": False,
+        "modeBarButtonsToRemove": ["select2d", "lasso2d"],
+        "toImageButtonOptions": {"format": "png", "filename": filename, "scale": 6},
+        "locale": "ru",
+        "locales": {"ru": {"dictionary": {
+            **PLOTLY_RU_DICTIONARY, "Reset view": translate("builder.modebar_reset_view", "ru"),
+        }}},
+    }
 
 
 def _help_icon(help_text, component_id=None):
@@ -318,7 +338,7 @@ def build_app_layout(
             value="origin",
             children=[
                 dmc.AccordionControl(
-                    "Система координат и origin",
+                    translate("builder.origin", "ru"), id=f"{branch}-origin-title",
                     icon=DashIconify(icon="tabler:map-pin", width=20),
                     styles={"control": {"backgroundColor": "#E7F3ED"}},
                 ),
@@ -326,21 +346,21 @@ def build_app_layout(
                     *[
                         dmc.GridCol(dmc.NumberInput(
                             id=f"{branch}-origin-{axis}",
-                            label=f"Сдвиг нуля ({label}), м",
+                            label=translate(f"builder.origin_{axis}", "ru"),
                             value=0, step=100, allowDecimal=True, w="100%",
                         ), span={"base": 12, "md": 4})
-                        for axis, label in (("easting", "Easting"), ("northing", "Northing"))
+                        for axis in ("easting", "northing")
                     ],
                     *[
                         dmc.GridCol(html.Div([
-                            html.Div(label, style={"fontSize": "0.85rem", "marginBottom": "4px"}),
+                            html.Div(translate(f"builder.origin_{axis}", "ru"), id=f"{branch}-origin-{axis}-caption", style={"fontSize": "0.85rem", "marginBottom": "4px"}),
                             html.Div(id=f"{branch}-origin-{axis}-info", style={
                                 "height": "36px", "padding": "7px 10px",
                                 "border": "1px solid #ced4da", "borderRadius": "4px",
                                 "background": "#f8f9fa",
                             }),
                         ]), span={"base": 12, "md": 2})
-                        for axis, label in (("lat", "Широта центра сетки"), ("lon", "Долгота центра сетки"))
+                        for axis in ("lat", "lon")
                     ],
                 ], gutter="md")),
             ],
@@ -351,20 +371,20 @@ def build_app_layout(
             value="start",
             children=[
                 dmc.AccordionControl(
-                    "Стартовая/априорная модель",
+                    translate("builder.starting_model", "ru"), id='dhexa-starting-model-title',
                     icon=DashIconify(icon="tabler:cube", width=20),
                     styles={"control": {"backgroundColor": "#F8ECE8"}},
                 ),
                 dmc.AccordionPanel(dmc.Grid([
                     dmc.GridCol(dmc.NumberInput(
                         id="dhexa-initial-resistivity",
-                        label="УЭС полупространства, Ом·м",
+                        label=translate("builder.halfspace_rho", "ru"),
                         value=100, min=0.01, step=10,
                         allowDecimal=True, w="100%",
                     ), span={"base": 12, "md": 6}),
                     dmc.GridCol(dmc.Select(
                         id="dhexa-depth-factor",
-                        label="Множитель рекомендуемой максимальной глубины",
+                        label=translate("builder.depth_factor", "ru"),
                         value="4", clearable=False,
                         data=[{"value": str(n), "label": str(n)} for n in (3, 4, 5, 6)],
                         w="100%",
@@ -374,16 +394,11 @@ def build_app_layout(
         )
 
     def _data_configuration_panel(id_prefix):
-        title = (
-            "Параметры файла данных ModEM (.dat)"
-            if id_prefix == "regular"
-            else "Параметры данных FEMTIC (observe.dat)"
-        )
         return dmc.AccordionItem(
             value="dat",
             children=[
                 dmc.AccordionControl(
-                    title,
+                    translate(f"builder.{id_prefix}_observations", "ru"), id=f"{id_prefix}-observations-title",
                     icon=DashIconify(icon="tabler:file-description", width=20),
                     styles={"control": {"backgroundColor": "#F9F0E5"}},
                 ),
@@ -393,7 +408,7 @@ def build_app_layout(
                             dmc.GridCol(
                                 dmc.Select(
                                     id=f"{id_prefix}-impedance-mode",
-                                    label="Блок импеданса",
+                                    label=translate("builder.impedance_block", "ru"),
                                     value="full",
                                     clearable=False,
                                     data=[
@@ -407,7 +422,7 @@ def build_app_layout(
                                         },
                                         {
                                             "value": "none",
-                                            "label": "Без импедансов",
+                                            "label": translate("builder.impedance_none", "ru"),
                                         },
                                     ],
                                     w="100%",
@@ -417,7 +432,7 @@ def build_app_layout(
                             dmc.GridCol(
                                 dmc.Checkbox(
                                     id=f"{id_prefix}-include-tipper",
-                                    label="Добавить типперы T",
+                                    label=translate("builder.include_tipper", "ru"),
                                     checked=False,
                                     color="blue",
                                     mt=30,
@@ -445,7 +460,7 @@ def build_app_layout(
                             dmc.GridCol(
                                 dmc.NumberInput(
                                     id=f"{id_prefix}-impedance-error-value",
-                                    label="Error-floor Z, доля",
+                                    label=translate("builder.impedance_floor", "ru"),
                                     value=0.05,
                                     min=0.001,
                                     clampBehavior="none",
@@ -459,7 +474,7 @@ def build_app_layout(
                             dmc.GridCol(
                                 dmc.NumberInput(
                                     id=f"{id_prefix}-tipper-error-value",
-                                    label="Error-floor T, abs",
+                                    label=translate("builder.tipper_floor", "ru"),
                                     value=0.02,
                                     min=0.001,
                                     clampBehavior="none",
@@ -473,14 +488,11 @@ def build_app_layout(
                             *[
                                 dmc.GridCol(dmc.NumberInput(
                                     id=f"{id_prefix}-{kind}-error-ceil-value",
-                                    label=label, value=value, min=0.001,
+                                    label=translate(f"builder.{kind}_error_ceil", "ru"), value=value, min=0.001,
                                     clampBehavior="none", step=0.01,
                                     allowDecimal=True, decimalScale=4, w="100%",
                                 ), span=6)
-                                for kind, label, value in (
-                                    ("impedance", "Error-ceil Z, доля", 1.0),
-                                    ("tipper", "Error-ceil T, abs", None),
-                                )
+                                for kind, value in (("impedance", 1.0), ("tipper", None))
                             ],
                         ],
                         gutter="md",
@@ -490,13 +502,13 @@ def build_app_layout(
                         [
                             dmc.Checkbox(
                                 id=f"{id_prefix}-use-error-floor",
-                                label="Использовать error-floor",
+                                label=translate("builder.use_error_floor", "ru"),
                                 checked=True,
                                 color="blue",
                             ),
                             dmc.Checkbox(
                                 id=f"{id_prefix}-use-error-ceil",
-                                label="Использовать error-ceil",
+                                label=translate("builder.use_error_ceil", "ru"),
                                 checked=False,
                                 color="blue",
                             ),
@@ -508,24 +520,28 @@ def build_app_layout(
                         id=f"{id_prefix}-component-error-section",
                         open=False,
                         children=[
-                            html.Summary("Индивидуальные floor / ceil по компонентам"),
+                            html.Summary(translate("builder.error_by_component", "ru"), id=f"{id_prefix}-error-by-component-title"),
                             dmc.Grid([
                                 *[
-                                    dmc.GridCol(dmc.Text(label, size="sm"), span=4)
-                                    for label in ("Компонента", "Floor", "Ceil")
+                                    dmc.GridCol(dmc.Text(translate(f"builder.error_col_{column}", "ru"), id=f"{id_prefix}-error-column-{column}", size="sm"), span=4)
+                                    for column in ("component", "floor", "ceil")
                                 ],
                                 *[
                                     item
                                     for component in ERROR_COMPONENTS
                                     for item in (
-                                        dmc.GridCol(dmc.Text(component.upper(), size="sm"), span=4),
+                                        dmc.GridCol(dmc.Text(
+                                            component.upper(), id=f"{id_prefix}-error-row-{component}", size="sm",
+                                        ), span=4),
                                         *[
                                             dmc.GridCol(dmc.NumberInput(
                                                 id=f"{id_prefix}-{component}-error-{bound}-value",
-                                                value=None, placeholder="общее", min=0.001,
+                                                value=None, placeholder=translate("builder.general_error", "ru"), min=0.001,
                                                 clampBehavior="none", step=0.01,
                                                 allowDecimal=True, decimalScale=4, w="100%",
-                                                **{"aria-label": f"{component.upper()} {bound}"},
+                                                **{"aria-labelledby": (
+                                                    f"{id_prefix}-error-row-{component} {id_prefix}-error-column-{bound}"
+                                                )},
                                             ), span=4)
                                             for bound in ("floor", "ceil")
                                         ],
@@ -540,7 +556,7 @@ def build_app_layout(
                             dmc.GridCol(
                                 dmc.NumberInput(
                                     id=f"{id_prefix}-period-min",
-                                    label="Период min, с",
+                                    label=translate("builder.period_min", "ru"),
                                     value=0.01,
                                     min=1e-6,
                                     step=0.01,
@@ -553,7 +569,7 @@ def build_app_layout(
                             dmc.GridCol(
                                 dmc.NumberInput(
                                     id=f"{id_prefix}-period-max",
-                                    label="Период max, с",
+                                    label=translate("builder.period_max", "ru"),
                                     value=1000.0,
                                     min=1e-6,
                                     step=1.0,
@@ -566,7 +582,7 @@ def build_app_layout(
                             dmc.GridCol(
                                 dmc.NumberInput(
                                     id=f"{id_prefix}-periods-per-decade",
-                                    label="Периодов на декаду",
+                                    label=translate("builder.periods_per_decade", "ru"),
                                     value=5,
                                     min=0.1,
                                     step=1,
@@ -579,7 +595,7 @@ def build_app_layout(
                                 html.Div(
                                     [
                                         html.Div(
-                                            "Всего периодов",
+                                            translate("builder.period_total", "ru"), id=f"{id_prefix}-period-total-caption",
                                             style={
                                                 "fontSize": "0.85rem",
                                                 "marginBottom": "4px",
@@ -1764,7 +1780,7 @@ def build_app_layout(
                                                                 },
                                                                 children=[
                                                                     html.Div(
-                                                                        "Тип карты",
+                                                                        translate("builder.map_style", "ru"), id='builder-map-style',
                                                                         style={"whiteSpace": "nowrap"},
                                                                     ),
                                                                     dmc.Select(
@@ -1773,22 +1789,22 @@ def build_app_layout(
                                                                         clearable=False,
                                                                         size="sm",
                                                                         data=[
-                                                                            {"value": "carto-voyager", "label": "carto-voyager (default)"},
-                                                                            {"value": "satellite-streets", "label": "satellite (with labels)"},
-                                                                            {"value": "satellite", "label": "satellite (no labels)"},
+                                                                            {"value": "carto-voyager", "label": translate("builder.basemap_default", "ru")},
+                                                                            {"value": "satellite-streets", "label": translate("builder.basemap_satellite_labels", "ru")},
+                                                                            {"value": "satellite", "label": translate("builder.basemap_satellite", "ru")},
                                                                             {"value": "open-street-map", "label": "open-street-map"},
                                                                             {"value": "carto-positron", "label": "carto-positron"},
-                                                                            {"value": "carto-positron-nolabels", "label": "carto-positron (no labels)"},
+                                                                            {"value": "carto-positron-nolabels", "label": translate("builder.basemap_positron_no_labels", "ru")},
                                                                             {"value": "carto-darkmatter", "label": "carto-darkmatter"},
-                                                                            {"value": "carto-darkmatter-nolabels", "label": "carto-darkmatter (no labels)"},
-                                                                            {"value": "carto-voyager-nolabels", "label": "carto-voyager (no labels)"},
-                                                                            {"value": "white-bg", "label": "empty map"},
+                                                                            {"value": "carto-darkmatter-nolabels", "label": translate("builder.basemap_darkmatter_no_labels", "ru")},
+                                                                            {"value": "carto-voyager-nolabels", "label": translate("builder.basemap_voyager_no_labels", "ru")},
+                                                                            {"value": "white-bg", "label": translate("builder.basemap_empty", "ru")},
                                                                         ],
                                                                         style={"width": "190px"},
                                                                     ),
 
                                                                     html.Div(
-                                                                        "Подписи пикетов",
+                                                                        translate("builder.station_labels", "ru"), id='builder-station-labels',
                                                                         style={"whiteSpace": "nowrap", "marginLeft": "8px"},
                                                                     ),
 
@@ -1796,16 +1812,16 @@ def build_app_layout(
                                                                         id="edi-station-label-mode",
                                                                         value="from_filenames",
                                                                         data=[
-                                                                            {"value": "from_filenames", "label": "Имена edi-файлов"},
-                                                                            {"value": "from_sitenames", "label": "Имена точек"},
-                                                                            {"value": "no_labels", "label": "Без подписей"},
+                                                                            {"value": "from_filenames", "label": translate("builder.label_filenames", "ru")},
+                                                                            {"value": "from_sitenames", "label": translate("builder.label_stations", "ru")},
+                                                                            {"value": "no_labels", "label": translate("builder.label_none", "ru")},
                                                                         ],
                                                                         size="sm",
                                                                         style={"minWidth": "380px"},
                                                                     ),
                                                                     dmc.Checkbox(
                                                                         id="show-topography-raster-checkbox",
-                                                                        label="Показывать рельеф",
+                                                                        label=translate("builder.show_topography", "ru"),
                                                                         checked=False,
                                                                         size="sm",
                                                                         ml="md",
@@ -1814,15 +1830,16 @@ def build_app_layout(
                                                             ),
                                                             html.Div(
                                                                 id="dhexa-preview-label",
-                                                                children="Сейчас отображается: Regular mesh",
+                                                                children=bound_text(message("builder.preview_regular"), "dhexa-preview-label"),
                                                                 style={"fontSize": "0.85rem", "color": "#4b5563", "paddingLeft": "10px"},
                                                             ),
                                                             dcc.Graph(
                                                                 id="model-building-graph",
-                                                                figure=create_empty_edi_map_figure("Загрузите .edi файлы для отображения положения станций", map_style="carto-voyager",
+                                                                figure=create_empty_edi_map_figure(
+                                                                    message_text("builder.map_upload_hint"), map_style="carto-voyager",
                                                                 ),
                                                                 style={"width": "100%", "height": "360px"},
-                                                                config={"displaylogo": False, "modeBarButtonsToRemove": ["select2d", "lasso2d"], "toImageButtonOptions": {"format": "png", "filename": "MT_locations_map", "scale": 6}},
+                                                                config=_builder_graph_config("MT_locations_map"),
                                                             ),
                                                         ],
                                                     ),
@@ -1843,7 +1860,7 @@ def build_app_layout(
                                                                         multiple=True,
                                                                         accept=".edi",
                                                                         children=dmc.Button(
-                                                                            "Импортировать файлы .edi",
+                                                                            translate("builder.upload_edi", "ru"), id='builder-upload-edi',
                                                                             variant="filled",
                                                                             size="sm",
                                                                             fullWidth=True,
@@ -1870,7 +1887,7 @@ def build_app_layout(
                                                                         multiple=False,
                                                                         accept=".dat",
                                                                         children=dmc.Button(
-                                                                            "Импортировать ModEM .dat",
+                                                                            translate("builder.upload_dat", "ru"), id='builder-upload-dat',
                                                                             variant="light",
                                                                             size="sm",
                                                                             fullWidth=True,
@@ -1897,7 +1914,7 @@ def build_app_layout(
                                                                 },
                                                                 children=[
                                                                     html.Div(
-                                                                        "Инфо панель",
+                                                                        translate("builder.data_info", "ru"), id='builder-data-info',
                                                                         style={
                                                                             "fontWeight": 600,
                                                                             "marginBottom": "8px",
@@ -1925,15 +1942,15 @@ def build_app_layout(
                                             children=[
                                                 html.Details(
                                                     [
-                                                        html.Summary("Shared topography source (Regular / D-Hexa)"),
+                                                        html.Summary(translate("builder.topography_source", "ru"), id='builder-topography-source'),
                                                     dmc.Group(
                                                         [
                                                             dmc.Checkbox(
                                                                 id="topography-big-file-checkbox",
-                                                                label="Указать путь к файлу рельефа",
+                                                                label=translate("builder.topography_path", "ru"),
                                                                 checked=False,
                                                             ),
-                                                            _help_icon("Используйте для больших файлов"),
+                                                            _help_icon(translate("builder.topography_path_help", "ru"), 'builder-topography-path-help'),
                                                         ],
                                                         gap=4,
                                                         align="center",
@@ -1946,7 +1963,7 @@ def build_app_layout(
                                                             multiple=False,
                                                             accept=".xyz,.XYZ,.dat,.DAT,.txt,.TXT,.asc,.ASC,.grd,.GRD",
                                                             children=dmc.Button(
-                                                                "Загрузить файл рельефа",
+                                                                translate("builder.upload_topography", "ru"), id='builder-upload-topography',
                                                                 variant="light",
                                                                 size="sm",
                                                             ),
@@ -1963,9 +1980,7 @@ def build_app_layout(
                                                         style={"display": "none"},
                                                         children=[
                                                             html.Div(
-                                                                "The file is read directly from the server's "
-                                                                "disk at the given path, without uploading "
-                                                                "through the browser.",
+                                                                translate("builder.topography_disk_help", "ru"), id='builder-topography-disk-help',
                                                                 style={
                                                                     "color": "#6b7280",
                                                                     "fontSize": "0.85rem",
@@ -1980,7 +1995,7 @@ def build_app_layout(
                                                                         style={"flex": "1"},
                                                                     ),
                                                                     dmc.Button(
-                                                                        "Прочитать",
+                                                                        translate("builder.read_topography", "ru"),
                                                                         id="topography-path-btn",
                                                                         variant="light",
                                                                         size="sm",
@@ -2600,14 +2615,14 @@ def build_app_layout(
                                                         dmc.AccordionItem(
                                                             value="start",
                                                             children=[
-                                                                dmc.AccordionControl("Стартовая/априорная модель", icon=DashIconify(icon="tabler:cube", width=20), styles={"control": {"backgroundColor": "#F8ECE8"}}),
+                                                                dmc.AccordionControl(translate("builder.starting_model", "ru"), id='regular-starting-model-title', icon=DashIconify(icon="tabler:cube", width=20), styles={"control": {"backgroundColor": "#F8ECE8"}}),
                                                                 dmc.AccordionPanel(
                                                                     dmc.Grid(
                                                                         [
                                                         dmc.GridCol(
                                                             dmc.NumberInput(
                                                                 id="regular-initial-resistivity",
-                                                                label="УЭС полупространства, Ом·м",
+                                                                label=translate("builder.halfspace_rho", "ru"),
                                                                 value=100,
                                                                 min=0.01,
                                                                 step=10,
@@ -2619,7 +2634,7 @@ def build_app_layout(
                                                         dmc.GridCol(
                                                             dmc.Select(
                                                                 id="regular-depth-factor",
-                                                                label="Множитель рекомендуемой максимальной глубины",
+                                                                label=translate("builder.depth_factor", "ru"),
                                                                 value="4",
                                                                 clearable=False,
                                                                 data=[
@@ -2675,7 +2690,7 @@ def build_app_layout(
                                                         dmc.Divider(my="sm"),
                                                         dmc.Checkbox(
                                                             id="regular-use-topography-checkbox",
-                                                            label="Учитывать рельеф при генерации файлов моделей",
+                                                            label=translate("builder.use_topography", "ru"),
                                                             checked=False,
                                                             mb="sm",
                                                         ),
@@ -2683,7 +2698,7 @@ def build_app_layout(
                                                             [
                                                                 dmc.NumberInput(
                                                                     id="regular-topography-decimation",
-                                                                    label="Прореживание сетки",
+                                                                    label=translate("builder.decimation", "ru"),
                                                                     value=1,
                                                                     min=1,
                                                                     step=1,
@@ -2692,7 +2707,7 @@ def build_app_layout(
                                                                     style={"maxWidth": "240px"},
                                                                 ),
                                                                 _help_icon(
-                                                                    "Averages the relief grid in N×N node blocks before use. 1 = no decimation."
+                                                                    translate("builder.decimation_help", "ru"), 'regular-topography-decimation-help'
                                                                 ),
                                                             ],
                                                             gap=4,
@@ -3238,7 +3253,7 @@ def build_app_layout(
                                                                     ),
                                                                     dmc.Checkbox(
                                                                         id="dhexa-use-topography-checkbox",
-                                                                        label="Учитывать рельеф при генерации файлов моделей",
+                                                                        label=translate("builder.use_topography", "ru"),
                                                                         checked=False,
                                                                         mb="sm",
                                                                     ),
@@ -3246,7 +3261,7 @@ def build_app_layout(
                                                                         [
                                                                             dmc.NumberInput(
                                                                                 id="dhexa-topography-decimation",
-                                                                                label="Прореживание сетки",
+                                                                                label=translate("builder.decimation", "ru"),
                                                                                 value=1,
                                                                                 min=1,
                                                                                 step=1,
@@ -3255,7 +3270,7 @@ def build_app_layout(
                                                                                 style={"maxWidth": "240px"},
                                                                             ),
                                                                             _help_icon(
-                                                                                "Averages the relief grid in N×N node blocks before use. 1 = no decimation."
+                                                                                translate("builder.decimation_help", "ru"), 'dhexa-topography-decimation-help'
                                                                             ),
                                                                         ],
                                                                         gap=4,
@@ -3331,12 +3346,12 @@ def build_app_layout(
                                                                 p="sm",
                                                                 children=[
                                                                     html.Div(
-                                                                        "Настройки визуализации срезов",
+                                                                        translate("builder.slice_settings", "ru"), id='builder-slice-settings',
                                                                         style={"fontWeight": 600},
                                                                     ),
 
                                                                     dmc.Chip(
-                                                                        "Зум на ядро",
+                                                                        translate("builder.zoom_core", "ru"),
                                                                         id="slice-zoom-core-chip",
                                                                         checked=False,
                                                                         size="sm",
@@ -3350,7 +3365,7 @@ def build_app_layout(
                                                                 p="sm",
                                                                 children=[
                                                                     html.Div(
-                                                                        "Срез Восток-Север",
+                                                                        bound_text(message("builder.slice_xy"), "ws-slice-xy-title"),
                                                                         id="ws-slice-xy-title",
                                                                         style={"fontWeight": 600},
                                                                     ),
@@ -3362,7 +3377,7 @@ def build_app_layout(
                                                                             "aspectRatio": "1 / 1",
                                                                             "minHeight": "360px",
                                                                         },
-                                                                        config={"displaylogo": False, "modeBarButtonsToRemove": ["select2d", "lasso2d"], "toImageButtonOptions": {"format": "png", "filename": "XY_slice", "scale": 6}},
+                                                                        config=_builder_graph_config("XY_slice"),
                                                                     ),
                                                                 ],
                                                             ),
@@ -3372,7 +3387,7 @@ def build_app_layout(
                                                                 p="sm",
                                                                 children=[
                                                                     html.Div(
-                                                                        "Срез Восток-Глубина",
+                                                                        bound_text(message("builder.slice_xz"), "ws-slice-xz-title"),
                                                                         id="ws-slice-xz-title",
                                                                         style={"fontWeight": 600},
                                                                     ),
@@ -3380,7 +3395,7 @@ def build_app_layout(
                                                                         id="ws-slice-xz-graph",
                                                                         figure=create_empty_mesh_slice_figure(""),
                                                                         style={"height": "320px"},
-                                                                        config={"displaylogo": False, "modeBarButtonsToRemove": ["select2d", "lasso2d"], "toImageButtonOptions": {"format": "png", "filename": "XZ_slice", "scale": 6}},
+                                                                        config=_builder_graph_config("XZ_slice"),
                                                                     ),
                                                                 ],
                                                             ),
@@ -3390,7 +3405,7 @@ def build_app_layout(
                                                                 p="sm",
                                                                 children=[
                                                                     html.Div(
-                                                                        "Срез Север-Глубина",
+                                                                        bound_text(message("builder.slice_yz"), "ws-slice-yz-title"),
                                                                         id="ws-slice-yz-title",
                                                                         style={"fontWeight": 600},
                                                                     ),
@@ -3398,7 +3413,7 @@ def build_app_layout(
                                                                         id="ws-slice-yz-graph",
                                                                         figure=create_empty_mesh_slice_figure(""),
                                                                         style={"height": "320px"},
-                                                                        config={"displaylogo": False, "modeBarButtonsToRemove": ["select2d", "lasso2d"], "toImageButtonOptions": {"format": "png", "filename": "YZ_slice", "scale": 6}},
+                                                                        config=_builder_graph_config("YZ_slice"),
                                                                     ),
                                                                 ],
                                                             ),
@@ -3408,14 +3423,14 @@ def build_app_layout(
                                                                 p="sm",
                                                                 children=[
                                                                     html.Div(
-                                                                        "\u041a\u0430\u0436\u0443\u0449\u0435\u0435\u0441\u044f \u0441\u043e\u043f\u0440\u043e\u0442\u0438\u0432\u043b\u0435\u043d\u0438\u0435",
+                                                                        translate("builder.apparent_rho", "ru"), id='builder-apparent-rho',
                                                                         style={"fontWeight": 600},
                                                                     ),
                                                                     dmc.Select(
                                                                         id="ws-rho-mode-select",
                                                                         value="both",
                                                                         data=[
-                                                                            {"value": "both", "label": "\u03c1xy \u0438 \u03c1yx"},
+                                                                            {"value": "both", "label": translate("builder.rho_both", "ru")},
                                                                             {"value": "rho_xy", "label": "\u03c1xy"},
                                                                             {"value": "rho_yx", "label": "\u03c1yx"},
                                                                             {"value": "rho_eff", "label": "\u03c1eff"},
@@ -3426,9 +3441,9 @@ def build_app_layout(
                                                                     ),
                                                                     dcc.Graph(
                                                                         id="ws-apparent-rho-graph",
-                                                                        figure=create_empty_mesh_slice_figure("", "\u0418\u043c\u043f\u043e\u0440\u0442\u0438\u0440\u0443\u0439\u0442\u0435 .edi \u0444\u0430\u0439\u043b\u044b"),
+                                                                        figure=create_empty_mesh_slice_figure("", message_text("builder.import_edi_hint")),
                                                                         style={"height": "425px"},
-                                                                        config={"displaylogo": False, "modeBarButtonsToRemove": ["select2d", "lasso2d"], "toImageButtonOptions": {"format": "png", "filename": "apparent_resistivity", "scale": 6}},
+                                                                        config=_builder_graph_config("apparent_resistivity"),
                                                                     ),
                                                                 ],
                                                             ),

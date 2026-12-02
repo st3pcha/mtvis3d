@@ -6,7 +6,8 @@ from dash import ALL, Input, Output, State, ctx, no_update, set_props
 
 from mtvis.i18n import render_message, resolve_locale, translate
 from mtvis.callbacks.colorbar_callbacks import auto_placeholders
-from mtvis.layout.main_layout import VIS_PALETTE_LABELS
+from mtvis.error_policy import ERROR_COMPONENTS
+from mtvis.layout.main_layout import BUILDER_GRAPH_IDS, VIS_PALETTE_LABELS
 from mtvis.layout.nrms_tab_layout import (
     CONVERGENCE_CHOICE_LABELS, CONVERGENCE_GRAPH_IDS, CONVERGENCE_TEXT_LABELS,
     NRMS_CHOICE_LABELS, NRMS_GRAPH_IDS, NRMS_TEXT_LABELS,
@@ -185,9 +186,91 @@ VISUALIZATION_LABELS = (
       for index in range(5) for bound in ("min", "max")),
 )
 
+BUILDER_LABELS = (
+    ("builder-map-style", "children", "builder.map_style"),
+    ("builder-station-labels", "children", "builder.station_labels"),
+    ("builder-upload-edi", "children", "builder.upload_edi"),
+    ("builder-upload-dat", "children", "builder.upload_dat"),
+    ("builder-data-info", "children", "builder.data_info"),
+    ("builder-topography-source", "children", "builder.topography_source"),
+    ("builder-topography-path-help", "label", "builder.topography_path_help"),
+    ("builder-upload-topography", "children", "builder.upload_topography"),
+    ("builder-topography-disk-help", "children", "builder.topography_disk_help"),
+    ("topography-path-btn", "children", "builder.read_topography"),
+    ("builder-slice-settings", "children", "builder.slice_settings"),
+    ("slice-zoom-core-chip", "children", "builder.zoom_core"),
+    ("builder-apparent-rho", "children", "builder.apparent_rho"),
+    ("show-topography-raster-checkbox", "label", "builder.show_topography"),
+    ("topography-big-file-checkbox", "label", "builder.topography_path"),
+    *((f"{branch}-observations-title", "children", f"builder.{branch}_observations")
+      for branch in ("regular", "dhexa")),
+    *((f"{branch}-{stem}", prop, f"builder.{key}")
+      for branch in ("regular", "dhexa") for stem, prop, key in (
+        ("initial-resistivity", "label", "halfspace_rho"),
+        ("depth-factor", "label", "depth_factor"),
+        ("use-topography-checkbox", "label", "use_topography"),
+        ("topography-decimation", "label", "decimation"),
+        ("topography-decimation-help", "label", "decimation_help"),
+        ("origin-title", "children", "origin"),
+        ("origin-easting", "label", "origin_easting"),
+        ("origin-northing", "label", "origin_northing"),
+        ("origin-lat-caption", "children", "origin_lat"),
+        ("origin-lon-caption", "children", "origin_lon"),
+        ("starting-model-title", "children", "starting_model"),
+        ("impedance-mode", "label", "impedance_block"),
+        ("include-tipper", "label", "include_tipper"),
+        ("impedance-error-value", "label", "impedance_floor"),
+        ("tipper-error-value", "label", "tipper_floor"),
+        ("use-error-floor", "label", "use_error_floor"),
+        ("use-error-ceil", "label", "use_error_ceil"),
+        ("period-min", "label", "period_min"),
+        ("period-max", "label", "period_max"),
+        ("periods-per-decade", "label", "periods_per_decade"),
+        ("error-by-component-title", "children", "error_by_component"),
+        ("period-total-caption", "children", "period_total"),
+        ("impedance-error-ceil-value", "label", "impedance_error_ceil"),
+        ("tipper-error-ceil-value", "label", "tipper_error_ceil"),
+        ("error-column-component", "children", "error_col_component"),
+        ("error-column-floor", "children", "error_col_floor"),
+        ("error-column-ceil", "children", "error_col_ceil"),
+    )),
+    *((f"{branch}-{component}-error-{bound}-value", "placeholder", "builder.general_error")
+      for branch in ("regular", "dhexa") for component in ERROR_COMPONENTS for bound in ("floor", "ceil")),
+)
+
+BUILDER_CHOICES = (
+    ("edi-basemap-style", "data", (
+        ("carto-voyager", "builder.basemap_default"),
+        ("satellite-streets", "builder.basemap_satellite_labels"),
+        ("satellite", "builder.basemap_satellite"),
+        ("open-street-map", "builder.open_street_map"),
+        ("carto-positron", "builder.carto_positron"),
+        ("carto-positron-nolabels", "builder.basemap_positron_no_labels"),
+        ("carto-darkmatter", "builder.carto_darkmatter"),
+        ("carto-darkmatter-nolabels", "builder.basemap_darkmatter_no_labels"),
+        ("carto-voyager-nolabels", "builder.basemap_voyager_no_labels"),
+        ("white-bg", "builder.basemap_empty"),
+    )),
+    ("edi-station-label-mode", "data", (
+        ("from_filenames", "builder.label_filenames"),
+        ("from_sitenames", "builder.label_stations"),
+        ("no_labels", "builder.label_none"),
+    )),
+    ("ws-rho-mode-select", "data", (
+        ("both", "builder.rho_both"),
+        ("rho_xy", "builder.rho_xy"),
+        ("rho_yx", "builder.rho_yx"),
+        ("rho_eff", "builder.rho_eff"),
+    )),
+    *((f"{branch}-impedance-mode", "data", tuple((mode, f"builder.impedance_{mode}")
+                                                for mode in ("full", "off_diagonal", "none")))
+      for branch in ("regular", "dhexa")),
+)
+
+
 TEXT_LABELS = (
     PILOT_LABELS + SECTION_LABELS + VISUALIZATION_LABELS + CURVE_TEXT_LABELS
-    + NRMS_TEXT_LABELS + CONVERGENCE_TEXT_LABELS
+    + NRMS_TEXT_LABELS + CONVERGENCE_TEXT_LABELS + BUILDER_LABELS
 )
 CHOICE_LABELS = (
     ("slice-legend-layout", "data", (("vertical", "slice.legend_right"), ("horizontal", "slice.legend_top"))),
@@ -201,7 +284,7 @@ CHOICE_LABELS = (
     ("vis-load-reset-settings", "data", tuple((scope, f"vis.reset.{scope}") for scope in ("nothing", "limits", "all"))),
     ("vis-file-axis-order", "data", (("north_east", "vis.file_x_north"), ("east_north", "vis.file_x_east"))),
     ("colormap-dropdown", "data", VIS_PALETTE_LABELS),
-) + CURVE_CHOICE_LABELS + NRMS_CHOICE_LABELS + CONVERGENCE_CHOICE_LABELS
+) + CURVE_CHOICE_LABELS + NRMS_CHOICE_LABELS + CONVERGENCE_CHOICE_LABELS + BUILDER_CHOICES
 
 
 def _label_values(locale):
@@ -227,6 +310,9 @@ DYNAMIC_TEXT_CONTAINERS = (
     "observed-curves-section",
     "rms-analysis-message",
     "nlcg-log-section", "misfit-history-section",
+    "edi-import-status", "topography-import-status", "dhexa-preview-label",
+    "regular-period-total", "dhexa-period-total",
+    "ws-slice-xy-title", "ws-slice-xz-title", "ws-slice-yz-title",
 )
 
 
@@ -241,7 +327,7 @@ def localization_hooks() -> dict[str, str]:
     startup_labels["inversion-rms-map-period"] = {"label": translate("period", "en")}
     labels_json = json.dumps(startup_labels).replace("<", "\\u003c")
     containers_json = json.dumps([*DYNAMIC_TEXT_CONTAINERS, "vtk-status-message"])
-    direct_graphs = json.dumps(NRMS_GRAPH_IDS + CONVERGENCE_GRAPH_IDS)
+    direct_graphs = json.dumps(NRMS_GRAPH_IDS + CONVERGENCE_GRAPH_IDS + BUILDER_GRAPH_IDS)
     return {
         "layout_post": f"layout => window.mtvisLocalization.prepareLayout(layout, {labels_json}, {direct_graphs})",
         "request_post": (
@@ -254,7 +340,7 @@ def register_localization_callbacks(app) -> None:
     app.clientside_callback(
         "() => { window.mtvisLocalization.updateObservedCurves(); "
         f"window.mtvisLocalization.updateNrmsFigures({json.dumps(NRMS_GRAPH_IDS)}); "
-        f"window.mtvisLocalization.updateDirectFigures({json.dumps(CONVERGENCE_GRAPH_IDS)}); }}",
+        f"window.mtvisLocalization.updateDirectFigures({json.dumps(CONVERGENCE_GRAPH_IDS + BUILDER_GRAPH_IDS)}); }}",
         Input("ui-language", "value"),
     )
     period_labels = {

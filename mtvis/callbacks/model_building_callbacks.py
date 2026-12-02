@@ -32,6 +32,9 @@ from mtvis.dhexa_planner import (
 )
 from mtvis.femtic_export import build_femtic_obs_site, build_femtic_stations_csv
 from mtvis.error_policy import component_error_input_ids, component_error_overrides
+from mtvis.i18n import join_messages, message, message_text, translate
+from mtvis.slice_i18n import bind_figure_text, localize_slice_figure
+from mtvis.visualization_i18n import bound_text
 
 
 TOPOGRAPHY_ALIGNMENT_RESIDUAL_THRESHOLD_M = 100.0
@@ -60,11 +63,7 @@ def _topography_fill_message(meta):
         return ""
     percent = 100 * float(meta["filled_nodes_fraction"])
     distance_km = float(meta["fill_max_distance_m"]) / 1000
-    return (
-        f"Автоматически восстановлено {count} отсутствующих высот ({percent:.2f}%). "
-        f"Максимальное расстояние до исходных данных: {distance_km:.3g} км. "
-        "Восстановленные высоты являются оценкой по соседним данным."
-    )
+    return message_text("builder.relief_fill", count=count, percent=percent, distance=distance_km)
 
 
 def _observation_configuration(
@@ -540,10 +539,10 @@ def _read_topography_disk_path(raw_path) -> tuple:
     """Read a relief file directly from a server-side path."""
     cleaned = (raw_path or "").strip().strip('"').strip("'").strip()
     if not cleaned:
-        raise ValueError("Не указан путь к файлу рельефа")
+        raise ValueError(message_text("builder.relief_path_missing"))
     file_path = Path(cleaned)
     if not file_path.is_file():
-        raise ValueError(f"Файл не найден: {cleaned}")
+        raise ValueError(message_text("builder.relief_path_not_found", path=cleaned))
     return (
         file_path.read_text(encoding="utf-8", errors="ignore"),
         file_path.name,
@@ -970,15 +969,21 @@ def register_model_building_callbacks(
         normalized = _normalize_wave_sign_text(sign)
         return f"exp({normalized}iωt)"
 
-    def _wave_sign_source_label(value):
-        normalized = str(value or "").strip().lower()
-        mapping = {
-            "header": "from file header",
-            "inferred_from_impedance": "inferred from Zxy/Zyx",
-            "default": "default",
-            "edi_default": "default",
-        }
-        return mapping.get(normalized, "")
+    def _import_wave_sign_text(meta):
+        labels = ", ".join(
+            f"{kind} {_wave_sign_label(meta[f'wave_sign_{component}'])}"
+            for kind, component in (("Z", "impedance"), ("T", "tipper"), ("M", "magnetic"))
+        )
+        source = {
+            "header": "builder.tf_header",
+            "inferred_from_impedance": "builder.tf_inferred",
+            "default": "builder.tf_default",
+            "edi_default": "builder.tf_default",
+        }.get(str(meta.get("wave_sign_impedance_source") or "").strip().lower())
+        summary = message("builder.tf_convention", signs=labels)
+        if source:
+            summary = message("builder.tf_with_source", summary=summary, source=message(source))
+        return bound_text(summary, "builder-source-tf-convention")
 
     def _format_wave_sign_summary(
         *,
@@ -1012,23 +1017,23 @@ def register_model_building_callbacks(
 
     def _decode_uploaded_text_payload(uploaded_content):
         if not uploaded_content:
-            raise ValueError("Uploaded file content is empty")
+            raise ValueError(message_text("builder.upload_empty"))
         try:
             _, encoded_payload = str(uploaded_content).split(",", 1)
         except ValueError as error:
-            raise ValueError("Invalid uploaded file payload") from error
+            raise ValueError(message_text("builder.upload_invalid")) from error
 
         try:
             raw_bytes = base64.b64decode(encoded_payload)
         except (ValueError, TypeError) as error:
-            raise ValueError("Failed to decode uploaded file payload") from error
+            raise ValueError(message_text("builder.upload_decode")) from error
 
         for encoding in ("utf-8-sig", "utf-8", "cp1251", "latin-1"):
             try:
                 return raw_bytes.decode(encoding)
             except UnicodeDecodeError:
                 continue
-        raise ValueError("Could not decode uploaded text file")
+        raise ValueError(message_text("builder.upload_text_decode"))
 
     def _augment_topography_meta_with_station_coverage(meta, stations_payload):
         meta_copy = dict(meta or {})
@@ -1344,6 +1349,20 @@ def register_model_building_callbacks(
             variant="light",
         )
 
+    def _topography_loaded_text(meta, stations_payload, factor=1):
+        source = meta["source_name"]
+        loaded = (
+            message("builder.relief_loaded_decimated", factor=factor, source=source)
+            if factor > 1 else message("builder.relief_loaded", source=source)
+        )
+        fill = _topography_fill_message(meta)
+        map_status = message(
+            "builder.relief_map_enabled" if stations_from_store_payload(stations_payload)
+            else "builder.relief_map_waiting"
+        )
+        return bound_text(join_messages(filter(None, (loaded, fill, map_status)), " "),
+                          "builder-relief-loaded")
+
     @app.callback(
         Output("regular-use-error-floor", "disabled"),
         Output("regular-use-error-ceil", "disabled"),
@@ -1529,11 +1548,14 @@ def register_model_building_callbacks(
         )
 
         if not merged_dataset.stations:
-            err_text = "; ".join(skipped[:4]) if skipped else f"нет валидных файлов {source_label}"
+            err_text = (
+                join_messages(skipped[:4], "; ") if skipped
+                else message("builder.import_no_files", source=source_label)
+            )
             return (
-                create_empty_edi_map_figure("Импорт не удался", map_style=basemap_style),
+                create_empty_edi_map_figure(message_text("builder.import_failed_map"), map_style=basemap_style),
                 html.Div(
-                    f"Не удалось импортировать данные ({err_text})",
+                    bound_text(message("builder.import_failed", error=err_text), "builder-import-error"),
                     style={"color": "#b91c1c", "fontWeight": 500},
                 ),
                 [],
@@ -1653,7 +1675,7 @@ def register_model_building_callbacks(
             )
         else:
             fig = create_empty_edi_map_figure(
-                "В источнике нет валидных lat/lon; сетка рассчитана по локальным восток/север",
+                message_text("builder.map_local_coordinates"),
                 map_style=basemap_style,
             )
 
@@ -1666,58 +1688,46 @@ def register_model_building_callbacks(
                 radius="sm",
                 p="sm",
                 children=[
-                    html.Div(f"Источник: {source_label}"),
-                    html.Div(f"Добавлено станций: {len(merged_dataset.stations)}"),
-                    html.Div(f"Импортировано файлов: {imported_count}"),
-                    html.Div(
-                        _format_wave_sign_summary(
-                            impedance_sign=model_building_meta["wave_sign_impedance"],
-                            tipper_sign=model_building_meta["wave_sign_tipper"],
-                            magnetic_sign=model_building_meta["wave_sign_magnetic"],
-                            source_label=_wave_sign_source_label(
-                                model_building_meta.get("wave_sign_impedance_source", "")
-                            ),
+                    html.Div(bound_text(message("builder.source", source=source_label), "builder-data-source")),
+                    html.Div(bound_text(message("builder.station_count", count=len(merged_dataset.stations)),
+                                        "builder-data-station-count")),
+                    html.Div(bound_text(message("builder.file_count", count=imported_count), "builder-data-file-count")),
+                    html.Div(_import_wave_sign_text(model_building_meta)),
+                    *[
+                        html.Div(bound_text(
+                            message("builder.coordinate_range", axis=message(f"builder.{axis}"),
+                                    values=f"{float(np.nanmin(values)):.{precision}f} .. {float(np.nanmax(values)):.{precision}f}",
+                                    units=message("builder.metres") if precision == 1 else "")
+                            if values.size and np.all(np.isfinite(values))
+                            else message("builder.coordinate_empty", axis=message(f"builder.{axis}")),
+                            f"builder-data-{axis}",
+                        ))
+                        for axis, values, precision in (
+                            ("latitude", valid_lats, 6), ("longitude", valid_lons, 6),
+                            ("east", east_values, 1), ("north", north_values, 1),
                         )
-                    ),
-                    html.Div(
-                        f"Широта: {float(np.nanmin(valid_lats)):.6f} .. {float(np.nanmax(valid_lats)):.6f}"
-                        if valid_lats.size
-                        else "Широта: нет валидных данных"
-                    ),
-                    html.Div(
-                        f"Долгота: {float(np.nanmin(valid_lons)):.6f} .. {float(np.nanmax(valid_lons)):.6f}"
-                        if valid_lons.size
-                        else "Долгота: нет валидных данных"
-                    ),
-                    html.Div(
-                        f"Восток: {float(np.nanmin(east_values)):.1f} .. {float(np.nanmax(east_values)):.1f}"
-                        if east_values.size and np.all(np.isfinite(east_values))
-                        else "Восток: нет валидных данных"
-                    ),
-                    html.Div(
-                        f"Север: {float(np.nanmin(north_values)):.1f} .. {float(np.nanmax(north_values)):.1f}"
-                        if north_values.size and np.all(np.isfinite(north_values))
-                        else "Север: нет валидных данных"
-                    ),
-                    html.Div(
-                        f"Проекция (UTM): EPSG:{projection.get('model_epsg', 'не определена')}"
-                        if projection is not None
-                        else "Проекция (UTM): не используется"
-                    ),
+                    ],
+                    html.Div(bound_text(
+                        message("builder.projection_epsg", epsg=projection["model_epsg"])
+                        if projection is not None and projection.get("model_epsg") is not None
+                        else message("builder.projection_unknown" if projection is not None else "builder.projection_local"),
+                        "builder-data-projection",
+                    )),
                 ],
             )
         ]
         if projection is not None and projection.get("warning"):
             status_children.append(
                 html.Div(
-                    str(projection["warning"]),
+                    bound_text(projection.get("warning_source", projection["warning"]), "builder-projection-warning"),
                     style={"color": "#92400e", "marginTop": "8px"},
                 )
             )
         if skipped:
             status_children.append(
                 html.Div(
-                    "Пропущено: " + "; ".join(skipped[:6]),
+                    bound_text(message("builder.import_skipped", files=join_messages(skipped[:6], "; ")),
+                               "builder-import-skipped"),
                     style={"color": "#92400e", "marginTop": "8px"},
                 )
             )
@@ -1896,7 +1906,7 @@ def register_model_building_callbacks(
                 None,
                 None,
                 html.Div(
-                    f"Ошибка импорта рельефа: {error}",
+                    bound_text(message("builder.relief_import_error", error=error), "builder-relief-error"),
                     style={"color": "#b91c1c", "fontWeight": 500},
                 ),
                 dash.no_update,
@@ -1911,22 +1921,11 @@ def register_model_building_callbacks(
             topography_meta = topography_payload["meta"]
             if big_file_mode:
                 topography_meta["source_path"] = str(topography_path)
-            loaded_text = f"Файл рельефа загружен: {source_name}"
-            fill_message = _topography_fill_message(topography_meta)
-            if fill_message:
-                loaded_text += ". " + fill_message
-            if stations_from_store_payload(stations_payload):
-                loaded_text += ". Отображение на карте включено."
-            else:
-                loaded_text += (
-                    ". Отображение включено; слой появится на карте "
-                    "после загрузки EDI-станций."
-                )
             return (
                 topography_payload,
                 topography_meta,
                 html.Div(
-                    loaded_text,
+                    _topography_loaded_text(topography_meta, stations_payload),
                     style={"color": "#065f46", "fontWeight": 500},
                 ),
                 True,
@@ -1937,7 +1936,7 @@ def register_model_building_callbacks(
                 None,
                 None,
                 html.Div(
-                    f"Ошибка импорта XYZ: {error}",
+                    bound_text(message("builder.relief_parse_error", error=error), "builder-relief-error"),
                     style={"color": "#b91c1c", "fontWeight": 500},
                 ),
                 dash.no_update,
@@ -1962,21 +1961,9 @@ def register_model_building_callbacks(
             topography["meta"], stations_payload,
         )
         topography["meta"] = meta
-        factor = meta["decimation_factor"]
-        loaded_text = (
-            f"Файл рельефа загружен (прорежён ×{factor}): {meta['source_name']}"
-            if factor > 1 else f"Файл рельефа загружен: {meta['source_name']}"
-        )
-        fill_message = _topography_fill_message(meta)
-        if fill_message:
-            loaded_text += ". " + fill_message
-        loaded_text += (
-            ". Отображение на карте включено."
-            if stations_from_store_payload(stations_payload)
-            else ". Отображение включено; слой появится на карте после загрузки EDI-станций."
-        )
         return topography, meta, _topography_stats_children(meta), html.Div(
-            loaded_text, style={"color": "#065f46", "fontWeight": 500},
+            _topography_loaded_text(meta, stations_payload, meta["decimation_factor"]),
+            style={"color": "#065f46", "fontWeight": 500},
         )
 
     @app.callback(
@@ -2686,34 +2673,31 @@ def register_model_building_callbacks(
             return edited
         raise dash.exceptions.PreventUpdate
 
-    def update_dat_total_periods_label(
-        period_min,
-        period_max,
-        periods_per_decade,
-    ):
-        try:
-            p_min = float(period_min) if period_min is not None else 0.01
-            p_max = float(period_max) if period_max is not None else 1000.0
-            ppd = float(periods_per_decade) if periods_per_decade is not None else 5.0
-            grid = make_log_period_grid(
-                period_min=p_min,
-                period_max=p_max,
-                periods_per_decade=ppd,
-            )
-            return str(int(grid.size))
-        except (TypeError, ValueError):
-            return "ошибка"
-    
-    
-    for branch in ("regular", "dhexa"):
-        app.callback(
+    def _register_period_total(branch):
+        @app.callback(
             Output(f"{branch}-period-total", "children"),
             [
                 Input(f"{branch}-period-min", "value"),
                 Input(f"{branch}-period-max", "value"),
                 Input(f"{branch}-periods-per-decade", "value"),
             ],
-        )(update_dat_total_periods_label)
+        )
+        def update_dat_total_periods_label(period_min, period_max, periods_per_decade):
+            try:
+                p_min = float(period_min) if period_min is not None else 0.01
+                p_max = float(period_max) if period_max is not None else 1000.0
+                ppd = float(periods_per_decade) if periods_per_decade is not None else 5.0
+                grid = make_log_period_grid(
+                    period_min=p_min,
+                    period_max=p_max,
+                    periods_per_decade=ppd,
+                )
+                return str(int(grid.size))
+            except (TypeError, ValueError):
+                return bound_text(message("builder.period_error"), f"{branch}-period-total-error")
+
+    for branch in ("regular", "dhexa"):
+        _register_period_total(branch)
 
 
     @app.callback(
@@ -3384,9 +3368,10 @@ def register_model_building_callbacks(
         Input("mesh-strategy-tabs", "value"),
     )
     def update_dhexa_preview_label(active_tab):
-        if active_tab == "dhexa":
-            return "Сейчас отображается: Planned D-Hexa refinement"
-        return "Сейчас отображается: Regular mesh"
+        return bound_text(
+            message("builder.preview_dhexa" if active_tab == "dhexa" else "builder.preview_regular"),
+            "dhexa-preview-label",
+        )
 
     @app.callback(
         Output("regular-export-controls", "style"),
@@ -3688,6 +3673,14 @@ def register_model_building_callbacks(
         dhexa_plan,
         active_mesh_tab,
     ):
+        axes = ("xy", "xz", "yz")
+
+        def empty_slices(key):
+            return (
+                *(create_empty_mesh_slice_figure("", message_text(key)) for _axis in axes),
+                *(bound_text(message(f"builder.slice_{axis}"), f"ws-slice-{axis}-title") for axis in axes),
+            )
+
         triggered_ids = {
             item["prop_id"].rsplit(".", 1)[0]
             for item in callback_context.triggered
@@ -3700,17 +3693,7 @@ def register_model_building_callbacks(
 
         stations = stations_from_store_payload(stations_payload)
         if not stations:
-            empty_xy = create_empty_mesh_slice_figure("", "Импортируйте .edi файлы")
-            empty_xz = create_empty_mesh_slice_figure("", "Импортируйте .edi файлы")
-            empty_yz = create_empty_mesh_slice_figure("", "Импортируйте .edi файлы")
-            return (
-                empty_xy,
-                empty_xz,
-                empty_yz,
-                "Срез Восток-Север",
-                "Срез Восток-Глубина",
-                "Срез Север-Глубина",
-            )
+            return empty_slices("builder.import_edi_hint")
 
         show_plan = active_mesh_tab == "dhexa"
         model = (
@@ -3719,17 +3702,7 @@ def register_model_building_callbacks(
             else None if show_plan else deserialize_preview_model(preview_model_data)
         )
         if model is None:
-            wait_xy = create_empty_mesh_slice_figure("", "Пересчёт сетки...")
-            wait_xz = create_empty_mesh_slice_figure("", "Пересчёт сетки...")
-            wait_yz = create_empty_mesh_slice_figure("", "Пересчёт сетки...")
-            return (
-                wait_xy,
-                wait_xz,
-                wait_yz,
-                "Срез Восток-Север",
-                "Срез Восток-Глубина",
-                "Срез Север-Глубина",
-            )
+            return empty_slices("builder.slice_waiting")
 
         try:
             east_edges, north_edges, depth_edges = model_east_north_edges(model)
@@ -3742,17 +3715,7 @@ def register_model_building_callbacks(
                 )
         except (TypeError, ValueError, KeyError):
             logger.exception("Ошибка построения срезов сетки")
-            empty_xy = create_empty_mesh_slice_figure("", "Ошибка построения модели")
-            empty_xz = create_empty_mesh_slice_figure("", "Ошибка построения модели")
-            empty_yz = create_empty_mesh_slice_figure("", "Ошибка построения модели")
-            return (
-                empty_xy,
-                empty_xz,
-                empty_yz,
-                "Срез Восток-Север",
-                "Срез Восток-Глубина",
-                "Срез Север-Глубина",
-            )
+            return empty_slices("builder.slice_error")
 
         selected_east = (
             float(0.5 * (east_edges[0] + east_edges[-1])) if east_edges.size else 0.0
@@ -3902,14 +3865,24 @@ def register_model_building_callbacks(
         selected_north_km = selected_north * scale_to_km
         selected_depth_km = selected_depth * scale_to_km
 
+        east_label = message("builder.east")
+        north_label = message("builder.north")
+        depth_label = message("builder.depth")
+        east_km = message_text("builder.axis_km", axis=east_label)
+        north_km = message_text("builder.axis_km", axis=north_label)
+        depth_km = message_text("builder.axis_km", axis=depth_label)
+        xy_trace_bindings = []
+        xz_trace_bindings = []
+        yz_trace_bindings = []
+
         xy_fig = draw_grid_slice(
             x_edges=east_edges_km,
             y_edges=north_edges_km,
             x_range=east_range_km,
             y_range=north_range_km,
             title="",
-            x_label="Восток, \u043a\u043c",
-            y_label="Север, \u043a\u043c",
+            x_label=east_km,
+            y_label=north_km,
             core_rect=(
                 core_east_min_km,
                 core_east_max_km,
@@ -3926,6 +3899,12 @@ def register_model_building_callbacks(
         xy_fig.add_hline(y=0.0, line_width=1, line_dash="4px,3px", line_color="rgba(15,23,42,0.55)")
 
         if station_east_km.size:
+            xy_trace_bindings.extend((
+                {"path": ["data", 1, "hovertemplate"], **message(
+                    "builder.slice_xy_hover", east=east_label, north=north_label)},
+                {"path": ["data", len(xy_fig.data), "hovertemplate"],
+                 **message("builder.slice_station_hover", depth="")},
+            ))
             xy_custom = np.column_stack(
                 (
                     np.array(site_names_en, dtype=object),
@@ -3951,16 +3930,6 @@ def register_model_building_callbacks(
                     marker={"size": 14, "color": "rgba(0,0,0,0)", "opacity": 0.0},
                     customdata=xy_custom,
                     showlegend=False,
-                    hovertemplate=(
-                        "<b>%{customdata[0]}</b><br>"
-                        "\u0424\u0430\u0439\u043b: %{customdata[1]}<br>"
-                        "ModEM X (С): %{customdata[3]:.1f} м<br>"
-                        "ModEM Y (В): %{customdata[2]:.1f} м<br>"
-                        "UTM E: %{customdata[4]:.1f} м<br>"
-                        "UTM N: %{customdata[5]:.1f} м<br>"
-                        "Шир: %{customdata[6]:.5f}<br>"
-                        "Дол: %{customdata[7]:.5f}<extra></extra>"
-                    ),
                 )
             )
         if station_labels_en:
@@ -3994,8 +3963,8 @@ def register_model_building_callbacks(
             x_range=east_range_km,
             y_range=depth_display_range_km,
             title="",
-            x_label="Восток, \u043a\u043c",
-            y_label="Глубина, \u043a\u043c",
+            x_label=east_km,
+            y_label=depth_km,
             core_rect=(
                 core_east_min_km,
                 core_east_max_km,
@@ -4007,6 +3976,10 @@ def register_model_building_callbacks(
             equal_aspect=False,
         )
         if station_east_km.size:
+            xz_trace_bindings.append(
+                {"path": ["data", len(xz_fig.data), "hovertemplate"], **message(
+                    "builder.slice_station_hover", depth=message("builder.slice_surface_depth"))}
+            )
             xz_depth = np.full(
                 station_east_km.shape,
                 float(marker_depth_level_km),
@@ -4027,17 +4000,6 @@ def register_model_building_callbacks(
                     marker={"size": 6, "color": "#111827", "opacity": 0.9, "symbol": "triangle-down"},
                     customdata=xz_custom,
                     showlegend=False,
-                    hovertemplate=(
-                        "<b>%{customdata[0]}</b><br>"
-                        "\u0424\u0430\u0439\u043b: %{customdata[1]}<br>"
-                        "ModEM X (С): %{customdata[3]:.1f} м<br>"
-                        "ModEM Y (В): %{customdata[2]:.1f} м<br>"
-                        "UTM E: %{customdata[4]:.1f} м<br>"
-                        "UTM N: %{customdata[5]:.1f} м<br>"
-                        "Шир: %{customdata[6]:.5f}<br>"
-                        "Дол: %{customdata[7]:.5f}<br>"
-                        "Глубина: 0 м<extra></extra>"
-                    ),
                 )
             )
             if station_labels_en:
@@ -4072,8 +4034,8 @@ def register_model_building_callbacks(
             x_range=north_range_km,
             y_range=depth_display_range_km,
             title="",
-            x_label="Север, \u043a\u043c",
-            y_label="Глубина, \u043a\u043c",
+            x_label=north_km,
+            y_label=depth_km,
             core_rect=(
                 core_north_min_km,
                 core_north_max_km,
@@ -4085,6 +4047,10 @@ def register_model_building_callbacks(
             equal_aspect=False,
         )
         if station_north_km.size:
+            yz_trace_bindings.append(
+                {"path": ["data", len(yz_fig.data), "hovertemplate"], **message(
+                    "builder.slice_station_hover", depth=message("builder.slice_surface_depth"))}
+            )
             yz_depth = np.full(
                 station_north_km.shape,
                 float(marker_depth_level_km),
@@ -4110,17 +4076,6 @@ def register_model_building_callbacks(
                     marker={"size": 6, "color": "#111827", "opacity": 0.9, "symbol": "triangle-down"},
                     customdata=yz_custom,
                     showlegend=False,
-                    hovertemplate=(
-                        "<b>%{customdata[0]}</b><br>"
-                        "\u0424\u0430\u0439\u043b: %{customdata[1]}<br>"
-                        "ModEM X (С): %{customdata[3]:.1f} м<br>"
-                        "ModEM Y (В): %{customdata[2]:.1f} м<br>"
-                        "UTM E: %{customdata[4]:.1f} м<br>"
-                        "UTM N: %{customdata[5]:.1f} м<br>"
-                        "Шир: %{customdata[6]:.5f}<br>"
-                        "Дол: %{customdata[7]:.5f}<br>"
-                        "Глубина: 0 м<extra></extra>"
-                    ),
                 )
             )
             if station_labels_en:
@@ -4189,14 +4144,27 @@ def register_model_building_callbacks(
                     line=line,
                     fillcolor="rgba(0,0,0,0)",
                 )
-        preview_label = "Planned D-Hexa" if show_plan else "Regular"
+        revision = f"mesh-slices-{time.time_ns()}"
+        for figure, x, y, bindings in (
+            (xy_fig, east_km, north_km, xy_trace_bindings),
+            (xz_fig, east_km, depth_km, xz_trace_bindings),
+            (yz_fig, north_km, depth_km, yz_trace_bindings),
+        ):
+            figure.update_layout(uirevision=revision)
+            bind_figure_text(figure, [
+                {"path": ["layout", "xaxis", "title", "text"], **x.source},
+                {"path": ["layout", "yaxis", "title", "text"], **y.source},
+                *bindings,
+            ])
+            localize_slice_figure(figure, "ru")
+        preview = message("builder.preview_name_dhexa") if show_plan else "Regular"
         return (
             xy_fig,
             xz_fig,
             yz_fig,
-            f"{preview_label}: Восток-Север (Глубина = {selected_depth_km:.2f} км)",
-            f"{preview_label}: Восток-Глубина (Север = {selected_north_km:.2f} км)",
-            f"{preview_label}: Север-Глубина (Восток = {selected_east_km:.2f} км)",
+            *(bound_text(message(f"builder.slice_{axis}_at", preview=preview, value=value),
+                         f"ws-slice-{axis}-title")
+              for axis, value in zip(axes, (selected_depth_km, selected_north_km, selected_east_km))),
         )
 
 
@@ -4304,11 +4272,13 @@ def register_model_building_callbacks(
         use_full = not bool(zoom_core_checked)
         east_target = east_range_full if use_full else east_range_core
         north_target = north_range_full if use_full else north_range_core
+        reset_revision = f"mesh-reset-{time.time_ns()}"
 
         if triggered == "ws-slice-xy-graph":
             if not xy_figure:
                 raise dash.exceptions.PreventUpdate
             fig = go.Figure(xy_figure)
+            fig.update_layout(uirevision=reset_revision)
             fig.update_xaxes(range=[east_target[0], east_target[1]], autorange=False)
             fig.update_yaxes(range=[north_target[0], north_target[1]], autorange=False)
             return fig, no_update, no_update
@@ -4317,6 +4287,7 @@ def register_model_building_callbacks(
             if not xz_figure:
                 raise dash.exceptions.PreventUpdate
             fig = go.Figure(xz_figure)
+            fig.update_layout(uirevision=reset_revision)
             fig.update_xaxes(range=[east_target[0], east_target[1]], autorange=False)
             fig.update_yaxes(range=depth_display_reversed, autorange=False)
             return no_update, fig, no_update
@@ -4324,6 +4295,7 @@ def register_model_building_callbacks(
         if not yz_figure:
             raise dash.exceptions.PreventUpdate
         fig = go.Figure(yz_figure)
+        fig.update_layout(uirevision=reset_revision)
         fig.update_xaxes(range=[north_target[0], north_target[1]], autorange=False)
         fig.update_yaxes(range=depth_display_reversed, autorange=False)
         return no_update, no_update, fig
@@ -4352,9 +4324,26 @@ def register_model_building_callbacks(
             template="plotly_white",
             margin={"l": 56, "r": 16, "t": 8, "b": 48},
             legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "x": 0.0},
+            uirevision=f"apparent-rho-{time.time_ns()}",
         )
-        fig.update_xaxes(type="log", title="Период, с", showgrid=True, gridcolor="rgba(148,163,184,0.22)")
-        fig.update_yaxes(type="log", title="ρ<sub>каж</sub>, Ом·м", showgrid=True, gridcolor="rgba(148,163,184,0.22)")
+        fig.update_xaxes(type="log", showgrid=True, gridcolor="rgba(148,163,184,0.22)")
+        fig.update_yaxes(type="log", showgrid=True, gridcolor="rgba(148,163,184,0.22)")
+        bindings = [
+            {"path": ["layout", "xaxis", "title", "text"], "key": "period"},
+            {"path": ["layout", "yaxis", "title", "text"], "key": "builder.rho_axis"},
+        ]
+
+        def finish():
+            bind_figure_text(fig, bindings)
+            localize_slice_figure(fig, "ru")
+            return fig, default_rho_value, default_rho_value
+
+        def empty_annotation(key):
+            bindings.append({"path": ["layout", "annotations", 0, "text"], "key": key})
+            fig.add_annotation(
+                xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False,
+                font={"size": 14, "color": "#64748b"},
+            )
 
         default_rho_value = no_update
         rho_max = 1e20
@@ -4362,16 +4351,8 @@ def register_model_building_callbacks(
         period_max = 1e9
 
         if not stations:
-            fig.add_annotation(
-                text="Импортируйте .edi файлы",
-                xref="paper",
-                yref="paper",
-                x=0.5,
-                y=0.5,
-                showarrow=False,
-                font={"size": 14, "color": "#64748b"},
-            )
-            return fig, default_rho_value, default_rho_value
+            empty_annotation("builder.import_edi_hint")
+            return finish()
 
         def _extract_apparent_series(station_obj, component_key: str):
             periods_vals: list[float] = []
@@ -4480,6 +4461,8 @@ def register_model_building_callbacks(
             ys = points_by_component[component_key]["y"]
             if not xs:
                 continue
+            bindings.append({"path": ["data", len(fig.data), "hovertemplate"],
+                             **message("builder.rho_cloud_hover", component=legend_names[component_key])})
             fig.add_trace(
                 go.Scattergl(
                     x=xs,
@@ -4488,11 +4471,6 @@ def register_model_building_callbacks(
                     name=legend_names[component_key],
                     marker={"color": cloud_colors[component_key], "size": 3, "symbol": "circle"},
                     customdata=points_by_component[component_key]["site"],
-                    hovertemplate=(
-                        "Станция: %{customdata}<br>"
-                        "Период: %{x:.4g} с<br>"
-                        f"{legend_names[component_key]}: %{{y:.4g}}<extra></extra>"
-                    ),
                 )
             )
 
@@ -4525,32 +4503,28 @@ def register_model_building_callbacks(
                 if np.isfinite(mm_log) and np.isfinite(md_log)
             ]
             if not valid_triplets:
-                fig.add_annotation(
-                    text="\u041d\u0435\u0442 \u0434\u0430\u043d\u043d\u044b\u0445 \u0434\u043b\u044f \u043e\u0442\u043e\u0431\u0440\u0430\u0436\u0435\u043d\u0438\u044f",
-                    xref="paper",
-                    yref="paper",
-                    x=0.5,
-                    y=0.5,
-                    showarrow=False,
-                    font={"size": 14, "color": "#64748b"},
-                )
-                return fig, default_rho_value, default_rho_value
+                empty_annotation("builder.rho_no_data")
+                return finish()
 
             periods_sorted = [t[0] for t in valid_triplets]
             means_log = [t[1] for t in valid_triplets]
             medians_log = [t[2] for t in valid_triplets]
             means = [float(10.0 ** v) for v in means_log]
             medians = [float(10.0 ** v) for v in medians_log]
+            for index, stat in enumerate(("mean", "median"), start=len(fig.data)):
+                bindings.extend((
+                    {"path": ["data", index, "name"], "key": f"builder.rho_{stat}_by_period"},
+                    {"path": ["data", index, "hovertemplate"], **message(
+                        "builder.rho_stat_hover", stat=message(f"builder.rho_{stat}"))},
+                ))
 
             fig.add_trace(
                 go.Scatter(
                     x=periods_sorted,
                     y=means,
                     mode="lines+markers",
-                    name="Среднее по периодам",
                     line={"color": mean_color, "width": 2.0},
                     marker={"color": mean_color, "size": 3, "symbol": "square"},
-                    hovertemplate="Период: %{x:.4g} с<br>Среднее: %{y:.4g}<extra></extra>",
                 )
             )
 
@@ -4559,10 +4533,8 @@ def register_model_building_callbacks(
                     x=periods_sorted,
                     y=medians,
                     mode="lines+markers",
-                    name="Медиана по периодам",
                     line={"color": median_color, "width": 2.0},
                     marker={"color": median_color, "size": 3, "symbol": "diamond"},
-                    hovertemplate="Период: %{x:.4g} с<br>Медиана: %{y:.4g}<extra></extra>",
                 )
             )
 
@@ -4583,14 +4555,22 @@ def register_model_building_callbacks(
             p_min = float(periods_sorted[0])
             p_max = float(periods_sorted[-1])
 
+            for index, (stat, label) in enumerate((
+                ("mean", mean_of_means_label), ("median", median_of_medians_label),
+            ), start=len(fig.data)):
+                summary = message(f"builder.rho_{stat}_summary")
+                bindings.extend((
+                    {"path": ["data", index, "name"],
+                     **message("builder.rho_summary_legend", stat=summary, value=label)},
+                    {"path": ["data", index, "hovertemplate"],
+                     **message("builder.rho_summary_hover", stat=summary)},
+                ))
             fig.add_trace(
                 go.Scatter(
                     x=[p_min, p_max],
                     y=[mean_of_means, mean_of_means],
                     mode="lines",
-                    name=f"Среднее средних = {mean_of_means_label} Ом·м",
                     line={"color": mean_color, "width": 2.6, "dash": "5px, 3px"},
-                    hovertemplate="Среднее средних: %{y:.4g} Ом·м<extra></extra>",
                 )
             )
             fig.add_trace(
@@ -4598,9 +4578,7 @@ def register_model_building_callbacks(
                     x=[p_min, p_max],
                     y=[median_of_medians, median_of_medians],
                     mode="lines",
-                    name=f"Медиана медиан = {median_of_medians_label} Ом·м",
                     line={"color": median_color, "width": 2.6, "dash": "5px, 3px"},
-                    hovertemplate="Медиана медиан: %{y:.4g} Ом·м<extra></extra>",
                 )
             )
 
@@ -4609,7 +4587,7 @@ def register_model_building_callbacks(
                 y=mean_of_means,
                 xref="x",
                 yref="y",
-                text=f"Ој = {mean_of_means:.3g}",
+                text=f"μ = {mean_of_means:.3g}",
                 showarrow=False,
                 xanchor="left",
                 yanchor="bottom",
@@ -4668,17 +4646,9 @@ def register_model_building_callbacks(
             fig.update_yaxes(autorange=True)
 
         if not fig.data:
-            fig.add_annotation(
-                text="Нет данных для отображения",
-                xref="paper",
-                yref="paper",
-                x=0.5,
-                y=0.5,
-                showarrow=False,
-                font={"size": 14, "color": "#64748b"},
-            )
+            empty_annotation("builder.rho_no_data")
 
-        return fig, default_rho_value, default_rho_value
+        return finish()
 
 
     @app.callback(

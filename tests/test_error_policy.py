@@ -8,6 +8,7 @@ from mtvis.error_policy import (
     ERROR_COMPONENTS, component_error_input_ids, component_error_overrides,
     resolve_error_policy,
 )
+from mtvis.i18n import translate
 from mtvis.io_parsers import build_modem_data_from_stations, read_edi_content, read_modem_content
 from mtvis.mt_data_structures import Component, ComponentData, FrequencyData, StationData
 from test_branch_data_ownership import (
@@ -215,19 +216,27 @@ def test_component_policy_reaches_all_exports_with_scaling_and_masks(monkeypatch
 def test_branch_error_ui_defaults_and_private_callbacks(branch):
     section = _find_component_by_id(app.layout, f"{branch}-component-error-section")
     assert section.open is False
-    assert section.children[0].children == "Индивидуальные floor / ceil по компонентам"
+    assert section.children[0].children == translate("builder.error_by_component", "ru")
     ids = component_error_input_ids(branch)
     assert len(ids) == 12
-    assert _collect_component_ids(section) == {section.id, *ids}
+    assert _collect_component_ids(section) == {
+        section.id, *ids, f"{branch}-error-by-component-title",
+        *(f"{branch}-error-column-{column}" for column in ("component", "floor", "ceil")),
+        *(f"{branch}-error-row-{component}" for component in ERROR_COMPONENTS),
+    }
     for control_id in ids:
         control = _find_component_by_id(section, control_id)
         assert control.value is None
         assert control.clampBehavior == "none"
-    for name, value in (("impedance-error-value", 0.05), ("tipper-error-value", 0.02),
-                        ("impedance-error-ceil-value", 1.0), ("tipper-error-ceil-value", None)):
+    for name, value, label in (
+        ("impedance-error-value", 0.05, "builder.impedance_floor"),
+        ("tipper-error-value", 0.02, "builder.tipper_floor"),
+        ("impedance-error-ceil-value", 1.0, "builder.impedance_error_ceil"),
+        ("tipper-error-ceil-value", None, "builder.tipper_error_ceil"),
+    ):
         control = _find_component_by_id(app.layout, f"{branch}-{name}")
         assert control.value == value
-        assert "Error-" in control.label
+        assert control.label == translate(label, "ru")
         assert "recommend" not in control.label.lower()
         assert "effective" not in control.label.lower()
     assert _find_component_by_id(app.layout, f"{branch}-use-error-floor").checked is True

@@ -2,9 +2,10 @@ from dash import dcc, html
 import dash_mantine_components as dmc
 from dash_iconify import DashIconify
 
-from mtvis.i18n import get_labels, message, translate
+from mtvis.i18n import message, translate
 from mtvis.layout.main_layout import _clip_bounds_grid
 from mtvis.layout.pseudo_section_tab_layout import _SETTINGS_PANEL_WIDTH, _section_title
+from mtvis.plotly_views import PLOTLY_RU_DICTIONARY
 from mtvis.sections_plotting import SLICE_FONT_FAMILY_DEFAULT, SLICE_FONT_FAMILY_OPTIONS
 from mtvis.visualization_i18n import bound_text
 
@@ -81,11 +82,6 @@ NRMS_TEXT_LABELS = (
 )
 NRMS_CHOICE_LABELS = tuple((_RMS_PREFIX + suffix, "data", choices) for suffix, choices in _RMS_CHOICES.items())
 NRMS_GRAPH_IDS = tuple(f"{_RMS_PREFIX}{panel}-graph" for panel in ("map", "side"))
-PLOTLY_RU_DICTIONARY = {
-    text: translate(key, "ru")
-    for key, text in get_labels("en").items() if key.startswith("curves.modebar.")
-}
-
 _CONVERGENCE_LABELS = {
     "nlcg-log-show-only-nrms": "convergence.only_nrms",
     "nlcg-log-label-by-alpha": "convergence.alpha_labels",
