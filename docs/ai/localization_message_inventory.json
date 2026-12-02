@@ -4,40 +4,60 @@
     "function": "JavaScript",
     "text": "(flat ? \"Разрез слишком плоский\" : \"Разрез слишком узкий\") +",
     "line": 85,
-    "classification": "deferred_slices",
-    "reason": "ResizeObserver writes DOM text independently of Dash locale; requires a client-side message result channel."
+    "classification": "localized_final",
+    "reason": "Presentation uses the current locale while preserving the original operation.",
+    "translation_keys": [
+      "slice.fit_flat",
+      "slice.fit_narrow"
+    ]
   },
   {
     "file": "mtvis/assets/slice_figure_fit.js",
     "function": "JavaScript",
     "text": "\": нарисован с растяжением по вертикали \" +",
     "line": 86,
-    "classification": "deferred_slices",
-    "reason": "ResizeObserver writes DOM text independently of Dash locale; requires a client-side message result channel."
+    "classification": "localized_final",
+    "reason": "Presentation uses the current locale while preserving the original operation.",
+    "translation_keys": [
+      "slice.fit_flat",
+      "slice.fit_narrow"
+    ]
   },
   {
     "file": "mtvis/assets/slice_figure_fit.js",
     "function": "JavaScript",
     "text": "\" вместо \" +",
     "line": 88,
-    "classification": "deferred_slices",
-    "reason": "ResizeObserver writes DOM text independently of Dash locale; requires a client-side message result channel."
+    "classification": "localized_final",
+    "reason": "Presentation uses the current locale while preserving the original operation.",
+    "translation_keys": [
+      "slice.fit_flat",
+      "slice.fit_narrow"
+    ]
   },
   {
     "file": "mtvis/assets/slice_figure_fit.js",
     "function": "JavaScript",
     "text": "(flat ? \" (высота\" : \" (ширина\") +",
     "line": 90,
-    "classification": "deferred_slices",
-    "reason": "ResizeObserver writes DOM text independently of Dash locale; requires a client-side message result channel."
+    "classification": "localized_final",
+    "reason": "Presentation uses the current locale while preserving the original operation.",
+    "translation_keys": [
+      "slice.fit_flat",
+      "slice.fit_narrow"
+    ]
   },
   {
     "file": "mtvis/assets/slice_figure_fit.js",
     "function": "JavaScript",
     "text": "\" разреза — не меньше \" +",
     "line": 91,
-    "classification": "deferred_slices",
-    "reason": "ResizeObserver writes DOM text independently of Dash locale; requires a client-side message result channel."
+    "classification": "localized_final",
+    "reason": "Presentation uses the current locale while preserving the original operation.",
+    "translation_keys": [
+      "slice.fit_flat",
+      "slice.fit_narrow"
+    ]
   },
   {
     "file": "mtvis/callbacks/analysis_callbacks.py",
@@ -353,16 +373,22 @@
     "function": "export_depth_profile_callback",
     "text": "Выберите пункт МТЗ (нужны наблюденные или модельные данные)",
     "line": 2088,
-    "classification": "deferred_slices",
-    "reason": "Existing mixed figure/download Outputs; extract text publication without triggering builder on locale."
+    "classification": "localized_final",
+    "reason": "Presentation uses the current locale while preserving the original operation.",
+    "translation_keys": [
+      "slice.rhoz_select_station"
+    ]
   },
   {
     "file": "mtvis/callbacks/analysis_callbacks.py",
     "function": "export_depth_profile_callback",
     "text": "f'Не удалось выгрузить Rho(Z): {error}'",
     "line": 2093,
-    "classification": "deferred_slices",
-    "reason": "Existing mixed figure/download Outputs; extract text publication without triggering builder on locale."
+    "classification": "localized_final",
+    "reason": "Presentation uses the current locale while preserving the original operation.",
+    "translation_keys": [
+      "slice.rhoz_export_error"
+    ]
   },
   {
     "file": "mtvis/callbacks/visualization_callbacks.py",
@@ -799,24 +825,33 @@
     "function": "register_visualization_callbacks [JavaScript]",
     "text": "return \"3D-сцена не найдена\";",
     "line": 2266,
-    "classification": "deferred_3d",
-    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+    "classification": "localized_final",
+    "reason": "Presentation uses the current locale while preserving the original operation.",
+    "translation_keys": [
+      "vis.png_no_scene"
+    ]
   },
   {
     "file": "mtvis/callbacks/visualization_callbacks.py",
     "function": "register_visualization_callbacks [JavaScript]",
     "text": "return \"Не удалось сохранить PNG\";",
     "line": 2357,
-    "classification": "deferred_3d",
-    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+    "classification": "localized_final",
+    "reason": "Presentation uses the current locale while preserving the original operation.",
+    "translation_keys": [
+      "vis.png_failure"
+    ]
   },
   {
     "file": "mtvis/callbacks/visualization_callbacks.py",
     "function": "register_visualization_callbacks [JavaScript]",
     "text": "return `Сохранено: ${output.width}×${output.height} px`;",
     "line": 2366,
-    "classification": "deferred_3d",
-    "reason": "Load/validation or asynchronous PNG path; split text results from computation before first-frame-safe translation."
+    "classification": "localized_final",
+    "reason": "Presentation uses the current locale while preserving the original operation.",
+    "translation_keys": [
+      "vis.png_saved"
+    ]
   },
   {
     "file": "mtvis/femtic_station_metadata.py",
@@ -1663,24 +1698,33 @@
     "function": "export_vertical_profile_at_station",
     "text": "Модель не загружена",
     "line": 7456,
-    "classification": "deferred_slices",
-    "reason": "Rho(Z) export returns file content plus formatted status; preserve data and separate status presentation later."
+    "classification": "localized_final",
+    "reason": "Presentation uses the current locale while preserving the original operation.",
+    "translation_keys": [
+      "slice.rhoz_no_model"
+    ]
   },
   {
     "file": "mtvis/sections_plotting.py",
     "function": "export_vertical_profile_at_station",
     "text": "Выгрузка Rho(Z) доступна только для прямоугольной сетки (ModEM)",
     "line": 7458,
-    "classification": "deferred_slices",
-    "reason": "Rho(Z) export returns file content plus formatted status; preserve data and separate status presentation later."
+    "classification": "localized_final",
+    "reason": "Presentation uses the current locale while preserving the original operation.",
+    "translation_keys": [
+      "slice.rhoz_rectilinear_only"
+    ]
   },
   {
     "file": "mtvis/sections_plotting.py",
     "function": "export_vertical_profile_at_station",
     "text": "В модели не найдены значения УЭС по ячейкам",
     "line": 7470,
-    "classification": "deferred_slices",
-    "reason": "Rho(Z) export returns file content plus formatted status; preserve data and separate status presentation later."
+    "classification": "localized_final",
+    "reason": "Presentation uses the current locale while preserving the original operation.",
+    "translation_keys": [
+      "slice.rhoz_missing_resistivity"
+    ]
   },
   {
     "file": "mtvis/sections_plotting.py",
@@ -1703,8 +1747,11 @@
     "function": "export_vertical_profile_at_station",
     "text": "f'Rho(Z) под пунктом МТЗ {STATION_NAMES.label(station)}: ячейка ({x_centers[x_idx]:.3f}, {y_centers[y_idx]:.3f}) км, слоев {len(rho_profile)}'",
     "line": 7494,
-    "classification": "deferred_slices",
-    "reason": "Rho(Z) export returns file content plus formatted status; preserve data and separate status presentation later."
+    "classification": "localized_final",
+    "reason": "Presentation uses the current locale while preserving the original operation.",
+    "translation_keys": [
+      "slice.rhoz_exported"
+    ]
   },
   {
     "file": "mtvis/layout/nrms_tab_layout.py",

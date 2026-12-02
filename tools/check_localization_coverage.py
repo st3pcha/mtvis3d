@@ -82,7 +82,7 @@ SCOPED_FUNCTIONS = {
 }
 LOCALIZED = {
     "localized_p1", "localized_curves", "localized_nrms", "localized_convergence",
-    "localized_builder", "localized_regular", "localized_dhexa",
+    "localized_builder", "localized_regular", "localized_dhexa", "localized_final",
 }
 CYRILLIC = re.compile("[А-Яа-яЁё]")
 

@@ -75,6 +75,10 @@ assert.deepEqual(firstButtons.map(button => button.props.children), input.ruCapt
 
 const enLayout = structuredClone(input.layout);
 prepareLayout(enLayout);
+const png = {key: "vis.png_saved", params: {width: 800, height: 600}};
+assert.equal(window.mtvisLocalization.formatClientMessage(png, "en"), "Saved: 800×600 px");
+assert.equal(window.mtvisLocalization.formatClientMessage(png, "ru"), "Сохранено: 800×600 px");
+assert.equal(window.mtvisLocalization.formatClientMessage(null, "en"), "");
 index(enLayout);
 assert.equal(propsById.get("ui-language").value, "ru");  // Dash restores the selector next.
 assert.equal(propsById.get("ui-language").persistence_type, "local");

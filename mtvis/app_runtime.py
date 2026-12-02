@@ -132,7 +132,7 @@ class AppRuntime:
 
     def decode_uploaded_text(self, uploaded_content: str) -> str:
         if "," not in uploaded_content:
-            raise ValueError("Invalid upload payload")
+            raise ValueError(message_text("builder.upload_payload", source_locale="en"))
         _, encoded_payload = uploaded_content.split(",", 1)
         decoded_bytes = base64.b64decode(encoded_payload)
         return decoded_bytes.decode("utf-8", errors="ignore")

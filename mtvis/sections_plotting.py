@@ -1580,7 +1580,7 @@ def _component_value_for_pseudo_section(
             return np.nan
         return phase_value if 0 <= phase_value <= 90 else phase_value + 180
 
-    raise ValueError(f"Unsupported pseudo-section value kind: {value_kind}")
+    raise ValueError(message_text("pseudo.unknown_quantity", source_locale="en", value_kind=value_kind))
 
 
 def _aligned_component_matrix(
@@ -1611,11 +1611,11 @@ def _finite_min_max(*arrays: np.ndarray) -> tuple[float, float]:
         if np.asarray(array, dtype=float).size > 0
     ]
     if not values:
-        raise ValueError("No pseudo-section values available")
+        raise ValueError(message_text("pseudo.values_missing", source_locale="en"))
     combined = np.concatenate(values)
     finite_values = combined[np.isfinite(combined)]
     if finite_values.size == 0:
-        raise ValueError("No finite pseudo-section values available")
+        raise ValueError(message_text("pseudo.values_nonfinite", source_locale="en"))
     return float(np.min(finite_values)), float(np.max(finite_values))
 
 
@@ -1992,10 +1992,10 @@ def _tetrahedral_sample_distance(dataset) -> float:
     cell_count = int(dataset.GetNumberOfCells())
     cells = vtk_to_numpy(dataset.GetCells().GetData())
     if cells.size != cell_count * 5:
-        raise ValueError("Tetra heatmap requires four-node cells")
+        raise ValueError(message_text("sections.tetra_cells", source_locale="en"))
     cells = cells.reshape((cell_count, 5))
     if not np.all(cells[:, 0] == 4):
-        raise ValueError("Tetra heatmap requires four-node cells")
+        raise ValueError(message_text("sections.tetra_cells", source_locale="en"))
 
     sample_count = min(cell_count, 50_000)
     sample_indices = np.linspace(0, cell_count - 1, sample_count, dtype=np.int64)
@@ -2006,7 +2006,7 @@ def _tetrahedral_sample_distance(dataset) -> float:
         np.isfinite(horizontal_spans) & (horizontal_spans > 0.0)
     ]
     if positive_spans.size == 0:
-        raise ValueError("Tetra horizontal cell size could not be determined")
+        raise ValueError(message_text("sections.tetra_cell_size", source_locale="en"))
     return max(float(np.quantile(positive_spans, 0.1)) * 0.5, 1e-6)
 
 
@@ -2014,10 +2014,10 @@ def _hexahedral_sample_distance(dataset) -> float:
     cell_count = int(dataset.GetNumberOfCells())
     cells = vtk_to_numpy(dataset.GetCells().GetData())
     if cells.size != cell_count * 9:
-        raise ValueError("DHEXA heatmap requires hexahedral cells")
+        raise ValueError(message_text("sections.hexa_cells", source_locale="en"))
     cells = cells.reshape((cell_count, 9))
     if not np.all(cells[:, 0] == 8):
-        raise ValueError("DHEXA heatmap requires hexahedral cells")
+        raise ValueError(message_text("sections.hexa_cells", source_locale="en"))
 
     points = vtk_to_numpy(dataset.GetPoints().GetData())
     cell_points = points[cells[:, 1:]]
@@ -2027,7 +2027,7 @@ def _hexahedral_sample_distance(dataset) -> float:
         (x_widths[x_widths > 0.0], y_widths[y_widths > 0.0])
     )
     if positive_widths.size == 0:
-        raise ValueError("DHEXA horizontal cell size could not be determined")
+        raise ValueError(message_text("sections.hexa_cell_size", source_locale="en"))
     return max(float(np.min(positive_widths)) * 0.5, 1e-6)
 
 
@@ -2075,7 +2075,7 @@ def _get_unstructured_sampling_cache(dataset) -> dict[str, Any]:
         centers = np.asarray(pv.wrap(dataset).cell_centers().points, dtype=float)
         resistivity_array = dataset.GetCellData().GetArray("resistivity")
         if resistivity_array is None:
-            raise ValueError("Unstructured cell-data resistivity was not found")
+            raise ValueError(message_text("sections.cell_resistivity", source_locale="en"))
         resistivity = vtk_to_numpy(resistivity_array).astype(float, copy=False)
         air = np.isfinite(resistivity) & (resistivity >= AIR_RESISTIVITY_MIN)
         valid = np.isfinite(resistivity) & (resistivity > 0.0) & ~air
@@ -2606,7 +2606,7 @@ def _get_unstructured_profile_raster(
         or not np.isfinite(float(plot_depth))
         or float(plot_depth) <= 0.0
     ):
-        raise ValueError(f"{mesh_name} heatmap depth could not be determined")
+        raise ValueError(message_text("sections.depth_unknown", source_locale="en", mesh_name=mesh_name))
     plot_depth = float(plot_depth)
 
     raster_key = _unstructured_raster_cache_key(
@@ -2688,7 +2688,7 @@ def _get_unstructured_profile_raster(
         top_z = float(raster_cache["top_z"])
         vertical_span = plot_depth - top_z
         if vertical_span <= 0.0:
-            raise ValueError(f"{mesh_name} heatmap depth range is empty")
+            raise ValueError(message_text("sections.depth_empty", source_locale="en", mesh_name=mesh_name))
         required_rows = max(int(np.ceil(vertical_span / sample_distance)), 1)
         heatmap_data = raster_cache["heatmap_data"]
         calculated_rows = int(heatmap_data.shape[0])
@@ -2742,17 +2742,17 @@ def _create_legacy_unstructured_profile_heatmap_plotly(
     if not is_tetrahedral:
         cells = vtk_to_numpy(cache_dataset.GetCells().GetData())
         if cells.size != cell_count * 9:
-            raise ValueError("DHEXA heatmap requires hexahedral cells")
+            raise ValueError(message_text("sections.hexa_cells", source_locale="en"))
         cells = cells.reshape((cell_count, 9))
         if not np.all(cells[:, 0] == 8):
-            raise ValueError("DHEXA heatmap requires hexahedral cells")
+            raise ValueError(message_text("sections.hexa_cells", source_locale="en"))
 
     resistivity_array = cache_dataset.GetCellData().GetArray("resistivity")
     if (
         resistivity_array is None
         or resistivity_array.GetNumberOfTuples() != cell_count
     ):
-        raise ValueError(f"{mesh_name} cell-data resistivity was not found")
+        raise ValueError(message_text("sections.typed_resistivity", source_locale="en", mesh_name=mesh_name))
 
     (
         ordered_profile_stations,
@@ -2762,7 +2762,7 @@ def _create_legacy_unstructured_profile_heatmap_plotly(
         is_manual_profile,
     ) = _resolve_heatmap_profile_context(station_dataset, active_profile)
     if profile_points_2d.size == 0:
-        raise ValueError("Profile points could not be ordered")
+        raise ValueError(message_text("sections.profile_order", source_locale="en"))
 
     (
         heatmap_data,
@@ -2852,7 +2852,7 @@ def _canonical_profile_display_viewport(
     z_start = float(canonical.diagnostics["z_range"][0])
     z_end = float(plot_depth)
     if s_end <= s_start or z_end <= z_start:
-        raise ValueError("Canonical heatmap viewport is empty")
+        raise ValueError(message_text("sections.raster_window", source_locale="en"))
 
     raster_s_start, raster_s_end = s_start, s_end
     raster_z_start, raster_z_end = z_start, z_end
@@ -2981,7 +2981,7 @@ def _create_unstructured_profile_heatmap_plotly(
         is_manual_profile,
     ) = _resolve_heatmap_profile_context(station_dataset, active_profile)
     if profile_points_2d.size == 0:
-        raise ValueError("Profile points could not be ordered")
+        raise ValueError(message_text("sections.profile_order", source_locale="en"))
     # Co-located stations of the automatic profile give zero-length segments.
     distinct_vertices = np.concatenate(
         ([True], np.any(np.diff(profile_points_2d, axis=0) != 0.0, axis=1))
@@ -2995,7 +2995,7 @@ def _create_unstructured_profile_heatmap_plotly(
         or not np.isfinite(float(plot_depth))
         or float(plot_depth) <= 0.0
     ):
-        raise ValueError(f"{mesh_name} heatmap depth could not be determined")
+        raise ValueError(message_text("sections.depth_unknown", source_locale="en", mesh_name=mesh_name))
 
     canonical = _get_unstructured_canonical_profile_slice(
         cache_dataset, profile_points_2d
@@ -3541,7 +3541,7 @@ def _create_profile_heatmap_figure(
     except Exception as e:
         import traceback
 
-        error_msg = message_text("p1.slice.build_error", error=str(e))
+        error_msg = message_text("p1.slice.build_error", error=e)
         logger.error(error_msg)
         traceback.print_exc()
         return None, error_msg
@@ -4405,7 +4405,7 @@ def create_multiple_pseudo_sections_plotly(
     except Exception as e:
         import traceback
 
-        error_msg = message_text("p1.pseudo.build_error", error=str(e))
+        error_msg = message_text("p1.pseudo.build_error", error=e)
         logger.error(error_msg)
         traceback.print_exc()
         return None, error_msg
@@ -7686,9 +7686,9 @@ def export_vertical_profile_at_station(station, step_format=True):
     step_format=True - ступенчатый вид (кровля и подошва каждой ячейки).
     """
     if cache_dataset is None:
-        return None, "Модель не загружена"
+        return None, message_text("slice.rhoz_no_model")
     if not cache_dataset.IsA("vtkRectilinearGrid"):
-        return None, "Выгрузка Rho(Z) доступна только для прямоугольной сетки (ModEM)"
+        return None, message_text("slice.rhoz_rectilinear_only")
 
     dims = cache_dataset.GetDimensions()
     x_coords = vtk_to_numpy(cache_dataset.GetXCoordinates()).astype(float)
@@ -7700,7 +7700,7 @@ def export_vertical_profile_at_station(station, step_format=True):
         resistivity_array = cache_dataset.GetCellData().GetScalars()
     n_cells = (dims[0] - 1) * (dims[1] - 1) * (dims[2] - 1)
     if resistivity_array is None or resistivity_array.GetNumberOfTuples() != n_cells:
-        return None, "В модели не найдены значения УЭС по ячейкам"
+        return None, message_text("slice.rhoz_missing_resistivity")
 
     resistivity_3d = vtk_to_numpy(resistivity_array).astype(float).reshape(
         dims[2] - 1, dims[1] - 1, dims[0] - 1
@@ -7723,9 +7723,9 @@ def export_vertical_profile_at_station(station, step_format=True):
         for z, rho in zip(z_centers, rho_profile):
             lines.append(f"{rho:.6f}\t{z:.6f}")
 
-    message = (
-        f"Rho(Z) под пунктом МТЗ {STATION_NAMES.label(station)}: ячейка ({x_centers[x_idx]:.3f}, "
-        f"{y_centers[y_idx]:.3f}) км, слоев {len(rho_profile)}"
+    status = message_text(
+        "slice.rhoz_exported", station=STATION_NAMES.label(station),
+        x=float(x_centers[x_idx]), y=float(y_centers[y_idx]), count=len(rho_profile),
     )
-    logger.info(message)
-    return "\n".join(lines) + "\n", message
+    logger.info(status)
+    return "\n".join(lines) + "\n", status

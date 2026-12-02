@@ -193,14 +193,7 @@ Minimalism applies to how the solution is implemented, not to reducing the reque
 
 ## Documentation discipline
 
-- At the end of a major step, update the relevant `docs/ai/*.md` files instead of relying on chat memory.
-- Prefer short checkpoint summaries that record:
-  - what was implemented
-  - which files changed
-  - what remains unfinished
-  - risks or uncertainties
-  - the next minimal step
-- For large multi-step features, keep `docs/ai/FEATURE_SPEC_*.md` and `docs/ai/REFERENCE_*.md` aligned with the current implementation state.
+- Keep durable contracts, rationale and scientifically relevant evidence in the existing canonical guides or specifications. Record inputs, parameters, versions and artifact locations needed to reproduce results.
 
 ## Internationalization requirements
 

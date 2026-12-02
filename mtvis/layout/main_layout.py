@@ -43,9 +43,7 @@ def _builder_graph_config(filename):
         "modeBarButtonsToRemove": ["select2d", "lasso2d"],
         "toImageButtonOptions": {"format": "png", "filename": filename, "scale": 6},
         "locale": "ru",
-        "locales": {"ru": {"dictionary": {
-            **PLOTLY_RU_DICTIONARY, "Reset view": translate("builder.modebar_reset_view", "ru"),
-        }}},
+        "locales": {"ru": {"dictionary": PLOTLY_RU_DICTIONARY}},
     }
 
 
@@ -1496,12 +1494,12 @@ def build_app_layout(
             children=[
                 dmc.Text("Выбор профиля", id="vis-profile-selection-title", fw=600, mb=4),
                 dmc.Text(
-                    "Постройте профиль на карте: последовательно щелкайте по пунктам "
-                    "МТЗ — каждый щелчок добавляет вершину ломаной, — или нарисуйте "
-                    "линию вручную инструментом «Draw open path» на панели над картой. "
-                    "Пункты МТЗ, попадающие в коридор заданной ширины, проецируются "
-                    "на профиль. Профиль используется во вкладках «2D-срезы» и "
-                    "«Псевдоразрезы», а также для обрезки 3D-модели.",
+                    translate(
+                        "vis.profile_selection_help", "ru",
+                        draw_open_path=translate("vis.tool.draw_open_path", "ru"),
+                        slices=translate("tabs.slices", "ru"),
+                        pseudo=translate("tabs.pseudo", "ru"),
+                    ),
                     id="vis-profile-selection-help",
                     size="xs",
                     c="dimmed",
@@ -1520,6 +1518,8 @@ def build_app_layout(
                     style={"height": "420px"},
                     config={
                         "displaylogo": False,
+                        "locale": "ru",
+                        "locales": {"ru": {"dictionary": PLOTLY_RU_DICTIONARY}},
                         "modeBarButtonsToRemove": ["select2d", "lasso2d"],
                         "modeBarButtonsToAdd": ["drawopenpath", "drawline", "eraseshape"],
                         "edits": {"shapePosition": True},
@@ -1625,7 +1625,8 @@ def build_app_layout(
                             size="xs",
                         ),
                         _checkbox("vtk-png-export-trim", "trim", "Обрезать белые поля", checked=True),
-                        dmc.Text(id="vtk-png-export-status", size="sm", c="dimmed"),
+                            dcc.Store(id="vtk-png-source"),
+                            dmc.Text(id="vtk-png-export-status", size="sm", c="dimmed", **{"aria-live": "polite"}),
                     ],
                     gap="sm",
                     align="center",
@@ -1820,7 +1821,7 @@ def build_app_layout(
                                                                             {"value": "carto-voyager-nolabels", "label": translate("builder.basemap_voyager_no_labels", "ru")},
                                                                             {"value": "white-bg", "label": translate("builder.basemap_empty", "ru")},
                                                                         ],
-                                                                        style={"width": "190px"},
+                                                                        style={"width": "250px"},
                                                                     ),
 
                                                                     html.Div(

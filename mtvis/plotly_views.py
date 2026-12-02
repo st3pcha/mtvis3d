@@ -15,7 +15,8 @@ from mtvis.slice_i18n import bind_figure_text, localize_slice_figure
 DEFAULT_COLORSCALE = color_scales.DEFAULT_SCALE
 PLOTLY_RU_DICTIONARY = {
     text: translate(key, "ru")
-    for key, text in get_labels("en").items() if key.startswith("curves.modebar.")
+    for key, text in get_labels("en").items()
+    if key.startswith("curves.modebar.") or key in ("vis.tool.draw_open_path", "builder.modebar_reset_view")
 }
 
 

@@ -197,24 +197,24 @@ def _read_surfer_ascii_grid(content: str) -> Tuple[np.ndarray, np.ndarray, np.nd
     lines = content.lstrip("\ufeff \t\r\n").splitlines()
     try:
         if len(lines) < 6 or lines[0].strip() != "DSAA":
-            raise ValueError("Expected a DSAA header and grid values")
+            raise ValueError(message_text("relief.dsaa_header", source_locale="en"))
         nx, ny = map(int, lines[1].split())
         xmin, xmax = map(float, lines[2].split())
         ymin, ymax = map(float, lines[3].split())
         zmin, zmax = map(float, lines[4].split())
         if nx < 2 or ny < 2:
-            raise ValueError("Grid must have at least 2x2 nodes")
+            raise ValueError(message_text("relief.dsaa_nodes", source_locale="en"))
         if not np.all(np.isfinite([xmin, xmax, ymin, ymax, zmin, zmax])):
-            raise ValueError("Grid bounds must be finite")
+            raise ValueError(message_text("relief.dsaa_finite_bounds", source_locale="en"))
         if xmin >= xmax or ymin >= ymax or zmin > zmax:
-            raise ValueError("Invalid grid bounds")
+            raise ValueError(message_text("relief.dsaa_bounds", source_locale="en"))
         with warnings.catch_warnings():
             warnings.simplefilter("error", DeprecationWarning)
             values = np.fromstring("\n".join(lines[5:]), sep=" ")
         if values.size != nx * ny:
-            raise ValueError(f"Expected {nx * ny} heights, found {values.size}")
+            raise ValueError(message_text("relief.dsaa_height_count", source_locale="en", expected=nx * ny, actual=int(values.size)))
     except (ValueError, DeprecationWarning) as error:
-        raise ValueError(f"Invalid Surfer ASCII GRD: {error}") from error
+        raise ValueError(message_text("relief.dsaa_invalid", source_locale="en", error=error)) from error
     values[~np.isfinite(values) | (values >= 1.70141e38)] = np.nan
     return np.linspace(xmin, xmax, nx), np.linspace(ymin, ymax, ny), values.reshape(ny, nx)
 
@@ -231,7 +231,7 @@ def _fill_missing_topography_nodes(
 
     valid = np.isfinite(z_grid)
     if not np.any(valid):
-        raise ValueError("Topography does not contain any finite heights")
+        raise ValueError(message_text("relief.missing_heights", source_locale="en"))
     earth_radius = 6_371_000.0
 
     def metric_points(rows, cols):
@@ -273,7 +273,7 @@ def _fill_missing_topography_nodes(
             weights = (nearest / distances) ** 2
             filled[row, col] = np.dot(weights / weights.sum(), heights[indices])
     if not np.all(np.isfinite(filled)):
-        raise ValueError("Could not restore finite topography heights")
+        raise ValueError(message_text("relief.restore_failed", source_locale="en"))
     return filled, max_distance
 
 
@@ -328,7 +328,7 @@ def read_topography_xyz_content(
     are retained as nulls, with a cached IDW reconstruction for both mesh branches.
     """
     if content is None:
-        raise ValueError("Topography content is empty")
+        raise ValueError(message_text("relief.empty", source_locale="en"))
 
     converted_content = _convert_asc_grid_to_xyz_content(content)
     source_kind = "esri_ascii" if converted_content != content else "regular_xyz"
@@ -339,7 +339,7 @@ def read_topography_xyz_content(
         surfer_grid = _read_surfer_ascii_grid(content)
         source_kind = "surfer_ascii"
     elif signature in {"DSBB", "DSRB"}:
-        raise ValueError("Unsupported GRD format; only Surfer ASCII GRD (DSAA) is supported")
+        raise ValueError(message_text("relief.unsupported_grd", source_locale="en"))
 
     rows: List[Tuple[float, float, float]] = []
     skipped_lines = 0
@@ -385,8 +385,8 @@ def read_topography_xyz_content(
     else:
         if not rows:
             if Path(source_name or "").suffix.lower() == ".grd":
-                raise ValueError("Unsupported GRD format; only Surfer ASCII GRD (DSAA) is supported")
-            raise ValueError("XYZ file does not contain valid x y z rows")
+                raise ValueError(message_text("relief.unsupported_grd", source_locale="en"))
+            raise ValueError(message_text("relief.xyz_rows", source_locale="en"))
         rows_array = np.asarray(rows, dtype=float)
         x_array = rows_array[:, 0]
         y_array = rows_array[:, 1]
@@ -395,7 +395,7 @@ def read_topography_xyz_content(
     x_values = np.unique(x_array)
     y_values = np.unique(y_array)
     if x_values.size < 2 or y_values.size < 2:
-        raise ValueError("XYZ file must contain at least a 2x2 regular grid")
+        raise ValueError(message_text("relief.xyz_grid", source_locale="en"))
 
     header_text = " ".join(header_text_parts)
     header_requests_geographic = any(
@@ -429,11 +429,11 @@ def read_topography_xyz_content(
     def _validate_regular_spacing(values: np.ndarray, axis_name: str) -> float:
         deltas = np.diff(values)
         if deltas.size == 0:
-            raise ValueError(f"{axis_name} axis must contain at least two unique values")
+            raise ValueError(message_text("relief.axis_points", source_locale="en", axis=axis_name))
         spacing = float(deltas[0])
         tolerance = max(1e-6, abs(spacing) * 1e-4)
         if np.any(deltas <= 0.0) or not np.allclose(deltas, spacing, rtol=0.0, atol=tolerance):
-            raise ValueError(f"{axis_name} coordinates do not form a regular grid")
+            raise ValueError(message_text("relief.axis_regular", source_locale="en", axis=axis_name))
         return spacing
 
     spacing_x = _validate_regular_spacing(x_values, "X")
@@ -445,14 +445,14 @@ def read_topography_xyz_content(
     iy = np.searchsorted(y_values, y_array)
     flat_index = iy * nx_nodes + ix
     if np.unique(flat_index).size != flat_index.size:
-        raise ValueError("XYZ file contains duplicate nodes (same x,y appears more than once)")
+        raise ValueError(message_text("relief.duplicate_nodes", source_locale="en"))
 
     z_grid = np.full((ny_nodes, nx_nodes), np.nan, dtype=float)
     z_grid[iy, ix] = z_array
 
     finite_heights = z_array[np.isfinite(z_array)]
     if finite_heights.size == 0:
-        raise ValueError("Topography does not contain any finite heights")
+        raise ValueError(message_text("relief.missing_heights", source_locale="en"))
 
     digest = hashlib.sha256()
     digest.update(b"geographic:EPSG:4326" if looks_like_geographic else b"projected:unspecified")
@@ -589,7 +589,7 @@ def process_topography_source(source: Dict[str, Any], decimation: int = 1) -> Di
             center_north = 0.0
 
         if not np.all(np.diff(x_values) > 0.0) or not np.all(np.diff(y_values) > 0.0):
-            raise ValueError("Projected geographic topography axes are not monotonic")
+            raise ValueError(message_text("relief.projected_axes", source_locale="en"))
         spacing_x = float(np.median(np.diff(x_values)))
         spacing_y = float(np.median(np.diff(y_values)))
 

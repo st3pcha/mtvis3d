@@ -4,7 +4,7 @@ import json
 
 from dash import ALL, Input, Output, State, ctx, no_update, set_props
 
-from mtvis.i18n import render_message, resolve_locale, translate
+from mtvis.i18n import ACTIVE_LOCALES, get_labels, render_message, resolve_locale, translate
 from mtvis.callbacks.colorbar_callbacks import auto_placeholders
 from mtvis.error_policy import ERROR_COMPONENTS
 from mtvis.layout.main_layout import (
@@ -456,7 +456,7 @@ def _label_values(locale):
 DYNAMIC_TEXT_CONTAINERS = (
     "vis-file-set-panel", "profile-stations-info", "clip-to-core-status",
     "profile-selection-status", "vis-load-status", "profile-heatmap-container",
-    "slice-build-note", "pseudo-section-container", "pseudo-build-note",
+    "slice-build-note", "export-depth-status", "pseudo-section-container", "pseudo-build-note",
     "observed-curves-section",
     "rms-analysis-message",
     "nlcg-log-section", "misfit-history-section",
@@ -472,6 +472,11 @@ DYNAMIC_TEXT_CONTAINERS = (
     "dhexa-actual-metrics", "dhexa-generation-status",
 )
 
+CLIENT_MESSAGE_KEYS = (
+    "vis.png_no_scene", "vis.png_no_plot", "vis.png_failure", "vis.png_saved",
+    "slice.fit_flat", "slice.fit_narrow",
+)
+
 
 def localization_hooks() -> dict[str, str]:
     # Lazy descendants must get the translated props in the initial layout.
@@ -484,9 +489,15 @@ def localization_hooks() -> dict[str, str]:
     startup_labels["inversion-rms-map-period"] = {"label": translate("period", "en")}
     labels_json = json.dumps(startup_labels).replace("<", "\\u003c")
     containers_json = json.dumps([*DYNAMIC_TEXT_CONTAINERS, "vtk-status-message"])
-    direct_graphs = json.dumps(NRMS_GRAPH_IDS + CONVERGENCE_GRAPH_IDS + BUILDER_GRAPH_IDS)
+    direct_graphs = json.dumps(
+        NRMS_GRAPH_IDS + CONVERGENCE_GRAPH_IDS + BUILDER_GRAPH_IDS + ("profile-selection-graph",)
+    )
+    messages = json.dumps({
+        locale: {key: labels[key] for key in CLIENT_MESSAGE_KEYS}
+        for locale in ACTIVE_LOCALES for labels in (get_labels(locale),)
+    }).replace("<", "\\u003c")
     return {
-        "layout_post": f"layout => window.mtvisLocalization.prepareLayout(layout, {labels_json}, {direct_graphs})",
+        "layout_post": f"layout => window.mtvisLocalization.prepareLayout(layout, {labels_json}, {direct_graphs}, {messages})",
         "request_post": (
             f"(_payload, response) => window.mtvisLocalization.prepareResponse(response, {containers_json}, {direct_graphs})"
         ),
@@ -496,10 +507,20 @@ def localization_hooks() -> dict[str, str]:
 def register_localization_callbacks(app) -> None:
     app.clientside_callback(
         "() => { window.mtvisLocalization.updateObservedCurves(); "
+        "window.mtvisLocalization.updateSectionChrome(); "
         f"window.mtvisLocalization.updateNrmsFigures({json.dumps(NRMS_GRAPH_IDS)}); "
         f"window.mtvisLocalization.updateDirectFigures({json.dumps(CONVERGENCE_GRAPH_IDS + BUILDER_GRAPH_IDS)}); }}",
         Input("ui-language", "value"),
     )
+    for prefix in ("vtk", "inversion-rms-map", "inversion-rms-side",
+                   "nlcg-log", "misfit-history", "observed-curves"):
+        status_id = "vtk-png-export-status" if prefix == "vtk" else f"{prefix}-png-status"
+        app.clientside_callback(
+            "(source, locale) => window.mtvisLocalization.formatClientMessage(source, locale)",
+            Output(status_id, "children"),
+            Input(f"{prefix}-png-source", "data"),
+            Input("ui-language", "value"),
+        )
     period_labels = {
         locale: {kind: translate(key, locale) for kind, key in (("period", "period"), ("decade", "nrms.decade_seconds"))}
         for locale in ("ru", "en")

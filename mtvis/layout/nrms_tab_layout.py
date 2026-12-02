@@ -219,6 +219,8 @@ def _png_export_row(prefix, *, resolution):
                 value="3",
                 size="xs",
             ),
+            dcc.Store(id=f"{prefix}-png-source"),
+            dmc.Text(id=f"{prefix}-png-status", size="sm", c="dimmed", **{"aria-live": "polite"}),
         ],
         id=f"{prefix}-png-row",
         style=_HIDDEN,

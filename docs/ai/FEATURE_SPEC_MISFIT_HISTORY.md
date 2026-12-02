@@ -1,4 +1,4 @@
-# FEATURE_SPEC_MISFIT_HISTORY
+# Сходимость инверсии и история невязок
 
 «Сходимость» → «Невязки по итерациям» рассчитывает нормы MSF2GMT по сохранённым ответам инверсии.
 
@@ -20,7 +20,8 @@
   observations = runtime `obs_data`. Files without `_NNN` are skipped with a note.
 - FEMTIC: `result_*_iterN.csv`; observations and SD from the `_Obs`/`_SD`
   columns of the first iteration's files.
-- Optional log check: a single `.log` / `.cnv` from the upload above.
+- Optional log check: a single ModEM `.log` or FEMTIC `.cnv` from the
+  convergence upload.
 
 ## Contract
 
@@ -67,6 +68,52 @@
 - Panel titles Re(Z<sub>xy</sub>); N (individual values in the panel sample)
   only with «N в заголовках» (off by default).
 
+## Что показывают журналы сходимости
+
+Общий путь проходит через `mt_data_analysis.py`, upload callback в
+`analysis_callbacks.py` и фигуры в `sections_plotting.py`. Пакет загрузки
+содержит журналы одного источника. «Только RMS / nRMS» сохраняет первую
+панель с исходными численными значениями.
+
+### ModEM NLCG
+
+- Принятое состояние — пара `Completed NLCG iteration` и `with:`.
+  Строгие конечные поля E/D разбираются независимо. Переполненный α
+  остаётся неизвестным. `alpha_next` относится к следующему линейному
+  поиску. Таймер `NLCG Iteration` содержит целую наносекундную дробную часть.
+- `f = RMS² + λ·m²`, где `m²` — нормированный модельный штраф в
+  преобразованных координатах относительно опорной модели. Поля
+  `f`, `m2`, `rms_squared` и `weighted_model_penalty` хранят разные
+  величины. Пробные оценки, START и рестарты доступны как события.
+  START отдельно виден при X=0. Строка `to:` описывает пересчёт на той
+  же модели после изменения λ. Один START не идентифицирует оптимизатор.
+- Панели показывают nRMS по итерации, траекторию nRMS–m², напечатанный f,
+  m², два вклада и ступенчатый λ. m² и вклады допускают ноль на
+  линейных осях. Рестарты и недоступные точки отделяются от принятых
+  состояний. Траектория проходит по одному пробегу инверсии. Для
+  сравнения отдельных оптимумов с фиксированными λ нужны отдельные прогоны.
+- `compare_with_log` использует принятые состояния и исключает номер
+  итерации при конфликте между сеансами. START не входит в эту сверку.
+
+### FEMTIC
+
+- `Misfit` — сумма квадратов нормированных отклонений, `Roughness` —
+  пространственная шероховатость, `ObjFunc` — полный функционал схемы,
+  `Damp` — множитель шага Gauss–Newton. Базовый вклад регуляризации
+  равен α²·Roughness. Дополнительные штрафы зависят от схемы заголовка.
+  `Damp` и ModEM λ имеют разный смысл.
+- Строки `.cnv` могут описывать оценённые, в том числе отклонённые
+  попытки. `Retrial#` сохраняет их идентичность. `# End` может
+  следовать за исчерпанием повторов и сам по себе не доказывает принятие.
+  При нескольких строках на итерацию сверка RMS сейчас берёт последнее
+  численное значение. Для численной сверки
+  нужны согласованные наблюдения и явная связь выходного CSV с попыткой.
+
+### Границы проверки
+
+Для сверки необходимы одинаковые наблюдения и привязка CSV к попытке.
+Ревизия доступного исходника сама по себе не доказывает происхождение исполняемого файла.
+
 ## Формулы MSF2GMT и MSF2RMS
 
 `MSF2GMT.FOR`
@@ -85,10 +132,7 @@ found in `Inv2D`; descending order is inferred from the Q75-at-rank-.25N labels.
   components). Directly inverted ρ/φ, phase tensor, FEMTIC HTF etc. need reader
   support first (separate step; parked until real inverted data of those types
   is available for verification).
-- FEMTIC path tested only with synthetic logic, not with real result CSVs;
-  `.cnv` RMS normalization assumed equal (fixture: Misfit = N·RMS²).
-- ModEM log parser still skips START (iteration 0) and maps `data_misfit = f`;
-  deferred by the user.
-- Browser acceptance of the new controls not done (not requested).
+- FEMTIC RMS parity needs matching real result CSVs and CNV attempts.
+  The controlled fixture uses Misfit = N·RMS². Compare only files from the same run.
 - Parked: reference lines at the expected norms of ideal Gaussian residuals
   (Q25 0.32, Q33 0.43, MED 0.67, Q67 0.97, Q75 1.15, L2 1.00).

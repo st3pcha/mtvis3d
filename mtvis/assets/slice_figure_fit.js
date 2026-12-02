@@ -81,17 +81,10 @@
     }
 
     function stretchNote(flat, drawn, requested) {
-        return (
-            (flat ? "Разрез слишком плоский" : "Разрез слишком узкий") +
-            ": нарисован с растяжением по вертикали " +
-            Number(drawn.toPrecision(2)) +
-            " вместо " +
-            requested +
-            (flat ? " (высота" : " (ширина") +
-            " разреза — не меньше " +
-            MIN_SECTION_PX +
-            " px)."
-        );
+        return {
+            key: flat ? "slice.fit_flat" : "slice.fit_narrow",
+            params: {drawn: Number(drawn.toPrecision(2)), requested, minimum: MIN_SECTION_PX},
+        };
     }
 
     // Target box size, colorbar, drawn scaleratio (null = keep) and note,
@@ -158,13 +151,22 @@
         };
     }
 
-    function showNote(text) {
+    var noteSource = null;
+    function renderNote() {
         var note = document.getElementById(NOTE_ID);
+        var text = noteSource ? window.mtvisLocalization.formatClientMessage(noteSource) : "";
         // Only on change: writing the text is a DOM mutation, and scan() runs on those.
         if (!note || note.textContent === text) return;
         note.textContent = text;
         note.style.display = text ? "" : "none";
     }
+
+    function showNote(source) {
+        noteSource = source;
+        renderNote();
+    }
+
+    window.mtvisRefreshSliceFitNote = renderNote;
 
     function fit(gd) {
         var wrapper = document.getElementById(GRAPH_ID);

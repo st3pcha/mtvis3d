@@ -668,6 +668,8 @@ def register_analysis_callbacks(
                             figure=fig,
                             responsive=True,
                             config={
+                                "locale": "ru",
+                                "locales": {"ru": {"dictionary": PLOTLY_RU_DICTIONARY}},
                                 "modeBarButtonsToRemove": ["select2d", "lasso2d"],
                                 "toImageButtonOptions": {
                                     "format": "png",
@@ -982,6 +984,8 @@ def register_analysis_callbacks(
                     "height": f"{fig_pseudo_section.layout.height}px",
                 },
                 config={
+                    "locale": "ru",
+                    "locales": {"ru": {"dictionary": PLOTLY_RU_DICTIONARY}},
                     "modeBarButtonsToRemove": ["select2d", "lasso2d"],
                     "toImageButtonOptions": {
                         "format": "png",
@@ -1675,21 +1679,28 @@ def register_analysis_callbacks(
     ):
         app.clientside_callback(
             """
-            function(nClicks, scale) {
+            async function(nClicks, scale) {
+                if (!nClicks) return window.dash_clientside.no_update;
                 const graph = document.querySelector("#%s-graph .js-plotly-plot");
-                if (!nClicks || !graph || !graph._fullLayout) {
-                    return;
+                if (!graph?._fullLayout) return {key: "vis.png_no_plot"};
+                const width = graph._fullLayout.width;
+                const height = graph._fullLayout.height;
+                scale = Number(scale) || 3;
+                try {
+                    await window.Plotly.downloadImage(graph, {
+                        format: "png", filename: "%s", width, height, scale,
+                    });
+                    return {key: "vis.png_saved", params: {
+                        width: Math.round(width * scale), height: Math.round(height * scale),
+                    }};
+                } catch (error) {
+                    console.error("Plotly PNG export failed", error);
+                    return {key: "vis.png_failure"};
                 }
-                window.Plotly.downloadImage(graph, {
-                    format: "png",
-                    filename: "%s",
-                    width: graph._fullLayout.width,
-                    height: graph._fullLayout.height,
-                    scale: Number(scale) || 3,
-                });
             }
             """
             % (prefix, filename),
+            Output(f"{prefix}-png-source", "data"),
             Input(f"{prefix}-png-button", "n_clicks"),
             State(f"{prefix}-png-scale", "value"),
             prevent_initial_call=True,
@@ -1800,7 +1811,7 @@ def register_analysis_callbacks(
                     elif file_info.get("label_source") and count > 1:
                         file_info["label_source"] = message("convergence.uploaded_file", suffix=f" ({count})")
         except Exception as error:
-            return failed("convergence.read_error", details=str(error))
+            return failed("convergence.read_error", details=message_source(error))
 
         height = _figure_height_px(figure_height, maximum=3000)
         try:
@@ -1815,7 +1826,7 @@ def register_analysis_callbacks(
                 exponent_format=exponent_format,
             )
         except Exception as error:
-            return failed("convergence.plot_error", details=str(error))
+            return failed("convergence.plot_error", details=message_source(error))
         if fig is None or not fig.data:
             return failed("convergence.build_error")
         if fig.layout.uirevision is None:
@@ -1827,7 +1838,7 @@ def register_analysis_callbacks(
                               for item in convergence_files for row in item["iterations"])
         summary = dmc.Alert(
             bound_text(message(
-                "convergence.summary",
+                "convergence.femtic_summary" if source_type == "cnv" else "convergence.summary",
                 files=len(convergence_files),
                 iterations=iteration_count,
                 metric="RMS" if source_type == "cnv" else "nRMS",
@@ -2156,13 +2167,15 @@ def register_analysis_callbacks(
             None,
         )
         if station is None:
-            return no_update, "Выберите пункт МТЗ (нужны наблюденные или модельные данные)"
+            return no_update, bound_text(message("slice.rhoz_select_station"), "rhoz-status", defer=True)
         try:
-            text, message = export_vertical_profile_at_station(station)
+            text, status = export_vertical_profile_at_station(station)
         except Exception as error:
             logger.exception("Rho(Z) export failed")
-            return no_update, f"Не удалось выгрузить Rho(Z): {error}"
+            status = message("slice.rhoz_export_error", error=error)
+            text = None
+        notice = bound_text(status, "rhoz-status", defer=True)
         if text is None:
-            return no_update, message
+            return no_update, notice
         safe_name = re.sub(r"[^\w.-]+", "_", str(station.name))
-        return dcc.send_string(text, f"Rho(Z)_{safe_name}.txt"), message
+        return dcc.send_string(text, f"Rho(Z)_{safe_name}.txt"), notice

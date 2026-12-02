@@ -90,7 +90,9 @@ def test_rho_z_callbacks_list_stations_and_download_selected_one(monkeypatch):
         content = base64.b64decode(content).decode("utf-8")
     # Cell (x=1, y=1) of the top layer is value 4.
     assert content.splitlines()[1].startswith("4.000000\t")
-    assert "B 2" in status
+    labels = status.to_plotly_json()["props"]["data-i18n-presentation"]
+    assert labels["ru"][0] == "Rho(Z) под пунктом МТЗ B 2: ячейка (1.500, 1.500) км, 3 слоя"
+    assert labels["en"][0] == "Rho(Z) beneath MT site B 2: cell (1.500, 1.500) km, 3 layers"
 
 
 def test_rho_z_callback_explains_missing_stations():
@@ -98,7 +100,9 @@ def test_rho_z_callback_explains_missing_stations():
     assert callbacks["populate_export_depth_stations"](None, None, None) == ([], None)
     download, status = callbacks["export_depth_profile_callback"](1, None)
     assert download is dash.no_update
-    assert "пункт МТЗ" in status
+    labels = status.to_plotly_json()["props"]["data-i18n-presentation"]
+    assert "пункт МТЗ" in labels["ru"][0]
+    assert "MT site" in labels["en"][0]
 
 
 def test_slice_tab_has_station_select_and_download():
