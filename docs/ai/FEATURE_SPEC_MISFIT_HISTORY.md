@@ -1,6 +1,6 @@
 # Сходимость инверсии и история невязок
 
-«Сходимость» → «Невязки по итерациям» рассчитывает нормы MSF2GMT по сохранённым ответам инверсии.
+«Сходимость» → «Невязки по итерациям» рассчитывает статистики отклонений по сохранённым ответам инверсии.
 
 ## Files
 
@@ -35,6 +35,7 @@
   `<component>_<part>`; OVERALL = norms of the pooled individual r.
   Q67/Q75 = rank `int(f·N+0.5)` on the descending sort, f = 0.33 / 0.25.
 - Q33 / Q25 = symmetric lower percentiles, ranks `int((1-f)·N+0.5)`.
+- MED is the median. L2 is `sqrt(mean(x²))`. OVERALL is available for RMS.
 - `full_rms` = L2 of all r, no filters: equals ModEM `rms` (2N normalization).
 
 ## Display modes
@@ -57,8 +58,7 @@
   checkboxes, both on by default. Y label: `|d_obs − d_mod| / σ` or
   `|d_obs − d_mod|, σ` with the unit; L2 is labelled «L2 (nRMS)» in RMS mode.
 - «Ось Y»: Авто / log / linear. Авто = log for |Δ|/σ and Z residuals, linear
-  for W and M residuals (prototype: log everywhere except phase). Future
-  phase / log10 rho / PT residuals -> linear (comment in `panel_is_log`).
+  for W and M residuals.
 - Own line width / marker size (default 0 = no markers); row height 250 px; 4 columns;
   vertical gap in px (95) and horizontal gap in % (8).
 - MSF is in data units (|obs − mod|), not in σ; ERR is the same norm of the
@@ -114,25 +114,5 @@
 Для сверки необходимы одинаковые наблюдения и привязка CSV к попытке.
 Ревизия доступного исходника сама по себе не доказывает происхождение исполняемого файла.
 
-## Формулы MSF2GMT и MSF2RMS
-
-`MSF2GMT.FOR`
-(`DT_MSFE`, `QUANTL5`) and `Msf2rms\MSF2RMS.FOR` confirm: D = |obs − mod|,
-E = observed error of the same node, R = D/E; L2 = sqrt(mean(x²)) of each;
-quantiles by `QUANTL5` on each of D, E, R with ranks .25/.33/.67/.75·N+0.5
-(Q75/Q67/Q33/Q25; Q33/Q25 computed but not printed there); global RMS L2 and
-quantiles from the pooled R of all components (MSF/ERR have no global value).
-2D-only: log10 ρ with error σ/(ln10·ρ), phase error capped at 90°, phase
-difference wrapped. `RMED` (sorts into WORK) is from an external library not
-found in `Inv2D`; descending order is inferred from the Q75-at-rank-.25N labels.
-
-## Open
-
-- Derived ρ/φ diagnostics of the prototype dropped by decision (only inverted
-  components). Directly inverted ρ/φ, phase tensor, FEMTIC HTF etc. need reader
-  support first (separate step; parked until real inverted data of those types
-  is available for verification).
-- FEMTIC RMS parity needs matching real result CSVs and CNV attempts.
-  The controlled fixture uses Misfit = N·RMS². Compare only files from the same run.
-- Parked: reference lines at the expected norms of ideal Gaussian residuals
-  (Q25 0.32, Q33 0.43, MED 0.67, Q67 0.97, Q75 1.15, L2 1.00).
+При проверке FEMTIC RMS сопоставляйте CSV и попытку из CNV одного прогона.
+Синтетический тест использует соотношение `Misfit = N·RMS²`.

@@ -3,53 +3,65 @@
 ## makeDHexaMesh
 
 - Author and copyright holder: Yoshiya Usui, © 2021.
-- Upstream: [makeDHexaMesh v2.0](https://github.com/yoshiya-usui/makeDHexaMesh/tree/v2.0).
-- License: [MIT](mtvis/bin/makeDHexaMesh.LICENSE), copied from the upstream v2.0 tag.
-- Bundled file: `mtvis/bin/makeDHexaMesh.exe`. Its embedded version string is `v2.0.0`.
-- Binary SHA-256: `c3df0525ae8a886e46e13bbf9c650208cb8774aaf6c564f77018563e6ecd904b`.
+- Upstream: [makeDHexaMesh v2.0](https://github.com/yoshiya-usui/makeDHexaMesh/releases/tag/v2.0), commit `66afbfcaf8fea8c64ddcf686e52e553895559238`.
+- License: [MIT](mtvis/bin/makeDHexaMesh.LICENSE).
+- Bundled file: `mtvis/bin/makeDHexaMesh.exe` for Windows x64, reporting `v2.0.0`.
+- Binary SHA-256: `42a0428e9189b9fd9c1df837fda8c76e5641dfd777c4bf1b5d24694565f06eda`.
 
-The source revision and build process for this specific executable remain unverified.
+See the [build instructions](docs/BUILD_MAKEDHEXAMESH.md) for the source archive, toolchain and verification commands.
 
-## MSYS2 UCRT64 runtime for makeDHexaMesh
+## Components linked into makeDHexaMesh
 
-The following unmodified Windows x64 DLLs are distributed alongside the
-executable in `mtvis/bin/`.
+The executable statically links the following runtime components from WinLibs r8.
+Its DLL imports are Windows system APIs and the Universal CRT.
 
-| File | MSYS2 package | SHA-256 |
+| Component | Linked code | Notices |
 | --- | --- | --- |
-| `libgcc_s_seh-1.dll` | `mingw-w64-ucrt-x86_64-gcc-libs` `16.2.0-3` | `80940372431cc76224dfda06e2d33f01e49af3b4e7c499c535be856ebcadd273` |
-| `libstdc++-6.dll` | `mingw-w64-ucrt-x86_64-gcc-libs` `16.2.0-3` | `69200d6d96b903dac4c873031813485a0455828be8101479efc56008862420cc` |
-| `libwinpthread-1.dll` | `mingw-w64-ucrt-x86_64-libwinpthread` `14.0.0.r262.g5ea8e9fac-1` | `ed858c25be05f072fe6dc08bd9b9fc799afe8201b3575bb572b670b9c551184c` |
+| GCC 13.2.0 runtime | `libstdc++.a`, `libgcc.a`, `libgcc_eh.a` and GCC startup/termination objects | GPL-3.0-or-later with the GCC Runtime Library Exception 3.1. [GPL version 3](mtvis/bin/licenses/GCC-GPL-3.0.txt) · [Runtime Library Exception 3.1](mtvis/bin/licenses/GCC-Runtime-Library-Exception-3.1.txt) |
+| MinGW-w64 11.0.1 CRT | `crt2.o`, code from `libmingw32.a`, `libmingwex.a` (including gdtoa) and UCRT compatibility objects from `libmsvcrt.a` | [MinGW-w64 runtime copyright and license notices](mtvis/bin/licenses/MinGW-w64-11.0.1-runtime.txt) |
+| MinGW-w64 11.0.1 winpthreads | winpthreads objects from `libpthread.a` | [MIT and Lockless redistribution notices](mtvis/bin/licenses/winpthreads-COPYING.txt) |
 
-- [GCC runtime binary package](https://mirror.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-gcc-libs-16.2.0-3-any.pkg.tar.zst) with SHA-256 `5763fabf86fa13a4449ee765006d3446384ed66af7bf827459710eb777e0b11c`.
-- [winpthreads binary package](https://mirror.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libwinpthread-14.0.0.r262.g5ea8e9fac-1-any.pkg.tar.zst) with SHA-256 `320c204dc7d91988037c61cac93b513ce65504ab9d6f8a841e9f8782997a5c7a`.
+makeDHexaMesh is an independent MIT-licensed module. This build used GCC and GNU
+binutils, which qualify as an Eligible Compilation Process under the GCC Runtime
+Library Exception 3.1. The exception permits distribution of the combined
+executable under terms consistent with the independent module's MIT license.
 
-### Licenses
+## Visualization data and interoperability
 
-- `libgcc_s_seh-1.dll` and `libstdc++-6.dll` are licensed under
-  GPL-3.0-or-later with the GCC Runtime Library Exception 3.1.
-  [GPL version 3](mtvis/bin/licenses/GCC-GPL-3.0.txt) ·
-  [GCC Runtime Library Exception 3.1](mtvis/bin/licenses/GCC-Runtime-Library-Exception-3.1.txt)
-- `libwinpthread-1.dll` is licensed under MIT and BSD-3-Clause-Clear.
-  [winpthreads copyright and license notices](mtvis/bin/licenses/winpthreads-COPYING.txt)
-- MinGW-w64 runtime notices for the CRT revision recorded in the MSYS2 build
-  metadata and the MinGW-w64 11.0.1 toolchain associated with the original
-  Windows executable are included.
-  [MinGW-w64 revision 5ea8e9fac](mtvis/bin/licenses/MinGW-w64-5ea8e9fac-runtime.txt) ·
-  [MinGW-w64 11.0.1](mtvis/bin/licenses/MinGW-w64-11.0.1-runtime.txt)
+### vtk.js color presets
 
-### Source code
+The `_PRESETS` dictionary in [`mtvis/vtk_color_maps.py`](mtvis/vtk_color_maps.py)
+contains nine `RGBPoints` arrays copied from
+[`Sources/Rendering/Core/ColorTransferFunction/ColorMaps.json`](https://github.com/Kitware/vtk-js/blob/7981542fd4cb57e7ad3733ce6162905af1e7e92a/Sources/Rendering/Core/ColorTransferFunction/ColorMaps.json).
+All values match vtk.js 17.8.0 and the browser bundle distributed with
+`dash-vtk` 0.0.9. The [dash-vtk release lockfile](https://github.com/plotly/dash-vtk/blob/v0.0.9/package-lock.json)
+resolves `react-vtk-js` 1.5.1 and `@kitware/vtk.js` 17.8.0. The revision used
+for the original copy into mtvis3D is unknown.
 
-The release-specific MSYS2 source packages contain the upstream sources,
-`PKGBUILD` recipes and MSYS2 patches for these versions.
+The presets are `Rainbow Desaturated`, `jet`, `Cool to Warm (Extended)`, `BuRd`,
+`nic_Edge`, `Rainbow Blended Grey`, `erdc_rainbow_bright`,
+`erdc_rainbow_dark` and `Spectral_lowBlue`. The upstream file credits
+Francesca Samsel as the creator of `Cool to Warm (Extended)`.
 
-- [GCC 16.2.0-3 source package](https://mirror.msys2.org/mingw/sources/mingw-w64-gcc-16.2.0-3.src.tar.zst) with SHA-256 `eb3479a8b0b23810fbbbc25ef76879e867e88d09960a40145d73f5505fda4da0`.
-- [winpthreads 14.0.0.r262.g5ea8e9fac-1 source package](https://mirror.msys2.org/mingw/sources/mingw-w64-winpthreads-14.0.0.r262.g5ea8e9fac-1.src.tar.zst) with SHA-256 `f9d48635e026a46416bf6ffd6dbfbb78e961d5007ccf181bf30dfb8fdeb46058`.
+Copyright (c) 2016, Kitware Inc. All rights reserved.
+[Full BSD-3-Clause license for vtk.js 17.8.0](licenses/vtk.js-BSD-3-Clause.txt).
 
-For online publication of the GCC DLLs, GPLv3 section 6(d) requires equivalent
-access to their complete Corresponding Source at no additional charge. The
-release maintainer must confirm that the exact source inputs, patches and build
-scripts are complete and remain available for as long as the DLLs are offered.
-If any required item is missing or an upstream link stops working, provide a
-complete source copy through an equivalent download before distributing those
-DLLs.
+### D3 tick step selection
+
+In [`mtvis/vtk_render.py`](mtvis/vtk_render.py), `create_native_axes_frame`
+uses `_vtk_js_axis_ticks` to align the wall grid with vtk.js cube-axis
+labels. The vtk.js [cube-axes actor](https://github.com/Kitware/vtk-js/blob/7981542fd4cb57e7ad3733ce6162905af1e7e92a/Sources/Rendering/Core/CubeAxesActor/index.js)
+calls `scaleLinear().ticks(5)` through `d3-scale` 3.2.4, resolved with
+`d3-array` 2.12.1 in the same dash-vtk lockfile.
+
+The Python function shares the step-selection sequence and thresholds
+(√2, √10 and √50) of `tickStep` and `tickIncrement` in
+[`d3-array/src/ticks.js`](https://github.com/d3/d3-array/blob/6fda2773d31c2b3377d8b2dbd11a3e334a7cbc9e/src/ticks.js).
+It generates the grid positions with NumPy and uses its own endpoint
+tolerance and handling of degenerate ranges. The step selection is treated
+as a probable adaptation for attribution. The available source establishes
+compatibility with D3's algorithm. Direct source copying and independent
+derivation both remain unverified.
+
+Copyright 2010-2020 Mike Bostock. All rights reserved.
+[Full BSD-3-Clause license for d3-array 2.12.1](licenses/d3-array-BSD-3-Clause.txt).
