@@ -26,6 +26,28 @@ binutils, which qualify as an Eligible Compilation Process under the GCC Runtime
 Library Exception 3.1. The exception permits distribution of the combined
 executable under terms consistent with the independent module's MIT license.
 
+## Historical MSYS2 UCRT64 DLLs
+
+The [historical Windows bundle](https://github.com/st3pcha/mtvis3d/blob/0f552d11916bb2ea5752ee0051db6e1775d69c85/THIRD_PARTY_NOTICES.md#msys2-ucrt64-runtime-for-makedhexamesh)
+included three unmodified MSYS2 UCRT64 DLLs. The table applies only to
+historical Git revisions containing those DLLs. The current mtvis3D 0.7
+distribution uses the static build described above.
+
+| Historical files | MSYS2 binary package | Matching MSYS2 source package |
+| --- | --- | --- |
+| `libgcc_s_seh-1.dll`, `libstdc++-6.dll` | `mingw-w64-ucrt-x86_64-gcc-libs` `16.2.0-3` | [GCC 16.2.0-3](https://mirror.msys2.org/mingw/sources/mingw-w64-gcc-16.2.0-3.src.tar.zst) |
+| `libwinpthread-1.dll` | `mingw-w64-ucrt-x86_64-libwinpthread` `14.0.0.r262.g5ea8e9fac-1` | [winpthreads 14.0.0.r262.g5ea8e9fac-1](https://mirror.msys2.org/mingw/sources/mingw-w64-winpthreads-14.0.0.r262.g5ea8e9fac-1.src.tar.zst) |
+
+The GCC DLLs are covered by [GPLv3](mtvis/bin/licenses/GCC-GPL-3.0.txt)
+or later with the [GCC Runtime Library Exception 3.1](mtvis/bin/licenses/GCC-Runtime-Library-Exception-3.1.txt).
+The historical bundle preserves the original
+[winpthreads copyright and license notices](https://github.com/st3pcha/mtvis3d/blob/0f552d11916bb2ea5752ee0051db6e1775d69c85/mtvis/bin/licenses/winpthreads-COPYING.txt)
+and [MinGW-w64 runtime notices](https://github.com/st3pcha/mtvis3d/blob/0f552d11916bb2ea5752ee0051db6e1775d69c85/mtvis/bin/licenses/MinGW-w64-5ea8e9fac-runtime.txt).
+
+For the no-charge project mirror of the corresponding sources, MSYS2 build
+recipes, patches and SHA-256 checksums, see the
+[historical runtime source release](https://github.com/st3pcha/mtvis3d/releases/tag/historical-msys2-ucrt64-sources).
+
 ## Visualization data and interoperability
 
 ### vtk.js color presets
