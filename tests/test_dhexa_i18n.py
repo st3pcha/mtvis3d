@@ -22,6 +22,7 @@ from test_visualization_dynamic_i18n import _bound_nodes, _post_text
 _REAL_SUBPROCESS_RUN = subprocess.run
 
 # SHA-256 from the same serializers and deterministic subprocess fixture on 4eb8fd8.
+# Only meshgen.inp was recaptured for the skin-depth recommendations (X/Y/Z and CUBOIDS).
 _COMMON_FILES = {
     "control.dat": "4fecf5fa7824afa72b709c6866b82907e415d1a8dba832fd96b22bfff87af970",
     "makeDHexaMesh.log": "a7df3e1a056608e7aef44641848bd8b8dd3db8ad8ea950ef17865a4eec81f09a",
@@ -32,13 +33,13 @@ _COMMON_FILES = {
 }
 _BASELINE = {
     False: {
-        "meshgen.inp": "6fcc9085cafcd2aa0b3caab912ae3ff36e9ac6bf4ab3857c721d7a1d904900cf",
+        "meshgen.inp": "99050382115588df7e573f675f35896c2008a3f6561950d43c096ded61e8cdab",
         "obs_site.dat": "52f96c26a39ed25108a6db43d6e11c6051eba8a498a5baab1891adfa7ac7c262",
         "observe.dat": "5bf051d217df89ac6f7a9f00b234ceb90b73279131921fabc38865182777ce5f",
         "stations.csv": "7dbe413bcd31db5c4dba0ad9a9d9e4bc2e2257b58c55f416eb38cbab0492b62d",
     },
     True: {
-        "meshgen.inp": "0d478bcab952c388b320211abb5a48ac1949c29b4053a3dc478c36ce8c31e597",
+        "meshgen.inp": "b4ac3e0a97cea326602697e3c27af659666ab85ed7dc5191d2d9d52e41cde5fe",
         "obs_site.dat": "0ab3d5afced672b5d59b393f307327a807e663379b10a4afb5b9afab166de456",
         "observe.dat": "76b19f6192ef264c253cfb76f598f419cab966223a27e1813572072f1e0bb743",
         "stations.csv": "94f4d3f06e928ac1f45cc01f0c0cdd0148bb90a9642ce4fcd560c83be82af523",

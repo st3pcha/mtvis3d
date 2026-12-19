@@ -233,7 +233,7 @@ def test_model_builder_separates_shared_regular_and_dhexa_controls():
     assert "regular-depth-factor" not in _collect_component_ids(shared_accordion)
     assert (
         _find_component_by_id(layout, "regular-depth-factor").label
-        == "Множитель рекомендуемой максимальной глубины"
+        == "Целевая глубина (в толщинах скин-слоя)"
     )
     mesh_tabs = next(
         component

@@ -402,16 +402,24 @@ for (const id of input.graphs) {
 }
 const baselines = new Map(input.graphs.map(id => [id, structuredClone(propsById.get(id))]));
 window.dash_clientside.set_props = (id, props) => {
-    if (!input.graphs.includes(id)) {
-        assert.deepEqual(Object.keys(props), ["config"]);
-        return;
-    }
     const graph = propsById.get(id);
-    const allowed = graph.figure.layout.meta.slice_text_bindings.map(binding => JSON.stringify(binding.path));
+    assert.ok(graph?.figure, `Absent graph was patched: ${id}`);
+    const textBindings = graph.figure.layout?.meta?.slice_text_bindings || [];
+    const allowed = new Map(textBindings.map(binding =>
+        [JSON.stringify(binding.path), binding.presentation[language.value]]));
     for (const [prop, patch] of Object.entries(props)) {
-        for (const op of patch.operations) {
-            assert(prop === "figure" ? allowed.includes(JSON.stringify(op.location)) :
-                   prop === "config" && JSON.stringify(op.location) === '["locale"]');
+        if (prop === "figure") {
+            for (const op of patch.operations) {
+                const path = JSON.stringify(op.location);
+                assert.ok(allowed.has(path), `Unexpected figure patch: ${id} ${path}`);
+                assert.deepEqual(op.params.value, allowed.get(path));
+            }
+        } else {
+            assert.equal(prop, "config");
+            assert.deepEqual(patch.operations, [{
+                operation: "Assign", location: ["locale"],
+                params: {value: language.value === "en" ? "en-US" : "ru"},
+            }]);
         }
         apply(graph[prop], patch);
     }

@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from dash import no_update
+from dash._utils import stringify_id
 from pyproj import Transformer
 
 from mtvis import io_parsers
@@ -247,23 +248,22 @@ def test_recursive_callback_ownership_source_and_display_boundaries():
     for callback in app.callback_map.values():
         output = callback.get('output', [])
         for item in output if isinstance(output, list) else [output]:
-            producers.setdefault(item.component_id, []).append(callback)
+            producers.setdefault((stringify_id(item.component_id), item.component_property), []).append(callback)
+    metrics_callback = _named('update_dhexa_actual_metrics')
+
     def ancestors(name):
         result, seen = set(), set()
         def visit(callback):
-            callback_name = callback['callback'].__wrapped__.__name__
-            if callback_name in seen:
+            if id(callback) in seen:
                 return
-            seen.add(callback_name)
+            seen.add(id(callback))
             for dep in callback['inputs'] + callback['state']:
-                key = dep['id']
-                if not isinstance(key, str):
-                    continue
-                if callback_name == 'update_dhexa_actual_metrics' and key == 'ws-preview-model-store':
+                key = stringify_id(dep['id'])
+                if callback is metrics_callback and key == 'ws-preview-model-store':
                     continue  # Comparison text only, excluded from the freshness predicate.
                 result.add(key)
                 if key not in source_ids:
-                    for producer in producers.get(key, []):
+                    for producer in producers.get((key, dep['property']), []):
                         visit(producer)
         visit(_named(name))
         return result
@@ -282,13 +282,14 @@ def test_recursive_callback_ownership_source_and_display_boundaries():
                  'generate_ws_model_callback', 'generate_regular_femtic_mesh_callback'):
         assert not ancestors(name) & d_controls, name
     for key in d_controls | {'regular-use-topography-checkbox', 'regular-topography-decimation'}:
-        assert key not in producers  # No source replacement or sibling callback resets preferences.
+        prop = 'checked' if key.endswith('-checkbox') else 'value'
+        assert (key, prop) not in producers  # No source replacement or sibling callback resets preferences.
     for key in ('source-topography-store', 'source-topography-meta-store'):
-        assert [c['callback'].__wrapped__.__name__ for c in producers[key]] == ['import_topography_xyz_callback']
+        assert [c['callback'].__wrapped__.__name__ for c in producers[key, 'data']] == ['import_topography_xyz_callback']
     for name in ('update_model_building_map_from_preview', 'update_ws_slice_figures'):
         outputs = _named(name)['output']
         outputs = outputs if isinstance(outputs, list) else [outputs]
-        assert not {o.component_id for o in outputs} & (source_ids | regular_controls | d_controls)
+        assert not {stringify_id(o.component_id) for o in outputs} & (source_ids | regular_controls | d_controls)
 
 
 def test_ui_private_controls_and_single_shared_source():

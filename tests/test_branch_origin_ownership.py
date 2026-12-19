@@ -6,8 +6,11 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from dash import no_update
+from dash._utils import stringify_id
 
 from mtvis.callbacks import model_building_callbacks as callbacks
+from mtvis.femtic_obs_loader import load_femtic_obs_content
+from mtvis.femtic_station_metadata import read_femtic_stations_csv
 from mtvis.io_parsers import (
     _pick_node_safe_origin_shift, build_modem_data_from_stations,
     project_stations_to_model_xy_m, read_modem_content, read_topography_xyz_content,
@@ -15,7 +18,7 @@ from mtvis.io_parsers import (
 from mtvis.model_building_helpers import stations_from_store_payload
 from test_branch_data_ownership import (
     _capture_observe_selection, _export, _hash, _install_source, _dhexa_status, _invoke,
-    _named, _prepare_values, _recommend_and_plan, _source, app,
+    _named, _prepare_values, _recommend_and_plan, _source, _use_pre_skin_depth_formula, app,
 )
 from test_branch_physics_ownership import _preview
 from test_main_layout import _find_component_by_id
@@ -40,7 +43,7 @@ def _relief(values, kind):
                    'regular-use-topography-checkbox': True, 'dhexa-use-topography-checkbox': True})
 
 
-# Complete production captures made before Phase C, including enabled relief.
+# Production captures made before Phase C, including relief and predating stations.csv.
 @pytest.mark.parametrize('kind,preview,modem,regular,dhexa', [
     ('projected', 'b7bb57f6b4a303b4627abd2fbb7071739bd53d5a523f10f1fdfcefec50977ad4',
      '149f46195813415a135f9468a90d51176423df516aee576d9b21bd885c3b7305',
@@ -52,13 +55,24 @@ def _relief(values, kind):
      '7f907cfe5395675ac5b05014d66d2a7e190a1329bf8f5b0fa86c52ae1fd10ae0'),
 ])
 def test_enabled_relief_exact_pre_phase_c_parity(monkeypatch, kind, preview, modem, regular, dhexa):
+    _use_pre_skin_depth_formula(monkeypatch)
     _install_source(monkeypatch)
     values = _prepare_values()
     _relief(values, kind)
     assert _hash(_recommend_and_plan(values)) == '06cb7138eb40d9d52f9c31994190cf7839a9223c12dc6d314a336a5ed16c6a1b'
     assert _hash(_preview(values)) == preview
     for branch, expected in (('modem', modem), ('regular', regular), ('dhexa', dhexa)):
-        assert _hash(_export(branch, values, monkeypatch)[0]) == expected
+        files, _ = _export(branch, values, monkeypatch)
+        if branch != 'modem':
+            csv_text = files.pop('stations.csv')
+            observed = load_femtic_obs_content(files['observe.dat'])
+            metadata = read_femtic_stations_csv(csv_text, observed)
+            assert not metadata.issues
+            assert metadata.records.keys() == {
+                (record['station_type'], record['femtic_id'])
+                for record in observed.metadata['femtic_station_records']
+            }
+        assert _hash(files) == expected, branch
 
 
 def _station_rows(text):
@@ -322,9 +336,9 @@ def test_origin_callback_graph_writers_and_branch_panels():
     for c in app.callback_map.values():
         outputs = c.get('output', [])
         for output in outputs if isinstance(outputs, list) else [outputs]:
-            writers.setdefault(output.component_id, []).append(c)
-        assert not any(d['id'] in legacy for d in c['inputs'] + c['state'])
-    assert [c['callback'].__wrapped__.__name__ for c in writers['edi-stations-store']] == ['import_model_building_data_callback']
+            writers.setdefault((stringify_id(output.component_id), output.component_property), []).append(c)
+        assert not any(stringify_id(d['id']) in legacy for d in c['inputs'] + c['state'])
+    assert [c['callback'].__wrapped__.__name__ for c in writers['edi-stations-store', 'data']] == ['import_model_building_data_callback']
     targets = {
         'regular': ['update_regular_recommendations', 'recalc_core_grid_from_cells_between_points',
                     'recalc_rho_dependent_recommendations', 'build_preview_model_store',
@@ -342,7 +356,7 @@ def test_origin_callback_graph_writers_and_branch_panels():
             component_id = f'{branch}-origin-{axis}'
             assert _find_component_by_id(panels[branch], component_id) is not None
             assert _find_component_by_id(panels[sibling], component_id) is None
-            assert [c['callback'].__wrapped__.__name__ for c in writers[component_id]] == ['import_model_building_data_callback']
+            assert [c['callback'].__wrapped__.__name__ for c in writers[component_id, 'value']] == ['import_model_building_data_callback']
         for name in names:
             pending, seen = [_named(name)], set()
             while pending:
@@ -351,18 +365,19 @@ def test_origin_callback_graph_writers_and_branch_panels():
                     continue
                 seen.add(id(c))
                 for dep in c['inputs'] + c['state']:
-                    assert dep['id'] not in forbidden, (name, dep)
-                    if dep['id'] in {'edi-stations-store', 'model-building-meta-store', 'source-topography-store', 'source-topography-meta-store', 'topography-grid-store', 'topography-meta-store'}:
+                    key = stringify_id(dep['id'])
+                    assert key not in forbidden, (name, dep)
+                    if key in {'edi-stations-store', 'model-building-meta-store', 'source-topography-store', 'source-topography-meta-store', 'topography-grid-store', 'topography-meta-store'}:
                         continue
-                    if name == 'update_dhexa_actual_metrics' and dep['id'] == 'ws-preview-model-store':
+                    if name == 'update_dhexa_actual_metrics' and key == 'ws-preview-model-store':
                         continue  # Comparison text only; never a D freshness predicate.
-                    for writer in writers.get(dep['id'], []):
+                    for writer in writers.get((key, dep['property']), []):
                         writer_name = writer['callback'].__wrapped__.__name__ if writer.get('callback') else ''
                         if writer_name in {'import_model_building_data_callback', 'update_apparent_rho_figure'}:
                             continue
                         pending.append(writer)
     importer = _named('import_model_building_data_callback')
-    assert not any('origin-' in d['id'] for d in importer['inputs'] + importer['state'])
+    assert not any('origin-' in stringify_id(d['id']) for d in importer['inputs'] + importer['state'])
     for component_id in legacy:
         assert _find_component_by_id(app.layout, component_id) is None
     for axis in ('easting', 'northing'):

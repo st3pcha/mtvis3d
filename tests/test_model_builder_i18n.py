@@ -62,6 +62,8 @@ index(input.layout);
 const persistedState = Object.fromEntries([
     ["regular-period-min", ["value", 0.125]],
     ["dhexa-period-max", ["value", 60]],
+    ["regular-depth-factor", ["value", "5"]],
+    ["dhexa-depth-factor", ["value", "6"]],
     ["dhexa-impedance-mode", ["value", "off_diagonal"]],
     ["regular-include-tipper", ["checked", true]],
     ["regular-use-error-ceil", ["checked", true]],
@@ -83,6 +85,10 @@ assert.deepEqual(buttons.map(id => propsById.get(id).children.props.children),
     ["Import .edi files", "Import ModEM .dat", "Upload topography file"]);
 assert.equal(propsById.get("builder-topography-path-help").label, "Use for large files");
 assert.equal(propsById.get("regular-period-min").label, "Minimum period, s");
+for (const branch of ["regular", "dhexa"]) {
+    assert.equal(propsById.get(`${branch}-depth-factor`).label, "Target depth (in skin depths)");
+    assert.equal(input.labels.ru[`${branch}-depth-factor`].label, "Целевая глубина (в толщинах скин-слоя)");
+}
 assert.equal(propsById.get("dhexa-zxy-error-floor-value").placeholder, "Global");
 const labelledBy = propsById.get("dhexa-zxy-error-floor-value")["aria-labelledby"].split(" ");
 assert.deepEqual(labelledBy.map(id => propsById.get(id).children), ["ZXY", "Floor"]);
