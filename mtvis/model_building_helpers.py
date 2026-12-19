@@ -10,6 +10,7 @@ from dash import html
 
 from mtvis.i18n import message, message_text
 from mtvis.mt_data_structures import (
+    MU0,
     StationData,
     apparent_resistivity_from_component,
     effective_apparent_resistivity,
@@ -46,7 +47,8 @@ def _round_to_step(value: float, step: float) -> float:
     return float(np.round(value / step) * step)
 
 
-def _penetration_depth_m(period: Any, resistivity: Any) -> float | None:
+def _skin_depth_m(period: Any, resistivity: Any) -> float | None:
+    """Classical skin depth in metres for a period in s and resistivity in ohm m."""
     try:
         period_value = float(period)
         resistivity_value = float(resistivity)
@@ -56,9 +58,7 @@ def _penetration_depth_m(period: Any, resistivity: Any) -> float | None:
         return None
     if not np.isfinite(resistivity_value) or resistivity_value <= 0.0:
         return None
-    omega = 2.0 * math.pi / period_value
-    mu0 = 4.0e-7 * math.pi
-    return float(math.sqrt(resistivity_value / (omega * mu0)))
+    return math.sqrt(resistivity_value / (math.pi * MU0 / period_value))
 
 
 def _positive_quantile(values: List[float], quantile: float) -> float | None:
@@ -71,7 +71,7 @@ def _positive_quantile(values: List[float], quantile: float) -> float | None:
     return float(np.quantile(arr, quantile))
 
 
-def _short_period_station_penetration_depths(stations: List[StationData]) -> List[float]:
+def _short_period_station_skin_depths(stations: List[StationData]) -> List[float]:
     station_depths: List[float] = []
 
     for station in stations:
@@ -87,8 +87,8 @@ def _short_period_station_penetration_depths(stations: List[StationData]) -> Lis
                 continue
 
             component_depths = [
-                _penetration_depth_m(period, apparent_resistivity_from_component(freq.zxy)),
-                _penetration_depth_m(period, apparent_resistivity_from_component(freq.zyx)),
+                _skin_depth_m(period, apparent_resistivity_from_component(freq.zxy)),
+                _skin_depth_m(period, apparent_resistivity_from_component(freq.zyx)),
             ]
             component_depths = [
                 depth for depth in component_depths if depth is not None and depth > 0.0
@@ -118,22 +118,22 @@ def _recommended_vertical_first_m(
     *,
     rho_ref: float,
     period_min: float,
-    data_q10_penetration_depth: float | None = None,
+    data_q10_skin_depth: float | None = None,
 ) -> float:
-    halfspace_penetration_depth = _penetration_depth_m(period_min, rho_ref)
-    if halfspace_penetration_depth is None:
-        halfspace_penetration_depth = 180.0
+    halfspace_skin_depth = _skin_depth_m(period_min, rho_ref)
+    if halfspace_skin_depth is None:
+        halfspace_skin_depth = 180.0
 
-    if data_q10_penetration_depth is None:
-        data_q10_penetration_depth = _positive_quantile(
-            _short_period_station_penetration_depths(stations), 0.10
+    if data_q10_skin_depth is None:
+        data_q10_skin_depth = _positive_quantile(
+            _short_period_station_skin_depths(stations), 0.10
         )
-    controlling_penetration_depth = (
-        min(halfspace_penetration_depth, data_q10_penetration_depth)
-        if data_q10_penetration_depth is not None
-        else halfspace_penetration_depth
+    controlling_skin_depth = (
+        min(halfspace_skin_depth, data_q10_skin_depth)
+        if data_q10_skin_depth is not None
+        else halfspace_skin_depth
     )
-    return float(max(round(controlling_penetration_depth / 5.0), 1.0))
+    return float(max(round(controlling_skin_depth / 5.0), 1.0))
 
 
 def _recommended_target_depth_m(
@@ -149,10 +149,10 @@ def _recommended_target_depth_m(
     if not np.isfinite(depth_factor_value) or depth_factor_value <= 0.0:
         depth_factor_value = 4.0
 
-    halfspace_penetration_depth = _penetration_depth_m(period_max, rho_ref)
-    if halfspace_penetration_depth is None:
-        halfspace_penetration_depth = 3500.0
-    return float(depth_factor_value * halfspace_penetration_depth)
+    halfspace_skin_depth = _skin_depth_m(period_max, rho_ref)
+    if halfspace_skin_depth is None:
+        halfspace_skin_depth = 3500.0
+    return float(depth_factor_value * halfspace_skin_depth)
 
 
 def _recommend_ws_parameters(
@@ -352,7 +352,7 @@ def _recommend_ws_parameters(
         shared.get("initial_resistivity") if shared is not None else default_rho
     )
 
-    penetration_depth_max_m = float(_penetration_depth_m(valid_period_max, rho_ref) or 3500.0)
+    skin_depth_max_m = float(_skin_depth_m(valid_period_max, rho_ref) or 3500.0)
 
     # Horizontal padding target (per side): keep a conservative half-space-based bound.
     shared_padding_target = _optional_positive_float(
@@ -361,7 +361,7 @@ def _recommend_ws_parameters(
     target_pad_each_side_m = (
         float(shared_padding_target)
         if shared_padding_target is not None
-        else 3 * penetration_depth_max_m
+        else 3 * skin_depth_max_m
     )
     horizontal_pad_factor_x = 1.35
     horizontal_pad_factor_y = 1.35
@@ -392,14 +392,14 @@ def _recommend_ws_parameters(
             np.ceil(np.log(max(ratio_y, 1.0)) / np.log(horizontal_pad_factor_y))
         )
 
-    data_q10_penetration_depth = (
+    data_q10_skin_depth = (
         shared.get("short_period_pd_q10")
         if shared is not None
         else short_period_pd_q10
     )
-    if data_q10_penetration_depth is None:
-        data_q10_penetration_depth = _positive_quantile(
-            _short_period_station_penetration_depths(stations), 0.10
+    if data_q10_skin_depth is None:
+        data_q10_skin_depth = _positive_quantile(
+            _short_period_station_skin_depths(stations), 0.10
         )
 
     shared_first_dz = _optional_positive_float(
@@ -412,7 +412,7 @@ def _recommend_ws_parameters(
             stations,
             rho_ref=rho_ref,
             period_min=valid_period_min,
-            data_q10_penetration_depth=data_q10_penetration_depth,
+            data_q10_skin_depth=data_q10_skin_depth,
         )
     )
     vertical_factor = 1.2
@@ -469,12 +469,12 @@ def _recommend_ws_parameters(
             {"count": int(vertical_count), "factor": float(vertical_factor)}
         ],
         "short_period_pd_q10": (
-            float(data_q10_penetration_depth) if data_q10_penetration_depth is not None else None
+            float(data_q10_skin_depth) if data_q10_skin_depth is not None else None
         ),
         "period_min": float(valid_period_min),
         "period_max": float(valid_period_max),
         "rho_ref": float(rho_ref),
-        "depth_factor": float(z_target_depth / penetration_depth_max_m),
+        "depth_factor": float(z_target_depth / skin_depth_max_m),
         "station_spacing_m": float(nn_based),
         "recommended_first_dz_m": float(vertical_first),
         "target_depth_m": float(z_target_depth),

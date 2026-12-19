@@ -712,7 +712,7 @@
   "builder.show_topography": "Показывать рельеф",
   "builder.topography_path": "Указать путь к файлу рельефа",
   "builder.halfspace_rho": "УЭС полупространства, Ом·м",
-  "builder.depth_factor": "Множитель рекомендуемой максимальной глубины",
+  "builder.depth_factor": "Целевая глубина (в толщинах скин-слоя)",
   "builder.use_topography": "Учитывать рельеф при генерации файлов моделей",
   "builder.decimation": "Прореживание сетки",
   "builder.decimation_help": "Усредняет высоты по блокам из N×N узлов перед использованием рельефа. 1 = без прореживания.",

@@ -332,7 +332,11 @@ def test_rho_z_keeps_values_and_output_filename_when_display_name_changes(monkey
     state["station_names"] = named
     download_after, status_after = callbacks["export_depth_profile_callback"](1, station.name)
     assert download_after == download_before
-    assert station.name in status_before and "Same name" in status_after
+    before = json.loads(status_before.to_plotly_json()["props"]["data-i18n"])["text"]
+    after = json.loads(status_after.to_plotly_json()["props"]["data-i18n"])["text"]
+    assert before["key"] == "slice.rhoz_exported"
+    assert before["params"]["station"] == station.name
+    assert after == {**before, "params": {**before["params"], "station": "Same name"}}
 
 
 def test_dash_dispatches_label_patches_through_the_existing_output_owners():

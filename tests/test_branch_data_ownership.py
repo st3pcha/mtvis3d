@@ -3,6 +3,7 @@ import copy
 import hashlib
 import inspect
 import json
+import math
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,11 +14,13 @@ from mtvis.app import app
 from mtvis.callbacks import model_building_callbacks as callbacks
 from mtvis.femtic_export import build_femtic_observe_data_from_stations
 from mtvis.io_parsers import build_modem_data_from_stations, read_modem_content
+from mtvis import model_building_helpers
 from mtvis.model_building_helpers import (
     _recommend_ws_parameters, stations_to_store_payload,
 )
 from mtvis.mt_data_structures import (
     Component, ComponentData, FrequencyData, MTDataset, StationData,
+    MU0,
 )
 from test_main_layout import _find_component_by_id
 
@@ -214,6 +217,17 @@ def _hash(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
+def _use_pre_skin_depth_formula(monkeypatch):
+    def historical_depth(period, resistivity):
+        if period is None or resistivity is None:
+            return None
+        if not (math.isfinite(period) and math.isfinite(resistivity) and period > 0 and resistivity > 0):
+            return None
+        return math.sqrt(resistivity / ((2.0 * math.pi / period) * MU0))
+
+    monkeypatch.setattr(model_building_helpers, "_skin_depth_m", historical_depth)
+
+
 def _capture_observe_selection(monkeypatch, application=app, legacy=False):
     name = "generate_femtic_mesh_callback" if legacy else "generate_dhexa_femtic_mesh_callback"
     body = _named(name, application)["callback"].__wrapped__
@@ -231,13 +245,16 @@ def _capture_observe_selection(monkeypatch, application=app, legacy=False):
 
 
 @pytest.mark.parametrize("source_kind", ["edi", "modem_dat"])
+@pytest.mark.parametrize("historical_formula", [True, False], ids=["historical", "skin_depth"])
 @pytest.mark.parametrize("changes", [
     {}, {"impedance-mode": "off_diagonal", "include-tipper": False},
     {"impedance-mode": "none", "include-tipper": True},
     {"use-error-floor": False, "use-error-ceil": True, "impedance-error-value": 0.2},
     {"period-min": 0.001, "period-max": 100., "periods-per-decade": 3., "tipper-error-value": 0.1},
 ])
-def test_pre_phase_a_numerical_parity(monkeypatch, source_kind, changes):
+def test_pre_phase_a_numerical_parity(monkeypatch, source_kind, changes, historical_formula):
+    if historical_formula:
+        _use_pre_skin_depth_formula(monkeypatch)
     _install_source(monkeypatch)
     selection = _capture_observe_selection(monkeypatch)
     values = _prepare_values()
@@ -251,7 +268,12 @@ def test_pre_phase_a_numerical_parity(monkeypatch, source_kind, changes):
         actual[branch] = {key: _hash(text) for key, text in files.items() if key != "stations.csv"}
     actual["station_selection"] = selection
     baseline = json.loads(Path(__file__).with_name("branch_data_phase_a_baseline.json").read_text(encoding="utf-8"))
-    assert actual == baseline[f"{source_kind}:{_hash(changes)}"]
+    expected = baseline[f"{source_kind}:{_hash(changes)}"]
+    if not historical_formula:
+        assert actual.pop("recommendations") != expected.pop("recommendations")
+        for branch, name in (("modem", "model.ws"), ("regular", "meshgen.inp"), ("dhexa", "meshgen.inp")):
+            assert actual[branch].pop(name) != expected[branch].pop(name)
+    assert actual == expected
 
 
 @pytest.mark.parametrize("branch", ["regular", "dhexa"])

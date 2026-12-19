@@ -853,7 +853,17 @@ def test_recommend_dat_period_grid_keeps_raw_data_bounds():
     assert result["periods_per_decade"] == 5.0
 
 
-def test_recommended_vertical_first_prefers_q10_data_when_it_is_shallower():
+@pytest.mark.parametrize(("period", "rho", "expected_m"), [
+    (1.0, 1.0, 503.292121),
+    (0.01, 100.0, 503.292121),
+    (2.0, 8.0, 2013.168484),
+    (100.0, 25.0, 25164.606052),
+])
+def test_classical_skin_depth_in_metres(period, rho, expected_m):
+    assert helpers._skin_depth_m(period, rho) == pytest.approx(expected_m, rel=1e-8)
+
+
+def test_recommended_vertical_first_prefers_q10_from_each_stations_shortest_usable_period():
     stations = [
         StationData(
             name="ST01",
@@ -864,20 +874,39 @@ def test_recommended_vertical_first_prefers_q10_data_when_it_is_shallower():
             z=0.0,
             frequencies=[
                 FrequencyData(
+                    period=4.0,
+                    zxy=ComponentData(4.0, Component.ZXY, 0.1, 0.0, 0.1),
+                ),
+                FrequencyData(
                     period=1.0,
-                    zxy=ComponentData(1.0, Component.ZXY, 2.2360679775, 0.0, 0.1),
-                    zyx=ComponentData(1.0, Component.ZYX, 2.2360679775, 0.0, 0.1),
-                )
+                    zxy=ComponentData(1.0, Component.ZXY, np.sqrt(5), 0.0, 0.1),
+                    zyx=ComponentData(1.0, Component.ZYX, 5.0, 0.0, 0.1),
+                ),
             ],
-        )
+        ),
+        StationData(
+            name="ST02", lat=0.0, lon=0.0, x=5000.0, y=0.0, z=0.0,
+            frequencies=[
+                FrequencyData(period=0.5),
+                FrequencyData(
+                    period=2.0,
+                    zyx=ComponentData(2.0, Component.ZYX, np.sqrt(5), 0.0, 0.1),
+                ),
+            ],
+        ),
     ]
 
+    # rho_a * T is 1 and 4 at the selected periods (1 and 2 s).
+    assert helpers._short_period_station_skin_depths(stations) == pytest.approx(
+        [503.292121, 1006.584242]
+    )
     vertical_first = helpers._recommended_vertical_first_m(
         stations,
         rho_ref=100.0,
         period_min=1.0,
     )
-    assert vertical_first == 71.0
+    # Linear Q10 is 553.621333 m, so the first layer is 111 m.
+    assert vertical_first == 111.0
 
 
 def test_recommended_vertical_first_prefers_halfspace_when_it_is_shallower():
@@ -904,7 +933,7 @@ def test_recommended_vertical_first_prefers_halfspace_when_it_is_shallower():
         rho_ref=1.0,
         period_min=1.0,
     )
-    assert vertical_first == 71.0
+    assert vertical_first == 101.0
 
 
 def test_recommended_vertical_first_has_one_meter_minimum():
@@ -912,7 +941,7 @@ def test_recommended_vertical_first_has_one_meter_minimum():
         [],
         rho_ref=100.0,
         period_min=1.0,
-        data_q10_penetration_depth=2.0,
+        data_q10_skin_depth=2.0,
     )
     assert vertical_first == 1.0
 
@@ -929,10 +958,8 @@ def test_recommended_target_depth_scales_with_user_depth_factor():
         depth_factor=5.0,
     )
 
-    base_pd = helpers._penetration_depth_m(1.0, 1.0)
-    assert base_pd is not None
-    assert np.isclose(depth_3, 3.0 * base_pd)
-    assert np.isclose(depth_5, 5.0 * base_pd)
+    assert depth_3 == pytest.approx(3.0 * 503.292121)
+    assert depth_5 == pytest.approx(5.0 * 503.292121)
 
 
 def test_recommend_ws_parameters_uses_depth_factor_for_vertical_count():

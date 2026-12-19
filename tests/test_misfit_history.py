@@ -13,7 +13,6 @@ from mtvis.mt_data_structures import Component, ComponentData, FrequencyData, MT
 from mtvis.sections_plotting import create_misfit_history_figure
 
 
-
 def _dataset(values: dict[tuple[str, float, str], tuple[complex, float]]) -> MTDataset:
     stations = {}
     for (name, period, component), (value, error) in values.items():
@@ -155,3 +154,43 @@ def test_compare_with_log_and_table_rows():
     )
     assert create_misfit_history_figure(w_only, quantity="MSF").layout.yaxis.type == "linear"
     assert create_misfit_history_figure(w_only).layout.yaxis.type == "log"
+
+
+def test_synthetic_modem_responses_match_convergence_log():
+    from mtvis.io_parsers import read_modem_content
+    from mtvis.mt_data_analysis import parse_modular_nlcg_log
+
+    def modem_dat(real, imag, error):
+        return "\n".join((
+            "# synthetic",
+            "> Full_Impedance",
+            r"> exp(-i\omega t)",
+            "> [mV/km]/[nT]",
+            "> 0.000000 0.000000 0.00",
+            "> 1 1",
+            "> 0",
+            "> 0",
+            f"1.0 DEMO01 0 0 100 200 0 ZXY {real} {imag} {error}",
+        ))
+
+    observed = read_modem_content(modem_dat(6, 8, 1))
+    responses = [
+        ("response_007.dat", modem_dat(2, 5, 9)),
+        ("response_008.dat", modem_dat(4, 7, 9)),
+    ]
+    history = history_from_files(responses, observed)
+    statistics = history_statistics(history)
+    assert history.iterations == [7, 8]
+    assert statistics["full_N"] == 2
+    assert np.allclose(statistics["full_rms"], [np.sqrt(12.5), np.sqrt(2.5)])
+    assert np.allclose(statistics["overall"]["RMS"]["Q67"], [4, 2])
+
+    log = (
+        "Completed NLCG iteration 7\n"
+        "with: f=12.5 m2=0 rms=3.535533906 lambda=1\n"
+        "Completed NLCG iteration 8\n"
+        "with: f=2.5 m2=0 rms=1.581138830 lambda=1\n"
+    )
+    comparison = compare_with_log(statistics, parse_modular_nlcg_log(log))
+    assert comparison["count"] == 2
+    assert comparison["max_difference"] < 1e-8

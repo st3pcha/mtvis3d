@@ -21,6 +21,7 @@ Thumbs.db
 *.log
 
 # Local data and temporary artifacts
+/outputs/
 /test_files/
 /tmp/
 /tmp_*

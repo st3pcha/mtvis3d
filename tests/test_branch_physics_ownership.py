@@ -4,12 +4,12 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from dash import no_update
+from dash._utils import stringify_id
 
 from mtvis.callbacks import model_building_callbacks as callbacks
-from mtvis.model_building_helpers import _penetration_depth_m
 from test_branch_data_ownership import (
     _export, _hash, _install_source, _dhexa_status, _invoke, _named, _prepare_values,
-    _recommend_and_plan, _replace_cell, app,
+    _recommend_and_plan, _replace_cell, _use_pre_skin_depth_formula, app,
 )
 from test_main_layout import _find_component_by_id
 
@@ -24,7 +24,8 @@ def _preview(values):
     return _invoke("build_preview_model_store", values)
 
 
-def test_default_preview_matches_pre_phase_b_capture():
+def test_default_preview_matches_pre_phase_b_capture(monkeypatch):
+    _use_pre_skin_depth_formula(monkeypatch)
     values = _prepare_values()
     _recommend_and_plan(values)
     # Captured from production immediately before the Phase-B edits.
@@ -109,10 +110,10 @@ def test_rho_ref_clamps_physics_but_preserves_actual_material(monkeypatch, branc
     values[f"{branch}-initial-resistivity"] = 0.25
     recs = _recommend_and_plan(values)
     rec = recs[0 if branch == "regular" else 1]
-    pmax = _penetration_depth_m(values[f"{branch}-period-max"], 1.)
+    pmax = 503.292121 * np.sqrt(values[f"{branch}-period-max"])
     assert rec["target_depth_m"] == pytest.approx(values[f"{branch}-depth-factor"] * pmax)
     assert rec["target_padding_each_side_m"] == pytest.approx(3 * pmax)
-    pmin = _penetration_depth_m(values[f"{branch}-period-min"], 1.)
+    pmin = 503.292121 * np.sqrt(values[f"{branch}-period-min"])
     assert rec["vertical_first"] == max(round(min(pmin, 1000.) / 5), 1)
     assert rec["initial_resistivity"] == 0.25
     files, _ = _export(branch, values, monkeypatch)
@@ -184,8 +185,9 @@ def test_callback_graph_has_private_physics_through_intermediate_stores():
     for c in app.callback_map.values():
         outputs = c.get("output", [])
         for output in outputs if isinstance(outputs, list) else [outputs]:
-            writers.setdefault(output.component_id, []).append(c)
-        assert not any(d["id"] in ("ws-initial-resistivity", "ws-depth-factor") for d in c["inputs"] + c["state"])
+            writers.setdefault((stringify_id(output.component_id), output.component_property), []).append(c)
+        assert not any(stringify_id(d["id"]) in {"ws-initial-resistivity", "ws-depth-factor"}
+                       for d in c["inputs"] + c["state"])
     for branch, names in targets.items():
         sibling = "dhexa" if branch == "regular" else "regular"
         forbidden = {f"{sibling}-initial-resistivity", f"{sibling}-depth-factor"}
@@ -197,15 +199,16 @@ def test_callback_graph_has_private_physics_through_intermediate_stores():
                     continue
                 seen.add(id(c))
                 for dep in c["inputs"] + c["state"]:
-                    assert dep["id"] not in forbidden, (name, dep)
-                    if dep["id"] in {"edi-stations-store", "model-building-meta-store",
-                                     "regular-origin-easting", "regular-origin-northing",
-                                     "source-topography-store", "source-topography-meta-store",
-                                     "topography-grid-store", "topography-meta-store"}:
+                    key = stringify_id(dep["id"])
+                    assert key not in forbidden, (name, dep)
+                    if key in {"edi-stations-store", "model-building-meta-store",
+                               "regular-origin-easting", "regular-origin-northing",
+                               "source-topography-store", "source-topography-meta-store",
+                               "topography-grid-store", "topography-meta-store"}:
                         continue
-                    if name == "update_dhexa_actual_metrics" and dep["id"] == "ws-preview-model-store":
+                    if name == "update_dhexa_actual_metrics" and key == "ws-preview-model-store":
                         continue  # Existing comparison display, excluded from stale predicate.
-                    for writer in writers.get(dep["id"], []):
+                    for writer in writers.get((key, dep["property"]), []):
                         writer_name = writer["callback"].__wrapped__.__name__ if writer.get("callback") else ""
                         if writer_name in {"import_model_building_data_callback", "update_apparent_rho_figure"}:
                             continue  # Explicit source initialization/recommendation boundary.

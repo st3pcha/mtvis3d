@@ -710,7 +710,7 @@
   "builder.show_topography": "Show topography",
   "builder.topography_path": "Enter topography file path",
   "builder.halfspace_rho": "Half-space resistivity, Ω·m",
-  "builder.depth_factor": "Recommended maximum depth multiplier",
+  "builder.depth_factor": "Target depth (in skin depths)",
   "builder.use_topography": "Use topography when generating model files",
   "builder.decimation": "Grid decimation",
   "builder.decimation_help": "Averages the relief grid in N×N node blocks before use. 1 = no decimation.",
