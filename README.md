@@ -1,6 +1,6 @@
 ![mtvis3D — MT inversion setup and analysis](docs/mtvis3d.png)
 
-**mtvis3D** is a local web GUI for preparing 3D magnetotelluric inversions and analyzing their results.
+**mtvis3D** is a browser-based GUI for preparing 3D magnetotelluric inversions and analyzing their results.
 
 - Import EDI files, resample the data on a common period grid and set error floors and ceilings by component.
 - Estimate the starting resistivity from the data, adjust the recommended mesh and add topography. Export inversion inputs for [ModEM](https://github.com/magnetotellurics/ModEM) or [FEMTIC](https://github.com/yoshiya-usui/femtic).
