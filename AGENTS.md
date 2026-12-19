@@ -146,7 +146,7 @@ Minimalism applies to how the solution is implemented, not to reducing the reque
 
 ## External Reference Implementations and Data
 
-- When a reference implementation exists, such as `mtpy`, use it to recover behavior, data flow, constraints, and algorithmic steps.
+- When a reference implementation exists, use it to recover behavior, data flow, constraints, and algorithmic steps.
 - When the user provides a real reference dataset, generated model, configuration, mesh, known-good output, or colleague implementation, treat it as an engineering benchmark rather than automatically as ground truth.
 - Do not blindly copy code or parameter values from a reference project or dataset.
 - Map reference behavior onto the current project's architecture, naming, and data structures before implementing changes.

@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""Scan project text files for likely encoding issues.
+"""Report likely encoding issues without modifying files.
 
 Finds:
 - UTF-8 BOM markers
+- Invalid UTF-8
 - Unicode replacement char U+FFFD
 - probable mojibake fragments (e.g. "X (ÐºÐ¼)" instead of "X (км)")
 
 Usage:
     python tools/scan_text_encoding.py
     python tools/scan_text_encoding.py --root mtvis --strict
-    python tools/scan_text_encoding.py --fix mtvis/callbacks/model_building_callbacks.py
+    python tools/scan_text_encoding.py mtvis/callbacks/model_building_callbacks.py
 """
 
 from __future__ import annotations
@@ -54,16 +55,6 @@ BOM_UTF8 = b"\xef\xbb\xbf"
 
 # Typical UTF-8 mojibake patterns after wrong cp1251/latin1 decode.
 MOJIBAKE_RE = re.compile(r"(?:Ð.|Ñ.){2,}|(?:Р.|С.){2,}|(?:Ã.|Â.){2,}|аКа|ÐºÐ|Ð¼")
-
-MANUAL_REPLACEMENTS: dict[str, dict[int, str]] = {
-    "mtvis/callbacks/model_building_callbacks.py": {
-        94: '                create_empty_edi_map_figure("\u0418\u043c\u043f\u043e\u0440\u0442 \u043d\u0435 \u0443\u0434\u0430\u043b\u0441\u044f", map_style=basemap_style),',
-        1070: '            empty_xy = create_empty_mesh_slice_figure("", "\u0418\u043c\u043f\u043e\u0440\u0442\u0438\u0440\u0443\u0439\u0442\u0435 .edi \u0444\u0430\u0439\u043b\u044b")',
-        1071: '            empty_xz = create_empty_mesh_slice_figure("", "\u0418\u043c\u043f\u043e\u0440\u0442\u0438\u0440\u0443\u0439\u0442\u0435 .edi \u0444\u0430\u0439\u043b\u044b")',
-        1072: '            empty_yz = create_empty_mesh_slice_figure("", "\u0418\u043c\u043f\u043e\u0440\u0442\u0438\u0440\u0443\u0439\u0442\u0435 .edi \u0444\u0430\u0439\u043b\u044b")',
-        1485: '                text="\u0418\u043c\u043f\u043e\u0440\u0442\u0438\u0440\u0443\u0439\u0442\u0435 .edi \u0444\u0430\u0439\u043b\u044b",',
-    }
-}
 
 
 @dataclass
@@ -167,38 +158,6 @@ def scan_file(path: Path) -> list[Issue]:
     return issues
 
 
-def repair_file(path: Path, root: Path) -> bool:
-    try:
-        rel_path = path.relative_to(root).as_posix()
-    except ValueError:
-        rel_path = path.as_posix()
-
-    manual = MANUAL_REPLACEMENTS.get(rel_path, {})
-    text = path.read_text(encoding="utf-8-sig")
-    lines = text.splitlines()
-    changed = False
-
-    for line_no, line in enumerate(lines, start=1):
-        if line_no in manual:
-            if lines[line_no - 1] != manual[line_no]:
-                lines[line_no - 1] = manual[line_no]
-                changed = True
-            continue
-
-        if not MOJIBAKE_RE.search(line):
-            continue
-
-        fixed = _decode_mojibake_candidates(line)
-        if fixed and fixed != line:
-            lines[line_no - 1] = fixed
-            changed = True
-
-    if changed:
-        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-    return changed
-
-
 def _resolve_target_files(root: Path, extensions: set[str], raw_paths: list[str]) -> list[Path]:
     if not raw_paths:
         return iter_text_files(root, extensions)
@@ -259,14 +218,9 @@ def main() -> int:
         help="Return exit code 1 if any issues are found.",
     )
     parser.add_argument(
-        "--fix",
-        action="store_true",
-        help="Rewrite likely mojibake in the selected files before printing the scan report.",
-    )
-    parser.add_argument(
         "paths",
         nargs="*",
-        help="Optional file or directory paths to scan or repair. Defaults to scanning under --root.",
+        help="Optional file or directory paths to scan. Defaults to scanning under --root.",
     )
     args = parser.parse_args()
 
@@ -283,23 +237,14 @@ def main() -> int:
         print(str(exc))
         return 2
 
-    changed_count = 0
-    if args.fix:
-        for path in files:
-            changed_count += 1 if repair_file(path, root) else 0
-
     all_issues: list[Issue] = []
     for path in files:
         all_issues.extend(scan_file(path))
 
     if not all_issues:
-        if args.fix:
-            print(f"Files changed: {changed_count}")
         print(f"No encoding issues found. Files scanned: {len(files)}")
         return 0
 
-    if args.fix:
-        print(f"Files changed: {changed_count}")
     print(f"Files scanned: {len(files)}")
     print(f"Issues found: {len(all_issues)}")
 

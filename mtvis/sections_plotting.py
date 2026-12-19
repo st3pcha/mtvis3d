@@ -7207,8 +7207,6 @@ def create_misfit_history_figure(
             return y_scale == "log"
         # «Авто»: |Δ|/σ and impedance residuals span decades -> log; tipper and
         # interstation TF residuals are small bounded numbers -> linear.
-        # Future, once the readers load them: phase (degrees), log10 rho
-        # (decades) and phase tensor residuals -> linear.
         return quantity == "RMS" or panel["unit"] == IMPEDANCE_UNIT
 
     log_y = True
