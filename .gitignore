@@ -25,3 +25,12 @@ Thumbs.db
 /test_files/
 /tmp/
 /tmp_*
+
+# Private development notes, test suites and local assistant settings
+/_internal/
+/AGENTS.md
+/docs/ai/
+/.claude/
+/.codex/
+/temp_buttons.md
+/mtvis/bin/makeDHexaMesh.LICENSE.txt
