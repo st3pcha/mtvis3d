@@ -41,6 +41,11 @@
     const patch = operations => ({__dash_patch_update: "__dash_patch_update", operations});
     let clientMessages = {};
 
+    // First launch only: Russian browsers start in Russian, all others in English.
+    function browserLanguage() {
+        return /^ru\b/i.test(window.navigator?.language || "") ? "ru" : "en";
+    }
+
     function currentLanguage(getLayout) {
         return getLayout("ui-language")?.props?.value === "en" ? "en" : "ru";
     }
@@ -68,18 +73,20 @@
     window.mtvisLocalization = {
         prepareLayout(layout, labels, directGraphs = [], messages = {}) {
             clientMessages = messages;
-            // Dash 4.1 runs layout_post before its own persistence pass. Read
-            // the same saved edit here without changing the selector's default.
+            // Dash runs layout_post before its own persistence pass and stores an
+            // edit as [chosen, initial]. It restores the choice only when the
+            // selector starts from the same initial value, so put that value back.
             let saved;
             try {
                 saved = JSON.parse(window.localStorage.getItem("_dash_persistence.ui-language.value.true"));
-            } catch {
-                return;
-            }
-            const language = Array.isArray(saved) && saved[0] === "en" && saved[1] === "ru" ? "en" : "ru";
+            } catch { /* unreadable storage: treat as a first launch */ }
+            const isLanguage = value => value === "ru" || value === "en";
+            const [language, initial] = Array.isArray(saved) && saved.length === 2 && saved.every(isLanguage)
+                ? saved : [browserLanguage(), browserLanguage()];
             if (typeof document !== "undefined") document.documentElement.lang = language;
-            if (language === "ru") return;
             visit(layout, props => {
+                if (props.id === "ui-language") props.value = initial;
+                if (language === "ru") return;
                 Object.assign(props, labels[props.id]);
                 presentText(props, props, "en");
                 if (directGraphs.includes(props.id)) {
