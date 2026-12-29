@@ -13,7 +13,7 @@ from plotly.subplots import make_subplots
 from vtk.util.numpy_support import vtk_to_numpy
 
 from mtvis.misfit_history import DIMENSIONLESS_UNIT, IMPEDANCE_UNIT, component_label
-from mtvis.i18n import MessageText, join_messages, message, message_text, render_message, translate
+from mtvis.i18n import ACTIVE_LOCALES, MessageText, join_messages, message, message_text, render_message, translate
 from mtvis.mt_data_structures import (
     COMPONENT_DISPLAY_ORDER,
     Component,
@@ -1687,9 +1687,13 @@ def _build_rms_data_for_station_pairs(
         return None
 
     is_mean = bool(rms_data.get("is_mean", False))
+    # The arithmetic mean is not an nRMS: the row label and hover name it.
+    prefix = "" if is_mean else "nRMS "
     return {
+        "is_mean": is_mean,
         "rms_main": {
-            "names": ["nRMS Zxy", "nRMS Zyx"],
+            "names": [f"{prefix}Zxy", f"{prefix}Zyx"],
+            "components": ["Zxy", "Zyx"],
             "data": [
                 _component_station_rms_values(model_stations, obs_stations, Component.ZXY, is_mean),
                 _component_station_rms_values(model_stations, obs_stations, Component.ZYX, is_mean),
@@ -1697,7 +1701,8 @@ def _build_rms_data_for_station_pairs(
             "colors": ["#2E86AB", "#F24236"],
         },
         "rms_add": {
-            "names": ["nRMS Zxx", "nRMS Zyy"],
+            "names": [f"{prefix}Zxx", f"{prefix}Zyy"],
+            "components": ["Zxx", "Zyy"],
             "data": [
                 _component_station_rms_values(model_stations, obs_stations, Component.ZXX, is_mean),
                 _component_station_rms_values(model_stations, obs_stations, Component.ZYY, is_mean),
@@ -3981,7 +3986,14 @@ def create_multiple_pseudo_sections_plotly(
         zone_diff = _colorbar_zone_width(["rho_diff", "phase_diff"])
 
         row_labels = ["ρ<sub>xy</sub>", "ρ<sub>yx</sub>", "φ<sub>xy</sub>", "φ<sub>yx</sub>", "nRMS"][:rows]
-        row_label_w = max(_pseudo_text_width(text, h, bold=True) for text in row_labels)
+        # The margin fits both languages: a language switch replaces only the text.
+        mean_labels = [
+            translate("pseudo.figure.mean_misfit_row", locale) for locale in ACTIVE_LOCALES
+        ] if show_rms and rms_data["is_mean"] else []
+        row_label_w = max(
+            _pseudo_text_width(part, h, bold=True)
+            for text in row_labels + mean_labels for part in text.split("<br>")
+        )
         period_tick_vals, period_tick_text = _period_decade_ticks(
             _period_axis_lower_bound(periods), periods[-1]
         )
@@ -4063,6 +4075,9 @@ def create_multiple_pseudo_sections_plotly(
         text_bindings = []
         compass = _compass_points()
         for row_idx, title in enumerate(row_labels, start=1):
+            if row_idx == 5 and mean_labels:
+                text_bindings.append({"path": ["layout", "annotations", len(fig.layout.annotations), "text"],
+                                      "key": "pseudo.figure.mean_misfit_row"})
             fig.add_annotation(
                 text=f"<b>{title}</b>",
                 xref="paper",
@@ -4147,24 +4162,15 @@ def create_multiple_pseudo_sections_plotly(
                 axis = color_axes[kind]
                 values = np.asarray(matrices[param], dtype=float)
                 if kind.startswith("rho"):
+                    # Resistivity in Ohm·m, or the observed/modeled ratio for residuals.
                     text = np.where(np.isnan(values), "", np.char.mod("%g", 10**values))
-                    hover_template = (
-                        "<b>Расстояние:</b> %{x:.2f} км<br>"
-                        + "<b>Период:</b> %{y:%g} с<br>"
-                        + "<b>log10(ρ):</b> %{z:.2f}<br>"
-                        + "<b>ρ:</b> %{text} Ом·м<extra></extra>"
-                    )
                 else:
                     text = np.where(np.isnan(values), "", np.char.mod("%.1f", values))
-                    hover_template = (
-                        "<b>Расстояние:</b> %{x:.2f} км<br>"
-                        + "<b>Период:</b> %{y:%g} с<br>"
-                        + "<b>Фаза:</b> %{z:.1f}°<extra></extra>"
-                    )
+                source = {"o": "observed", "m": "model", "diff": "residual"}[param.rsplit("_", 1)[1]]
+                hover = message(f"pseudo.figure.{kind}_hover", source=message(f"pseudo.figure.{source}"))
+                hover_template = render_message(hover, "ru")
                 colorbar = {}
-                text_bindings.append({"path": ["data", len(fig.data), "hovertemplate"],
-                                      "key": "pseudo.figure.rho_hover" if kind.startswith("rho")
-                                      else "pseudo.figure.phase_hover"})
+                text_bindings.append({"path": ["data", len(fig.data), "hovertemplate"], **hover})
                 owner = colorbar_owners.get(param)
                 if owner is not None:
                     owner_row, owner_col = owner
@@ -4228,7 +4234,11 @@ def create_multiple_pseudo_sections_plotly(
                     col=col,
                 )
             else:
+                quantity = message("pseudo.figure.mean_misfit") if rms_data["is_mean"] else "nRMS"
                 for i, data_array in enumerate(rms_data[param]["data"]):
+                    hover = message("pseudo.figure.misfit_hover", quantity=quantity,
+                                    component=rms_data[param]["components"][i])
+                    text_bindings.append({"path": ["data", len(fig.data), "hovertemplate"], **hover})
                     fig.add_trace(
                         go.Scatter(
                             x=final_distances,
@@ -4237,6 +4247,7 @@ def create_multiple_pseudo_sections_plotly(
                             name=rms_data[param]["names"][i],
                             marker_size=marker_size,
                             line=dict(color=rms_data[param]["colors"][i], width=2),
+                            hovertemplate=render_message(hover, "ru"),
                         ),
                         row=row,
                         col=col,
@@ -6720,7 +6731,7 @@ def _create_modem_convergence_figure(files, figure_height, show_only_nrms, style
     if show_only_nrms:
         specs, positions = specs[:1], positions[:1]
     rows, cols = positions[-1]
-    fig = make_subplots(rows=rows, cols=cols, vertical_spacing=0.12, horizontal_spacing=0.12)
+    fig = make_subplots(rows=rows, cols=cols, vertical_spacing=0.12, horizontal_spacing=0.2)
     bindings = []
     states = [
         [point for point in file["iterations"] if point.get("event") != "trial"] for file in files

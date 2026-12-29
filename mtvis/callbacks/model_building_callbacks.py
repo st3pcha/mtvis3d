@@ -37,7 +37,7 @@ from mtvis.femtic_export import (
     build_femtic_obs_site,
     build_femtic_stations_csv,
 )
-from mtvis.error_policy import component_error_input_ids, component_error_overrides
+from mtvis.error_policy import component_error_input_ids, component_error_overrides, percent_to_fraction
 from mtvis.i18n import MessageText, join_messages, message, message_text, translate
 from mtvis.slice_i18n import bind_figure_text, localize_slice_figure
 from mtvis.visualization_i18n import bound_text
@@ -1235,6 +1235,9 @@ def register_model_building_callbacks(
         if station_coverage_state is False:
             readiness_text = message_text("regular.coverage_not_ready")
             readiness_style = {"color": "#b91c1c", "fontSize": "0.9rem"}
+        elif station_coverage_state is None or model_coverage_state is None:
+            readiness_text = message_text("regular.coverage_unchecked")
+            readiness_style = {"color": "#6b7280", "fontSize": "0.9rem"}
         elif model_coverage_state is False:
             readiness_text = message_text("regular.coverage_ready_edges")
             readiness_style = {"color": "#92400e", "fontSize": "0.9rem"}
@@ -1341,6 +1344,15 @@ def register_model_building_callbacks(
     def update_dat_error_checkbox_availability(source_kind_data):
         is_modem_dat = _normalize_model_building_source_kind(source_kind_data) == "modem_dat"
         return (is_modem_dat,) * 4
+
+    @app.callback(
+        Output("regular-dat-errors-note", "style"),
+        Output("dhexa-dat-errors-note", "style"),
+        Input("model-building-source-kind", "data"),
+    )
+    def update_dat_errors_note(source_kind_data):
+        is_modem_dat = _normalize_model_building_source_kind(source_kind_data) == "modem_dat"
+        return ({"display": "block" if is_modem_dat else "none"},) * 2
 
     def _read_model_building_source_dataset(
         source_kind,
@@ -3420,7 +3432,7 @@ def register_model_building_callbacks(
         period_min=0.01,
         period_max=1000.0,
         periods_per_decade=5,
-        impedance_error=0.05,
+        impedance_error=5.0,
         tipper_error=0.02,
         use_floor=True,
         use_ceil=False,
@@ -3437,7 +3449,7 @@ def register_model_building_callbacks(
         edi_uploaded_filenames=None,
         dat_uploaded_contents=None,
         dat_uploaded_filenames=None,
-        impedance_ceil=1.0,
+        impedance_ceil=100.0,
         tipper_ceil=None,
         *component_error_values,
     ):
@@ -3462,9 +3474,9 @@ def register_model_building_callbacks(
                 source_dataset, source_kind, is_dhexa=True,
                 dat_period_min=period_min, dat_period_max=period_max,
                 dat_periods_per_decade=periods_per_decade,
-                dat_impedance_error_value=impedance_error,
+                dat_impedance_error_value=percent_to_fraction(impedance_error),
                 dat_tipper_error_value=tipper_error,
-                dat_impedance_error_ceil_value=impedance_ceil,
+                dat_impedance_error_ceil_value=percent_to_fraction(impedance_ceil),
                 dat_tipper_error_ceil_value=tipper_ceil,
                 dat_component_error_overrides=component_error_overrides(component_error_values),
                 dat_use_error_floor=use_floor, dat_use_error_ceil=use_ceil,
@@ -4759,7 +4771,7 @@ def register_model_building_callbacks(
         topography_ocean_fix_threshold,
         topography_ocean_station_position,
         topography_air_resistivity,
-        dat_impedance_error_ceil_value=1.0,
+        dat_impedance_error_ceil_value=100.0,
         dat_tipper_error_ceil_value=None,
         *component_error_values,
     ):
@@ -4997,8 +5009,10 @@ def register_model_building_callbacks(
                     ocean_bottom=(topography_ocean_station_position == "seafloor"),
                     flatten_station_elevation=not topography_enabled,
                     model_metadata=(model if topography_enabled else None),
-                    impedance_error_value=_num(dat_impedance_error_value, 0.05, float),
-                    impedance_error_ceil_value=_num(dat_impedance_error_ceil_value, 1.0, float),
+                    impedance_error_value=_num(percent_to_fraction(dat_impedance_error_value), 0.05, float),
+                    impedance_error_ceil_value=_num(
+                        percent_to_fraction(dat_impedance_error_ceil_value), 1.0, float
+                    ),
                     tipper_error_ceil_value=dat_tipper_error_ceil_value,
                     component_error_overrides=component_error_overrides(component_error_values),
                     impedance_error_floor=bool(dat_use_error_floor),
@@ -5663,13 +5677,15 @@ def register_model_building_callbacks(
         obs_site_template,
         source_metadata,
         topography_decimation,
-        dat_impedance_error_ceil_value=1.0,
+        dat_impedance_error_ceil_value=100.0,
         dat_tipper_error_ceil_value=None,
         *component_error_values,
     ):
         if not n_clicks:
             raise dash.exceptions.PreventUpdate
 
+        dat_impedance_error_value = percent_to_fraction(dat_impedance_error_value)
+        dat_impedance_error_ceil_value = percent_to_fraction(dat_impedance_error_ceil_value)
         generation_started_at = time.perf_counter()
 
         def _route_result(download=no_update, status=no_update, metrics=no_update):

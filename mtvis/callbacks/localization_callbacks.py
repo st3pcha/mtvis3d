@@ -97,7 +97,7 @@ SECTION_LABELS = (
     *((component_id, "placeholder", "sections.fit_window") for component_id in (
         "slice-vertical-exaggeration", "slice-section-height", "pseudo-figure-width", "pseudo-figure-height",
     )),
-    *((f"pseudo-{quantity}-invert", "label", "sections.invert") for quantity in ("rho", "phase", "residual")),
+    *((f"pseudo-{quantity}-invert", "label", "pseudo.invert") for quantity in ("rho", "phase", "residual")),
     *((f"pseudo-{block}-{bound}", "children", f"sections.{bound}")
       for block in ("rms-range", "data-ranges", "residual-range-grid") for bound in ("from", "to")),
     *((f"pseudo-{block}-caption", "children", "pseudo.scale_limits")
@@ -218,7 +218,6 @@ BUILDER_LABELS = (
         ("origin-northing", "label", "origin_northing"),
         ("origin-lat-caption", "children", "origin_lat"),
         ("origin-lon-caption", "children", "origin_lon"),
-        ("starting-model-title", "children", "starting_model"),
         ("impedance-mode", "label", "impedance_block"),
         ("include-tipper", "label", "include_tipper"),
         ("impedance-error-value", "label", "impedance_floor"),
@@ -235,6 +234,9 @@ BUILDER_LABELS = (
         ("error-column-component", "children", "error_col_component"),
         ("error-column-floor", "children", "error_col_floor"),
         ("error-column-ceil", "children", "error_col_ceil"),
+        ("impedance-error-value", "description", "impedance_error_unit"),
+        ("impedance-error-ceil-value", "description", "impedance_error_unit"),
+        ("dat-errors-note", "children", "dat_errors_note"),
     )),
     *((f"{branch}-{component}-error-{bound}-value", "placeholder", "builder.general_error")
       for branch in ("regular", "dhexa") for component in ERROR_COMPONENTS for bound in ("floor", "ceil")),
@@ -271,6 +273,7 @@ BUILDER_CHOICES = (
 
 
 REGULAR_LABELS = (
+    ("regular-starting-model-title", "children", "builder.starting_model"),
     ("regular-include-magnetic", "label", "regular.include_magnetic"),
     ("ws-vertical-title", "children", "regular.vertical"),
     ("ws-vertical-total-caption", "children", "regular.vertical_total"),
@@ -278,6 +281,7 @@ REGULAR_LABELS = (
     ("ws-vertical-factor", "label", "regular.vertical_factor"),
     ("ws-vertical-blocks-add", "children", "regular.add_block"),
     ("ws-vertical-blocks-remove", "children", "regular.remove_block"),
+    ("ws-vertical-blocks-note", "children", "regular.blocks_reset_warning"),
     ("ws-vertical-depth-caption", "children", "regular.mesh_depth"),
     ("ws-cells-between-title", "children", "regular.cells_between"),
     ("ws-cells-between-points", "label", "regular.cells_between"),
@@ -295,6 +299,7 @@ REGULAR_LABELS = (
     ("ws-pad-factor-x", "label", "regular.east_padding_factor"),
     ("ws-pad-blocks-x-add", "children", "regular.add_block"),
     ("ws-pad-blocks-x-remove", "children", "regular.remove_block"),
+    ("ws-pad-blocks-x-note", "children", "regular.blocks_reset_warning"),
     ("ws-east-padding-width-caption", "children", "regular.east_padding_width"),
     ("ws-north-grid-title", "children", "regular.north_grid"),
     ("ws-core-cell-size-y", "label", "regular.north_cell"),
@@ -310,6 +315,7 @@ REGULAR_LABELS = (
     ("ws-pad-factor-y", "label", "regular.north_padding_factor"),
     ("ws-pad-blocks-y-add", "children", "regular.add_block"),
     ("ws-pad-blocks-y-remove", "children", "regular.remove_block"),
+    ("ws-pad-blocks-y-note", "children", "regular.blocks_reset_warning"),
     ("ws-north-padding-width-caption", "children", "regular.north_padding_width"),
     ("ws-total-cells-title", "children", "regular.total_cells"),
     ("ws-relief-title", "children", "builder.relief_trace"),
@@ -376,6 +382,7 @@ REGULAR_CHOICES = (
 
 
 DHEXA_LABELS = (
+    ("dhexa-starting-model-title", "children", "dhexa.starting_model"),
     *((f"dhexa-{stem}", prop, f"regular.{key}") for stem, prop, key in (
         ("vertical-title", "children", "vertical"),
         ("vertical-total-caption", "children", "vertical_total"),
@@ -383,6 +390,7 @@ DHEXA_LABELS = (
         ("vertical-factor", "label", "vertical_factor"),
         ("vertical-blocks-add", "children", "add_block"),
         ("vertical-blocks-remove", "children", "remove_block"),
+        ("vertical-blocks-note", "children", "blocks_reset_warning"),
         ("vertical-depth-caption", "children", "mesh_depth"),
         ("topography-max-points", "label", "femtic_idw_points"),
         ("topography-search-radius", "label", "femtic_idw_radius"),
