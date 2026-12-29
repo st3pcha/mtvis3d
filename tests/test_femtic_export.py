@@ -135,7 +135,7 @@ def test_build_femtic_rectangular_meshgen_rejects_non_nested_cuboids():
         ],
     }
 
-    with pytest.raises(ValueError, match="must be non-decreasing"):
+    with pytest.raises(ValueError, match="must not decrease"):
         build_femtic_rectangular_meshgen(
             model=model,
             initial_resistivity=100.0,
@@ -231,12 +231,12 @@ def test_build_femtic_obs_site_writes_shared_nested_template_in_femtic_xy():
 
 def test_build_femtic_obs_site_rejects_invalid_oblateness_and_nesting():
     station = StationData(name="A", lat=0.0, lon=0.0, x=1000.0, y=2000.0, z=0.0)
-    with pytest.raises(ValueError, match="smaller than 1"):
+    with pytest.raises(ValueError, match="less than 1"):
         build_femtic_obs_site(
             stations=[station],
             template={"items": [{"length_km": 4.0, "lh_km": 1.0, "oblateness": 1.0}]},
         )
-    with pytest.raises(ValueError, match="non-decreasing"):
+    with pytest.raises(ValueError, match="must not decrease"):
         build_femtic_obs_site(
             stations=[station],
             template={

@@ -46,7 +46,7 @@ def test_surfer_rejects_invalid_dimensions_bounds_and_body(content):
 
 @pytest.mark.parametrize("content", ["DSBBbinary", "DSRBbinary", "not a supported grid"])
 def test_unsupported_grd_reports_supported_variant(content):
-    with pytest.raises(ValueError, match="only Surfer ASCII GRD"):
+    with pytest.raises(ValueError, match="Only Surfer ASCII GRD"):
         io_parsers.read_topography_xyz_content(content, "surface.grd")
 
 
@@ -140,7 +140,7 @@ def test_all_nodata_rejected_and_reconstruction_precedes_decimation():
     assert effective["meta"]["filled_nodes_count"] == 15
     assert source == original
     empty = text.rsplit("\n", 1)[0] + "\n" + " ".join(["1.70141e38"] * 16)
-    with pytest.raises(ValueError, match="any finite heights"):
+    with pytest.raises(ValueError, match="no finite elevations"):
         io_parsers.read_topography_xyz_content(empty, "surface.grd")
 
 

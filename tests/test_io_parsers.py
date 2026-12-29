@@ -2030,8 +2030,8 @@ def test_build_modem_data_from_stations_centers_and_projects_stations_for_topogr
     assert result["text"].startswith("# mtvis model_top_elevation_m=12")
     parsed = read_modem_content(result["text"], source_name="topography.dat", units="m")
     assert parsed.metadata["model_top_elevation_m"] == pytest.approx(12.0)
-    assert "Topo-aware .dat: stations centered to mesh cells: 2" in result["warning"]
-    assert "Topo-aware .dat: stations projected to model topography: 2" in result["warning"]
+    assert "Stations moved to cell centers for .dat export: 2" in result["warning"]
+    assert "Station elevations set to the model surface or seafloor for .dat export: 2" in result["warning"]
 
 
 def test_topography_station_elevation_uses_explicit_mask_for_sea_surface_and_bottom():

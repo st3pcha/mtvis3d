@@ -317,5 +317,5 @@ def test_manual_plan_rejects_non_nested_levels():
         ],
     }
 
-    with pytest.raises(ValueError, match="non-decreasing"):
+    with pytest.raises(ValueError, match="must not decrease"):
         evaluate_dhexa_plan(automatic, invalid)
