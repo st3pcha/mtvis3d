@@ -3,7 +3,7 @@ import dash_mantine_components as dmc
 from dash_iconify import DashIconify
 
 from mtvis.i18n import message, translate
-from mtvis.layout.main_layout import _clip_bounds_grid
+from mtvis.layout.main_layout import _clip_bounds_grid, _help_icon
 from mtvis.layout.pseudo_section_tab_layout import _SETTINGS_PANEL_WIDTH, _section_title
 from mtvis.plotly_views import PLOTLY_RU_DICTIONARY
 from mtvis.sections_plotting import SLICE_FONT_FAMILY_DEFAULT, SLICE_FONT_FAMILY_OPTIONS
@@ -85,6 +85,7 @@ NRMS_GRAPH_IDS = tuple(f"{_RMS_PREFIX}{panel}-graph" for panel in ("map", "side"
 _CONVERGENCE_LABELS = {
     "nlcg-log-show-only-nrms": "convergence.only_nrms",
     "nlcg-log-label-by-alpha": "convergence.alpha_labels",
+    "nlcg-log-model-norm-help": "convergence.model_norm_help",
     "nlcg-log-font-family": "sections.font",
     "nlcg-log-font-size": "nrms.font_size",
     "nlcg-log-figure-width": "curves.figure_width",
@@ -546,7 +547,14 @@ def _convergence_settings():
     return dmc.Stack(
         gap=14,
         children=[
-            _section_title(_convergence_text("nlcg-log-title")),
+            dmc.Group(
+                [
+                    _section_title(_convergence_text("nlcg-log-title")),
+                    _help_icon(_convergence_label("nlcg-log-model-norm-help"), "nlcg-log-model-norm-help"),
+                ],
+                gap=4,
+                align="center",
+            ),
             dcc.Upload(
                 id="nlcg-log-upload",
                 multiple=True,

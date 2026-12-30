@@ -1,5 +1,6 @@
 """Pure resolution of user-defined observation error parameters."""
 
+from decimal import Decimal
 from math import isfinite
 
 from mtvis.i18n import message_text
@@ -16,14 +17,31 @@ def component_error_input_ids(branch: str) -> tuple[str, ...]:
     )
 
 
+def percent_to_fraction(value):
+    """Convert a Z threshold from its UI percent; empty or invalid input passes to validation.
+
+    Decimal keeps 0.07 -> 0.0007 identical to the fraction typed directly.
+    """
+    try:
+        return float(Decimal(str(value)) / 100)
+    except ArithmeticError:
+        return value
+
+
 def component_error_overrides(values: tuple) -> dict:
-    """Decode controls in component/floor/ceil order, without mirrored state."""
+    """Decode controls in component/floor/ceil order, without mirrored state.
+
+    Z controls hold percent and become fractions; T controls are absolute.
+    """
     if not values:
         return {}
     if len(values) != 2 * len(ERROR_COMPONENTS):
         raise ValueError(message_text("regular.error_policy_count", source_locale="en"))
     return {
-        component: {"floor": values[2 * i], "ceil": values[2 * i + 1]}
+        component: {
+            bound: percent_to_fraction(value) if component[0] == "z" else value
+            for bound, value in zip(("floor", "ceil"), values[2 * i:2 * i + 2])
+        }
         for i, component in enumerate(ERROR_COMPONENTS)
     }
 

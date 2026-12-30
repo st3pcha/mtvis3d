@@ -167,6 +167,12 @@ def _field_caption(text, component_id=None):
                     **({"id": component_id} if component_id else {}))
 
 
+def _blocks_reset_note(component_id):
+    """Adding or removing a layer/padding block rewrites all blocks of the editor."""
+    return dmc.Text(translate("regular.blocks_reset_warning", "ru"), id=component_id,
+                    size="xs", c="dimmed", mt=6)
+
+
 def _clip_bounds_grid(block_id, caption, rows, style=None, *, from_text="от", to_text="до", text_ids=False):
     """Axis rows × «от / до» inputs of the model clipping block."""
     cells = [html.Div(), *[
@@ -246,7 +252,7 @@ def _build_clip_cells_block(max_by_axis):
         )
         for axis, axis_label in _CLIP_AXES
     ]
-    return _clip_bounds_grid("clip-cells-block", "Номера ячеек", rows, text_ids=True)
+    return _clip_bounds_grid("clip-cells-block", "Число отсекаемых ячеек", rows, text_ids=True)
 
 
 def _build_clip_km_block():
@@ -382,7 +388,7 @@ def build_app_layout(
             value="start",
             children=[
                 dmc.AccordionControl(
-                    translate("builder.starting_model", "ru"), id='dhexa-starting-model-title',
+                    translate("dhexa.starting_model", "ru"), id='dhexa-starting-model-title',
                     icon=DashIconify(icon="tabler:cube", width=20),
                     styles={"control": {"backgroundColor": "#F8ECE8"}},
                 ),
@@ -472,12 +478,14 @@ def build_app_layout(
                                 dmc.NumberInput(
                                     id=f"{id_prefix}-impedance-error-value",
                                     label=translate("builder.impedance_floor", "ru"),
-                                    value=0.05,
-                                    min=0.001,
+                                    description=translate("builder.impedance_error_unit", "ru"),
+                                    inputWrapperOrder=["label", "input", "description", "error"],
+                                    value=5,
+                                    min=0.1,
                                     clampBehavior="none",
-                                    step=0.01,
+                                    step=1,
                                     allowDecimal=True,
-                                    decimalScale=4,
+                                    decimalScale=2,
                                     w="100%",
                                 ),
                                 span=6,
@@ -499,11 +507,17 @@ def build_app_layout(
                             *[
                                 dmc.GridCol(dmc.NumberInput(
                                     id=f"{id_prefix}-{kind}-error-ceil-value",
-                                    label=translate(f"builder.{kind}_error_ceil", "ru"), value=value, min=0.001,
-                                    clampBehavior="none", step=0.01,
-                                    allowDecimal=True, decimalScale=4, w="100%",
+                                    label=translate(f"builder.{kind}_error_ceil", "ru"),
+                                    clampBehavior="none", allowDecimal=True, w="100%", **options,
                                 ), span=6)
-                                for kind, value in (("impedance", 1.0), ("tipper", None))
+                                for kind, options in (
+                                    ("impedance", dict(
+                                        description=translate("builder.impedance_error_unit", "ru"),
+                                        inputWrapperOrder=["label", "input", "description", "error"],
+                                        value=100, min=0.1, step=1, decimalScale=2,
+                                    )),
+                                    ("tipper", dict(value=None, min=0.001, step=0.01, decimalScale=4)),
+                                )
                             ],
                         ],
                         gutter="md",
@@ -527,6 +541,14 @@ def build_app_layout(
                         gap="xl",
                         mt="sm",
                     ),
+                    dmc.Text(
+                        translate("builder.dat_errors_note", "ru"),
+                        id=f"{id_prefix}-dat-errors-note",
+                        size="xs",
+                        c="dimmed",
+                        mt="xs",
+                        style={"display": "none"},
+                    ),
                     html.Details(
                         id=f"{id_prefix}-component-error-section",
                         open=False,
@@ -542,14 +564,16 @@ def build_app_layout(
                                     for component in ERROR_COMPONENTS
                                     for item in (
                                         dmc.GridCol(dmc.Text(
-                                            component.upper(), id=f"{id_prefix}-error-row-{component}", size="sm",
+                                            component.upper() + (", %" if component[0] == "z" else ""),
+                                            id=f"{id_prefix}-error-row-{component}", size="sm",
                                         ), span=4),
                                         *[
                                             dmc.GridCol(dmc.NumberInput(
                                                 id=f"{id_prefix}-{component}-error-{bound}-value",
-                                                value=None, placeholder=translate("builder.general_error", "ru"), min=0.001,
-                                                clampBehavior="none", step=0.01,
-                                                allowDecimal=True, decimalScale=4, w="100%",
+                                                value=None, placeholder=translate("builder.general_error", "ru"),
+                                                clampBehavior="none", allowDecimal=True, w="100%",
+                                                **(dict(min=0.1, step=1, decimalScale=2) if component[0] == "z"
+                                                   else dict(min=0.001, step=0.01, decimalScale=4)),
                                                 **{"aria-labelledby": (
                                                     f"{id_prefix}-error-row-{component} {id_prefix}-error-column-{bound}"
                                                 )},
@@ -720,6 +744,7 @@ def build_app_layout(
                                 ),
                                 span=12,
                             ),
+                            dmc.GridCol(_blocks_reset_note(f"{id_prefix}-vertical-blocks-note"), span=12, pt=0),
                             dmc.GridCol(
                                 html.Div(
                                 make_padding_block_editor_rows(
@@ -2292,6 +2317,7 @@ def build_app_layout(
                                                             ),
                                                             span=12,
                                                         ),
+                                                        dmc.GridCol(_blocks_reset_note("ws-pad-blocks-x-note"), span=12, pt=0),
                                                         dmc.GridCol(
                                                             html.Div(
                                                             make_padding_block_editor_rows(
@@ -2544,6 +2570,7 @@ def build_app_layout(
                                                             ),
                                                             span=12,
                                                         ),
+                                                        dmc.GridCol(_blocks_reset_note("ws-pad-blocks-y-note"), span=12, pt=0),
                                                         dmc.GridCol(
                                                             html.Div(
                                                             make_padding_block_editor_rows(
