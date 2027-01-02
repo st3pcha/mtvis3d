@@ -1522,6 +1522,7 @@ def build_app_layout(
                     translate(
                         "vis.profile_selection_help", "ru",
                         draw_open_path=translate("vis.tool.draw_open_path", "ru"),
+                        draw_line=translate("curves.modebar.draw_line", "ru"),
                         slices=translate("tabs.slices", "ru"),
                         pseudo=translate("tabs.pseudo", "ru"),
                     ),
@@ -1703,7 +1704,7 @@ def build_app_layout(
                         html.Div(
                             [
                                 dmc.TabsList([
-                                dmc.TabsTab(html.Span("Построение модели", id="tab-model-building-label"), value="model-building"),
+                                dmc.TabsTab(html.Span("Подготовка инверсии", id="tab-model-building-label"), value="model-building"),
                                 dmc.TabsTab(html.Span("3D-визуализация", id="tab-visualization-label"), value="visualization"),
                                 dmc.TabsTab(html.Span("Разрезы УЭС", id="tab-slices-label"), value="2d-slices"),
                                 dmc.TabsTab(html.Span("Набл./мод. кривые", id="tab-curves-label"), value="observed-curves"),

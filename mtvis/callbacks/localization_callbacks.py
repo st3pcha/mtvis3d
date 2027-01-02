@@ -456,6 +456,7 @@ def _label_values(locale):
         height=SLICE_RASTER_DEFAULT_SIZE[1],
         profile_selection=translate("vis.profile_selection", locale),
         draw_open_path=translate("vis.tool.draw_open_path", locale),
+        draw_line=translate("curves.modebar.draw_line", locale),
         slices=translate("tabs.slices", locale),
         pseudo=translate("tabs.pseudo", locale),
     )

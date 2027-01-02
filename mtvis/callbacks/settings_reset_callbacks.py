@@ -4,7 +4,7 @@ The load callback writes ``settings-reset-request`` (``{"scope": ..., "token": .
 after a successful model load. Defaults are read once from the built layout, so a
 reset cannot drift from it. Never reset here: the load options, «Оси файла», the
 grid-dependent settings (group A: clipping, camera, legacy axis style, 2D max depth),
-the profile (group D), selections (stations, pages, periods) and «Построение модели».
+the profile (group D), selections (stations, pages, periods) and «Подготовка инверсии».
 """
 
 from __future__ import annotations
