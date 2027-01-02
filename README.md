@@ -2,6 +2,8 @@
 
 **mtvis3D** is a browser-based GUI for preparing 3D magnetotelluric inversions and analyzing their results.
 
+![Load a model, clip the padding, draw a profile on the map, cut the model along it and show only the conductive cells](docs/demo.gif)
+
 - Import EDI files, resample the data on a common period grid and set error floors and ceilings by component.
 - Estimate the starting resistivity from the data, adjust the recommended mesh and add topography. Export inversion inputs for [ModEM](https://github.com/magnetotellurics/ModEM) or [FEMTIC](https://github.com/yoshiya-usui/femtic).
 - View 3D resistivity models from ModEM or FEMTIC and clip them to the area of interest.
