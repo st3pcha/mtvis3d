@@ -7722,12 +7722,12 @@ def export_vertical_profile_at_station(station, step_format=True):
 
     lines = []
     if step_format:
-        lines.append("Rho (Ом·м)\tZ (км)")
+        lines.append("Rho (Ohm·m)\tZ (km)")
         for i, rho in enumerate(rho_profile):
             lines.append(f"{rho:.6f}\t{z_coords[i]:.6f}")
             lines.append(f"{rho:.6f}\t{z_coords[i + 1]:.6f}")
     else:
-        lines.append("# Rho (Ом·м)\tZ_center (км)")
+        lines.append("# Rho (Ohm·m)\tZ_center (km)")
         z_centers = (z_coords[:-1] + z_coords[1:]) / 2
         for z, rho in zip(z_centers, rho_profile):
             lines.append(f"{rho:.6f}\t{z:.6f}")

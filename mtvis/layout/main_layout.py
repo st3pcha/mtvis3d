@@ -107,7 +107,7 @@ _UPLOAD_WRAPPER_STYLE = {
     "background": "transparent",
     "padding": "0",
 }
-_CLIP_AXES = (("x", "X (восток)"), ("y", "Y (север)"), ("z", "Z (глубина)"))
+_CLIP_AXES = (("x", "Y (З–В)"), ("y", "X (Ю–С)"), ("z", "Z (глубина)"))
 VIS_PALETTE_LABELS = (
     ("Rainbow Desaturated", "vis.palette.rainbow_desaturated"),
     ("jet", "vis.palette.jet"),
@@ -1522,6 +1522,7 @@ def build_app_layout(
                     translate(
                         "vis.profile_selection_help", "ru",
                         draw_open_path=translate("vis.tool.draw_open_path", "ru"),
+                        draw_line=translate("curves.modebar.draw_line", "ru"),
                         slices=translate("tabs.slices", "ru"),
                         pseudo=translate("tabs.pseudo", "ru"),
                     ),
@@ -1585,7 +1586,7 @@ def build_app_layout(
                     [
                         _checkbox(
                             "slice-auto-build", "on",
-                            html.Span("Строить 2D-срез автоматически", id="slice-auto-build-label"),
+                            html.Span("Строить разрез автоматически", id="slice-auto-build-label"),
                             checked=True,
                         ),
                         _checkbox("pseudo-auto-build", "on", html.Span(
@@ -1703,9 +1704,9 @@ def build_app_layout(
                         html.Div(
                             [
                                 dmc.TabsList([
-                                dmc.TabsTab(html.Span("Построение модели", id="tab-model-building-label"), value="model-building"),
+                                dmc.TabsTab(html.Span("Подготовка инверсии", id="tab-model-building-label"), value="model-building"),
                                 dmc.TabsTab(html.Span("3D-визуализация", id="tab-visualization-label"), value="visualization"),
-                                dmc.TabsTab(html.Span("2D-срезы", id="tab-slices-label"), value="2d-slices"),
+                                dmc.TabsTab(html.Span("Разрезы УЭС", id="tab-slices-label"), value="2d-slices"),
                                 dmc.TabsTab(html.Span("Набл./мод. кривые", id="tab-curves-label"), value="observed-curves"),
                                 dmc.TabsTab(html.Span("Псевдоразрезы", id="tab-pseudo-label"), value="pseudo-section"),
                                 dmc.TabsTab(html.Span("Анализ невязок", id="tab-nrms-label"), value="nrms"),
@@ -3167,7 +3168,7 @@ def build_app_layout(
                                                                     dmc.Group(
                                                                         [
                                                                             dmc.Checkbox(id="dhexa-show-cuboids", label=translate("dhexa.show_cuboids", "ru"), checked=True, size="sm"),
-                                                                            dmc.Checkbox(id="dhexa-show-obs-site", label=translate("dhexa.show_obs", "ru"), checked=True, size="sm"),
+                                                                            dmc.Checkbox(id="dhexa-show-obs-site", label=translate("dhexa.show_obs_plan", "ru"), checked=True, size="sm"),
                                                                         ],
                                                                         gap="md",
                                                                     ),

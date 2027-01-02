@@ -2107,7 +2107,7 @@ def test_build_modem_data_from_stations_uses_common_remote_reference_fallback():
     parts = st02_line.split()
     assert parts[7] == "BASE01"
     assert "резервная базовая станция BASE01" in result["warning"]
-    assert "для 1 станций" in result["warning"]
+    assert "для 1 пунктов" in result["warning"]
     assert "Пропущены координаты базовой станции" not in result["warning"]
 
 

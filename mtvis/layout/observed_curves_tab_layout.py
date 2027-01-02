@@ -44,6 +44,7 @@ _CAPTIONS = {
     "period-caption": "curves.period_short",
     "rho-caption": "curves.rho_scale",
     "rho-diag-caption": "curves.rho_diag_scale",
+    "zmag-caption": "curves.figure.z_magnitude",
     "zmag-diag-caption": "curves.zmag_diag_scale",
     "phase-diag-caption": "curves.phase_diag_scale",
     "zreim-diag-caption": "curves.zreim_diag_scale",
@@ -327,7 +328,7 @@ def _scale_section():
                     [
                         ("observed-curves-rho-row", _caption("rho-caption"), "observed-curves-rho", 1, 0),
                         ("observed-curves-rho-diag-row", _caption("rho-diag-caption"), "observed-curves-rho-diag", 1, 0),
-                        ("observed-curves-zmag-row", "|Z|, [mV/km]/[nT]", "observed-curves-zmag", 0.1, 0),
+                        ("observed-curves-zmag-row", _caption("zmag-caption"), "observed-curves-zmag", 0.1, 0),
                         ("observed-curves-zmag-diag-row", _caption("zmag-diag-caption"), "observed-curves-zmag-diag", 0.1, 0),
                         ("observed-curves-phase-row", "φ, °", "observed-curves-phase", 1, None),
                         ("observed-curves-phase-diag-row", _caption("phase-diag-caption"), "observed-curves-phase-diag", 1, None),
