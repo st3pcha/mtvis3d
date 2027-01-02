@@ -118,8 +118,8 @@ def build_pseudo_section_tab_layout():
             dcc.Store(id="pseudo-build-state"),
             _section_title(
                 html.Span("Невязка", id="pseudo-misfit-title"),
-                html.Span("Графики nRMS — нижний ряд рисунка: нормированная невязка "
-                "по каждому пункту МТЗ. Псевдоразрезы невязок — третий "
+                html.Span("Невязка по пунктам — нижний ряд рисунка: нормированная невязка "
+                "в каждом пункте МТЗ. Псевдоразрезы невязок — третий "
                 "столбец: разность наблюденных и модельных lg ρк и φ "
                 "на каждом периоде.", id="pseudo-misfit-help"),
             ),
@@ -128,7 +128,7 @@ def build_pseudo_section_tab_layout():
                 value="rms",
                 children=dmc.Stack(
                     [
-                        dmc.Radio(label="Графики nRMS", value="rms", id="pseudo-mode-rms"),
+                        dmc.Radio(label="Невязка по пунктам", value="rms", id="pseudo-mode-rms"),
                         dmc.Radio(label="Псевдоразрезы невязок", value="residual", id="pseudo-mode-residual"),
                     ],
                     gap=8,
@@ -219,13 +219,17 @@ def build_pseudo_section_tab_layout():
                             ],
                             gap=4,
                         ),
-                        _palette_grid([("Δlg ρ, Δφ", "residual")]),
+                        _palette_grid([(
+                            [html.Span("Δlg ρ", id="pseudo-residual-palette-label"),
+                             html.Sub("к", id="pseudo-residual-palette-subscript"), ", Δφ"],
+                            "residual",
+                        )]),
                         _range_grid(
                             "pseudo-residual-range-grid",
                             "Пределы шкал",
                             [
                                 (
-                                    ["Δlg ρ", html.Sub("к", id="pseudo-rho-diff-subscript")],
+                                    [html.Span("Δlg ρ", id="pseudo-rho-diff-label"), html.Sub("к", id="pseudo-rho-diff-subscript")],
                                     [
                                         _range_input("rho-diff-pseudo-min", 0.1),
                                         _range_input("rho-diff-pseudo-max", 0.1),

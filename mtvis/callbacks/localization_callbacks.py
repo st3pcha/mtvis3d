@@ -104,6 +104,10 @@ SECTION_LABELS = (
       for block in ("data-ranges", "residual-range-grid")),
     *((component_id, "children", "sections.apparent_subscript") for component_id in (
         "pseudo-rho-subscript", "pseudo-rho-range-subscript", "pseudo-rho-diff-subscript",
+        "pseudo-residual-palette-subscript",
+    )),
+    *((component_id, "children", "pseudo.residual_rho") for component_id in (
+        "pseudo-rho-diff-label", "pseudo-residual-palette-label",
     )),
 )
 
@@ -398,7 +402,7 @@ DHEXA_LABELS = (
     )),
     *((f"dhexa-{stem}", prop, f"dhexa.{key}") for stem, prop, key in (
         ("show-cuboids", "label", "show_cuboids"),
-        ("show-obs-site", "label", "show_obs"),
+        ("show-obs-site", "label", "show_obs_plan"),
         ("cuboids-title", "children", "cuboids_title"),
         ("center-x", "label", "center_x"),
         ("center-y", "label", "center_y"),

@@ -557,7 +557,7 @@ def _build_profile_selection_figure(
             ],
             mode="markers",
             marker=dict(size=9, color="#1f2937", line=dict(width=1, color="white")),
-            name="Пикеты",
+            name="Пункты МТЗ",
             hovertemplate="<b>%{customdata[3]}</b><br>"
             + "<b>Восток:</b> %{x:.2f} км<br>"
             + "<b>Север:</b> %{y:.2f} км<extra></extra>",
